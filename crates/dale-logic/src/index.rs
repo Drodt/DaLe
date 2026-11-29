@@ -187,6 +187,17 @@ impl<E: Copy> Table<E> {
 
 impl RuleIndex {
     pub fn build(pool: &TermPool, rules: &[Rule]) -> Self {
+        Self::build_filtered(pool, rules, |_| true)
+    }
+
+    /// Like [`build`](Self::build), with only the rules for which `keep` holds. The others are
+    /// never returned, but rule ids stay positions in `rules`. A strategy builds one over the
+    /// rules it applies automatically, so that the others cost nothing during the search.
+    pub fn build_filtered(
+        pool: &TermPool,
+        rules: &[Rule],
+        mut keep: impl FnMut(RuleId) -> bool,
+    ) -> Self {
         let n_ops = pool.signature().op_decls().count();
         let mut ix = RuleIndex {
             term: Table::new(n_ops),
@@ -197,6 +208,9 @@ impl RuleIndex {
         };
         for (i, r) in rules.iter().enumerate() {
             let id = i as RuleId;
+            if !keep(id) {
+                continue;
+            }
             match r.find() {
                 Find::Term(p) => ix.term.insert(pool, r, p, id),
                 Find::Sequent { ante, succ } => {

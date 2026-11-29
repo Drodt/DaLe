@@ -60,10 +60,9 @@ fn cmp_pos(a: Option<&PosInOccurrence>, b: Option<&PosInOccurrence>) -> Ordering
 pub(crate) struct Env<'a, C> {
     pub pool: &'a TermPool,
     pub rules: &'a [Rule],
+    /// An index of the automatic rules only.
     pub index: &'a RuleIndex,
     pub costs: &'a C,
-    /// Per rule: automatic for the cost model and without free schema variables.
-    pub auto: &'a [bool],
     pub age_weight: i64,
 }
 
@@ -126,9 +125,6 @@ impl Agenda {
                 env.index.sequent_candidates(env.pool, side, f, &mut out);
                 for &r in &out {
                     let rule = &env.rules[r as usize];
-                    if !env.auto[r as usize] {
-                        continue;
-                    }
                     // a find with parts on both sides is found from its antecedent formula
                     if let Find::Sequent { ante: Some(_), .. } = rule.find()
                         && side == Side::Succedent
@@ -147,9 +143,6 @@ impl Agenda {
                 while let Some((t, path)) = todo.pop() {
                     env.index.candidates(env.pool, t, &mut out);
                     for &r in &out {
-                        if !env.auto[r as usize] {
-                            continue;
-                        }
                         let rule = &env.rules[r as usize];
                         let pos = PosInOccurrence::new(side, i, path.clone());
                         let mut b = take(&mut bs, r);
@@ -168,9 +161,6 @@ impl Agenda {
         // rules without find: those with `\assumes` (the plain ones, like `cut`, have free schema
         // variables and are not automatic)
         for &r in env.index.no_find() {
-            if !env.auto[r as usize] {
-                continue;
-            }
             let rule = &env.rules[r as usize];
             let mut b = take(&mut bs, r);
             let _ = match_no_find(env.pool, rule, seq, &mut b, &mut |m| {

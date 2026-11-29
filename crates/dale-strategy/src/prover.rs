@@ -1,9 +1,7 @@
 //! The sequential prover: depth-first over goals, best-first within a goal.
 
-use std::collections::HashMap;
-
 use dale_logic::{
-    NodeId, ProofTree, Rule, RuleIndex, Sequent, Side, SortCheck, TermIdx, TermPool, ViewId,
+    NewFormulas, NodeId, ProofTree, Rule, RuleIndex, Sequent, Side, SortCheck, TermPool, ViewId,
     apply_rule,
 };
 use dale_theory::Theory;
@@ -74,22 +72,23 @@ pub fn prove_theory<C: CostModel>(
     root: Sequent,
     cfg: &Config,
 ) -> Outcome {
-    prove(&mut th.pool, &th.rules, &th.index, costs, root, cfg)
+    prove(&mut th.pool, &th.rules, costs, root, cfg)
 }
 
 /// Searches a proof of `root`. Goals are worked on depth-first, the first branch of a rule first;
-/// on each goal the best candidate of its [`Agenda`] is applied.
+/// on each goal the best candidate of its [`Agenda`] is applied. The rules are indexed anew, with
+/// only the automatic ones.
 pub fn prove<C: CostModel>(
     pool: &mut TermPool,
     rules: &[Rule],
-    index: &RuleIndex,
     costs: &C,
     root: Sequent,
     cfg: &Config,
 ) -> Outcome {
-    let auto: Vec<bool> = (0..rules.len())
-        .map(|r| rules[r].free_svs().is_empty() && costs.is_automatic(r as u32))
-        .collect();
+    // the strategy's own index, of the automatic rules only: the others cost nothing
+    let index = RuleIndex::build_filtered(pool, rules, |r| {
+        rules[r as usize].free_svs().is_empty() && costs.is_automatic(r)
+    });
     let births = [
         vec![0; root.antecedent().len()],
         vec![0; root.succedent().len()],
@@ -109,9 +108,8 @@ pub fn prove<C: CostModel>(
         let env = Env {
             pool,
             rules,
-            index,
+            index: &index,
             costs,
-            auto: &auto,
             age_weight: cfg.age_weight,
         };
         let agenda = Agenda::for_goal(&env, &seq, &g.births);
@@ -159,31 +157,39 @@ pub fn prove<C: CostModel>(
 }
 
 /// The births of a child's formulas: those the step put in are born at `depth`, the others keep
-/// their birth in the parent.
+/// their birth in the parent. The formulas a child keeps are a subsequence of the parent's, in
+/// the same order, so one pass over both sides finds them.
 fn child_births(
     parent: &Sequent,
     births: &[Vec<u32>; 2],
     child: &Sequent,
-    new: Option<&[dale_logic::NewFormulas; 2]>,
+    new: Option<&[NewFormulas; 2]>,
     depth: u32,
 ) -> [Vec<u32>; 2] {
     [Side::Antecedent, Side::Succedent].map(|side| {
         let k = side_ix(side);
-        let old: HashMap<TermIdx, u32> = parent
-            .semisequent(side)
-            .iter()
-            .zip(&births[k])
-            .map(|(&f, &b)| (f, b))
-            .collect();
-        let mut out: Vec<u32> = child
-            .semisequent(side)
-            .iter()
-            .map(|f| old.get(f).copied().unwrap_or(depth))
-            .collect();
-        if let Some(new) = new {
-            for i in new[k].positions() {
-                out[i] = depth;
+        let (old, kid) = (parent.semisequent(side), child.semisequent(side));
+        let fresh = |i: usize| {
+            new.is_some_and(|n| {
+                let i = i as u32;
+                n[k].inserted.contains(&i) || n[k].appended.contains(&i)
+            })
+        };
+        let mut out = Vec::with_capacity(kid.len());
+        let mut j = 0;
+        for (i, &f) in kid.iter().enumerate() {
+            if !fresh(i) {
+                // skip the removed or replaced formulas of the parent
+                while j < old.len() && old[j] != f {
+                    j += 1;
+                }
+                if j < old.len() {
+                    out.push(births[k][j]);
+                    j += 1;
+                    continue;
+                }
             }
+            out.push(depth);
         }
         out
     })

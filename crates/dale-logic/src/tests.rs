@@ -1089,6 +1089,30 @@ mod matching {
     }
 
     #[test]
+    fn index_filtered() {
+        let mut f = fx();
+        let rules = sequent_rules(&mut f);
+        let all = RuleIndex::build(&f.pool, &rules);
+        let odd = RuleIndex::build_filtered(&f.pool, &rules, |r| r % 2 == 1);
+        let p = f.c(f.p);
+        let pp = f.and(p, p);
+        for t in [p, pp] {
+            for side in [Side::Antecedent, Side::Succedent] {
+                let (mut a, mut o) = (Vec::new(), Vec::new());
+                all.sequent_candidates(&f.pool, side, t, &mut a);
+                odd.sequent_candidates(&f.pool, side, t, &mut o);
+                a.retain(|r| r % 2 == 1);
+                assert_eq!(a, o);
+            }
+            let (mut a, mut o) = (Vec::new(), Vec::new());
+            all.candidates(&f.pool, t, &mut a);
+            odd.candidates(&f.pool, t, &mut o);
+            a.retain(|r| r % 2 == 1);
+            assert_eq!(a, o);
+        }
+    }
+
+    #[test]
     fn index_sequent_candidates() {
         let mut f = fx();
         let rules = sequent_rules(&mut f);
