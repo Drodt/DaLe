@@ -7,6 +7,11 @@
 //! head too, that argument's position and head. Rules whose find is a schema variable can match
 //! any term of their sort and are listed separately.
 //!
+//! TODO (only once modalities need it): generalise the argument key to a short path declared
+//! per operator in the theory, so that a modality is keyed by the first statement of its program
+//! (argument 0, then argument 0), as KeY's `TacletIndex` keys program rules by the class of the
+//! first statement. The current key already covers the left-hand side of an equality.
+//!
 //! Term finds and the two parts of sequent finds (`\find(a ==>)`, `\find(==> b)`) are kept in
 //! separate tables: a sequent find only matches a top-level formula of its side.
 //!
@@ -78,7 +83,7 @@ impl<E> Default for Table<E> {
     }
 }
 
-/// A no-find rule and the number of one of its `\assumes` patterns.
+/// A rule and the number of one of its `\assumes` patterns.
 pub type AssumesRef = (RuleId, u32);
 
 #[derive(Debug, Default)]
@@ -89,6 +94,8 @@ pub struct RuleIndex {
     seq: [Table<RuleId>; 2],
     /// The `\assumes` patterns of rules without find, by side.
     assumes: [Table<AssumesRef>; 2],
+    /// The `\assumes` patterns of rules with a find, by side.
+    find_assumes: [Table<AssumesRef>; 2],
     /// All rules without find, and those of them without `\assumes`.
     no_find: Vec<RuleId>,
     no_find_plain: Vec<RuleId>,
@@ -203,6 +210,7 @@ impl RuleIndex {
             term: Table::new(n_ops),
             seq: [Table::new(n_ops), Table::new(n_ops)],
             assumes: [Table::new(n_ops), Table::new(n_ops)],
+            find_assumes: [Table::new(n_ops), Table::new(n_ops)],
             no_find: Vec::new(),
             no_find_plain: Vec::new(),
         };
@@ -210,6 +218,11 @@ impl RuleIndex {
             let id = i as RuleId;
             if !keep(id) {
                 continue;
+            }
+            if !matches!(r.find(), Find::None) {
+                for (j, a) in r.assumes().iter().enumerate() {
+                    ix.find_assumes[side_index(a.side)].insert(pool, r, a.pat, (id, j as u32));
+                }
             }
             match r.find() {
                 Find::Term(p) => ix.term.insert(pool, r, p, id),
@@ -277,6 +290,20 @@ impl RuleIndex {
         out: &mut Vec<AssumesRef>,
     ) {
         self.assumes[side_index(side)].candidates(pool, t, out)
+    }
+
+    /// Like [`assumes_candidates`](Self::assumes_candidates) for the rules *with* a find: the
+    /// `\assumes` patterns on `side` that may match `t`. A strategy that keeps the find matches
+    /// of a goal ([`match_term_find`](crate::match_term_find)) completes them with a new formula
+    /// through these, with [`match_assumes`](crate::match_assumes).
+    pub fn find_assumes_candidates(
+        &self,
+        pool: &TermPool,
+        side: Side,
+        t: TermIdx,
+        out: &mut Vec<AssumesRef>,
+    ) {
+        self.find_assumes[side_index(side)].candidates(pool, t, out)
     }
 
     /// The number of term-find rules whose find is a schema variable (candidates for every term).

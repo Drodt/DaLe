@@ -15,7 +15,9 @@
 //! terms and sequents ([`match_term`], [`match_sequent`], [`match_sequent_at`], and for rules
 //! without `\find` [`match_no_find`], [`match_no_find_at`]); a [`RuleIndex`] finds the rules that
 //! can match a term or a top-level formula. Schema variables that no pattern binds (`cutFormula`)
-//! are supplied with [`Bindings::set`].
+//! are supplied with [`Bindings::set`]. A strategy that keeps matches across goals matches the
+//! `\find` alone ([`match_term_find`], [`match_sequent_find_at`]) and completes it against each
+//! goal's sequent with [`match_assumes`].
 //!
 
 mod apply;
@@ -43,8 +45,8 @@ pub use error::LogicError;
 pub use ids::{NodeId, OpDeclId, OpIdx, SortDeclId, SortIdx, StepId, TermIdx, ViewId};
 pub use index::{AssumesRef, RuleId, RuleIndex};
 pub use matcher::{
-    Bindings, Instantiation, SetError, match_no_find, match_no_find_at, match_sequent,
-    match_sequent_at, match_term,
+    Bindings, Instantiation, SetError, match_assumes, match_no_find, match_no_find_at,
+    match_sequent, match_sequent_at, match_sequent_find_at, match_term, match_term_find,
 };
 pub use pattern::{
     Assumes, Cond, Find, GenPat, MetaPat, PatId, PatNode, PatternError, Rule, RuleBuilder, SortReq,

@@ -4,11 +4,21 @@
 //! rules that match the goal's sequent, gives each a cost ([`CostModel`]), and applies the
 //! cheapest. The candidates of a goal form its [`Agenda`]. Goals are worked on depth-first.
 //!
-//! This is step 2 of the strategy design: the agenda is rebuilt from scratch for every step, so
-//! one step costs time in proportion to the size of the goal. Making agendas incremental (a child
-//! goal inherits its parent's agenda and only looks at its new formulas) is a later step; it must
-//! not change which proof is found, and the agendas built here are the reference it is tested
-//! against.
+//! Each goal keeps its candidates in an [`Agenda`] made from its parent's (step 3 of the
+//! strategy design): a step only matches the formulas it put in, and only drops the candidates
+//! of the formulas it took out, so it costs time in proportion to what it changed rather than to
+//! the size of the goal. A match cache shared by all goals matches each distinct subterm once.
+//! With [`Config::incremental`] off, the candidates are computed from scratch on every goal (step
+//! 2), which must give the same proof; [`Config::check_agendas`] compares the two on every goal.
+//!
+//! Still to come, in the order of the design:
+//! * TODO (step 1): compile the `\rulesets` cost expressions of the theory ([`RulesetCosts`]
+//!   gives every ruleset a fixed cost until then);
+//! * TODO (step 4): parallel workers with work sharing (see the `prover` module);
+//! * TODO (step 5): costs that depend on the sequent or the proof history, recomputed when such
+//!   a candidate is chosen (see the `agenda` module);
+//! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
+//!   them.
 //!
 //! # Choosing a candidate
 //!
@@ -41,9 +51,14 @@
 //! [`Theory`]: dale_theory::Theory
 
 mod agenda;
+mod cache;
+mod candidate;
 mod cost;
+mod hash;
 mod prover;
+mod rebuild;
 
-pub use agenda::{Agenda, Candidate};
+pub use agenda::Agenda;
+pub use candidate::Candidate;
 pub use cost::{Cost, CostCtx, CostModel, RulesetCosts};
 pub use prover::{Config, Outcome, prove, prove_theory};

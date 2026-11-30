@@ -1962,6 +1962,100 @@ mod applying {
     }
 
     #[test]
+    fn find_alone_then_assumes_is_the_whole_match() {
+        // `close` (\assumes(x ==>) \find(==> x)) and a term find with a two-pattern \assumes:
+        // matching the find first and the \assumes later gives the matches of the whole rule
+        let mut f = fx();
+        let (p, three, zero) = (f.c(f.p), f.c(f.three), f.c(f.zero));
+        let q = f.pool.mk_inferred(f.le, &[], &[three, zero]).unwrap();
+        let pq = f.and(p, q);
+        let mut r = rb(&mut f, "close");
+        let x = r.declare_sv(f.names.intern("x"), SvKind::Formula, SortReq::Any);
+        let px = r.sv(x).unwrap();
+        r.find_sequent(None, Some(px));
+        r.assume(Side::Antecedent, px);
+        let close = r.finish().unwrap();
+        let mut r = rb(&mut f, "known");
+        let x = r.declare_sv(f.names.intern("x"), SvKind::Formula, SortReq::Any);
+        let y = r.declare_sv(f.names.intern("y"), SvKind::Formula, SortReq::Any);
+        let (px, py) = (r.sv(x).unwrap(), r.sv(y).unwrap());
+        let and = r.app(f.and, &[], &[], &[px, py]).unwrap();
+        r.find_term(px);
+        r.assume(Side::Antecedent, and);
+        r.assume(Side::Antecedent, py);
+        let tx = r.tmpl_sv(x).unwrap();
+        r.goal(GoalTemplate::new(Replace::Term(tx)));
+        let known = r.finish().unwrap();
+        let seq = Sequent::from_formulas(&f.pool, &[pq, q, p], &[p, pq, q]).unwrap();
+        let whole_seq = |rule: &Rule, at: usize| {
+            let mut b = Bindings::new(rule);
+            let mut out = Vec::new();
+            let _ = match_sequent_at(&f.pool, rule, &seq, Side::Succedent, at, &mut b, &mut |m| {
+                out.push(m.matched().to_vec());
+                ControlFlow::Continue(())
+            });
+            out
+        };
+        let split_seq = |rule: &Rule, at: usize, focus: Option<(usize, usize)>| {
+            let mut b = Bindings::new(rule);
+            let mut finds = Vec::new();
+            let _ =
+                match_sequent_find_at(&f.pool, rule, &seq, Side::Succedent, at, &mut b, &mut |m| {
+                    finds.push(m.clone());
+                    ControlFlow::Continue(())
+                });
+            let mut out = Vec::new();
+            for mut m in finds {
+                let _ = match_assumes(&f.pool, rule, &seq, focus, &mut m, &mut |m| {
+                    out.push(m.matched().to_vec());
+                    ControlFlow::Continue(())
+                });
+            }
+            out
+        };
+        for at in 0..3 {
+            assert_eq!(whole_seq(&close, at), split_seq(&close, at, None), "{at}");
+        }
+        assert_eq!(split_seq(&close, 1, Some((0, 0))), whole_seq(&close, 1));
+        assert!(split_seq(&close, 1, Some((0, 1))).is_empty());
+        let whole_term = |t: TermIdx| {
+            let mut b = Bindings::new(&known);
+            let mut out = Vec::new();
+            let _ = match_term(&f.pool, &known, &seq, t, &mut b, &mut |m| {
+                out.push(m.matched().to_vec());
+                ControlFlow::Continue(())
+            });
+            out
+        };
+        let split_term = |t: TermIdx, focus| {
+            let mut b = Bindings::new(&known);
+            let mut finds = Vec::new();
+            let _ = match_term_find(&f.pool, &known, t, &mut b, &mut |m| {
+                finds.push(m.clone());
+                ControlFlow::Continue(())
+            });
+            let mut out = Vec::new();
+            for mut m in finds {
+                let _ = match_assumes(&f.pool, &known, &seq, focus, &mut m, &mut |m| {
+                    out.push(m.matched().to_vec());
+                    ControlFlow::Continue(())
+                });
+            }
+            out
+        };
+        let a = Side::Antecedent;
+        for t in [p, q, pq] {
+            assert_eq!(whole_term(t), split_term(t, None));
+        }
+        // `p`: and(p, q) at 0 and q at 1
+        assert_eq!(whole_term(p), vec![vec![(a, 0), (a, 1)]]);
+        // focused on each new formula, the match is found once
+        assert_eq!(split_term(p, Some((0, 0))), whole_term(p));
+        assert_eq!(split_term(p, Some((1, 1))), whole_term(p));
+        assert!(split_term(p, Some((1, 0))).is_empty());
+    }
+
+    #[test]
     fn sequent_rules_branch_and_close() {
         let mut f = fx();
         let (p, three, zero) = (f.c(f.p), f.c(f.three), f.c(f.zero));

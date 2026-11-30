@@ -106,6 +106,7 @@ dependencies = [
  "dale-logic",
  "dale-theory",
  "dale-util",
+ "smallvec",
 ]
 
 [[package]]

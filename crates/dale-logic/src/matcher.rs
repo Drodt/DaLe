@@ -25,6 +25,8 @@
 
 use std::ops::ControlFlow;
 
+use smallvec::SmallVec;
+
 use crate::ids::TermIdx;
 use crate::pattern::{Cond, Find, GenPat, MetaPat, PatId, PatNode, Rule, SortReq, SvId, SvKind};
 use crate::pool::{GenArg, TermPool};
@@ -38,16 +40,19 @@ enum Undo {
 }
 
 /// The instantiation found by a match.
+///
+/// Small rules fit inline, so that a strategy can keep many matches: copying one does not
+/// allocate. (Strategies clone a `Bindings` for every match they keep.)
 #[derive(Clone, Debug, Default)]
 pub struct Bindings {
     /// For each schema variable: the matched term and the number of pattern binders above the
     /// place where it was first matched.
-    svs: Vec<Option<(TermIdx, u32)>>,
-    slots: Vec<Option<GenArg>>,
-    trail: Vec<Undo>,
+    svs: SmallVec<[Option<(TermIdx, u32)>; 4]>,
+    slots: SmallVec<[Option<GenArg>; 2]>,
+    trail: SmallVec<[Undo; 4]>,
     /// The sequent formulas matched so far: the `\find` parts first, then the `\assumes`
     /// formulas, as (side, index in the semisequent).
-    matched: Vec<(Side, u32)>,
+    matched: SmallVec<[(Side, u32); 3]>,
 }
 
 impl Bindings {
@@ -83,6 +88,15 @@ impl Bindings {
     /// in order. Complete when the match callback is called.
     pub fn matched(&self) -> &[(Side, u32)] {
         &self.matched
+    }
+
+    /// Moves the `k`-th formula of [`matched`](Self::matched) to `index` of its side. A strategy
+    /// that keeps a match while the sequent changes uses this to give [`apply_rule`] the
+    /// positions in the current sequent (the formulas must be the same).
+    ///
+    /// [`apply_rule`]: crate::apply_rule
+    pub fn set_matched_index(&mut self, k: usize, index: u32) {
+        self.matched[k].1 = index;
     }
 
     /// The generic argument bound to slot `i`.
@@ -156,7 +170,7 @@ impl Bindings {
     pub fn instantiation(&self) -> Instantiation {
         Instantiation {
             svs: self.svs.iter().map(|x| x.map(|(t, _)| t)).collect(),
-            slots: self.slots.clone().into_boxed_slice(),
+            slots: self.slots.iter().copied().collect(),
         }
     }
 }
@@ -199,6 +213,8 @@ struct Ctx<'a> {
     /// patterns before `a` on that side do not match formula `i` (so that each match is found
     /// for exactly one `a`, see [`match_no_find_at`]).
     focus: Option<(usize, usize)>,
+    /// Stop after the find: no `\assumes`, no conditions ([`match_term_find`]).
+    find_only: bool,
 }
 
 impl Ctx<'_> {
@@ -274,6 +290,9 @@ impl Ctx<'_> {
         assumes: usize,
         k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
+        if self.find_only && find.is_empty() {
+            return k(b);
+        }
         let mut skip = None;
         let (side, pat, at, rest_find, rest_assumes) = if let Some((f, r)) = find.split_first() {
             (f.side, f.pat, f.at, r, assumes)
@@ -418,6 +437,34 @@ pub fn match_term(
     b: &mut Bindings,
     k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
+    term_steps(pool, rule, seq, t, false, b, k)
+}
+
+/// Only the `\find` part of [`match_term`]: `k` is called for each match of the find pattern at
+/// `t`, before the `\assumes` patterns and the conditions, which [`match_assumes`] adds later.
+/// A strategy uses this to keep the find matches of a formula while the rest of the sequent
+/// changes. The match only depends on `t`.
+pub fn match_term_find(
+    pool: &TermPool,
+    rule: &Rule,
+    t: TermIdx,
+    b: &mut Bindings,
+    k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    // the sequent is not read before the `\assumes`
+    let seq = Sequent::new();
+    term_steps(pool, rule, &seq, t, true, b, k)
+}
+
+fn term_steps(
+    pool: &TermPool,
+    rule: &Rule,
+    seq: &Sequent,
+    t: TermIdx,
+    find_only: bool,
+    b: &mut Bindings,
+    k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let Find::Term(p) = rule.find() else {
         return ControlFlow::Continue(());
     };
@@ -426,6 +473,7 @@ pub fn match_term(
         rule,
         seq,
         focus: None,
+        find_only,
     };
     let mark = b.mark();
     let r = if cx.m(b, p, t, 0) {
@@ -446,7 +494,7 @@ pub fn match_sequent(
     b: &mut Bindings,
     k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
-    sequent_steps(pool, rule, seq, None, b, k)
+    sequent_steps(pool, rule, seq, None, false, b, k)
 }
 
 /// Like [`match_sequent`], with the find part on `side` matched only against the formula at
@@ -462,7 +510,54 @@ pub fn match_sequent_at(
     b: &mut Bindings,
     k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
-    sequent_steps(pool, rule, seq, Some((side, index)), b, k)
+    sequent_steps(pool, rule, seq, Some((side, index)), false, b, k)
+}
+
+/// Only the `\find` part of [`match_sequent_at`] (see [`match_term_find`]). The find formulas
+/// are in [`Bindings::matched`].
+pub fn match_sequent_find_at(
+    pool: &TermPool,
+    rule: &Rule,
+    seq: &Sequent,
+    side: Side,
+    index: usize,
+    b: &mut Bindings,
+    k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    sequent_steps(pool, rule, seq, Some((side, index)), true, b, k)
+}
+
+/// Completes a match of the `\find` alone (from [`match_term_find`] or
+/// [`match_sequent_find_at`], kept in `b`): matches the `\assumes` patterns against `seq`, then
+/// checks the conditions, and calls `k` for each complete match. The positions of the find
+/// formulas in [`Bindings::matched`] are not read; they are those of the sequent the find was
+/// matched in (see [`Bindings::set_matched_index`]).
+///
+/// With `focus = Some((a, i))`, only the matches in which pattern `a` matches the formula `i` of
+/// its side and no earlier pattern of that side matches it, as in [`match_no_find_at`]: for a
+/// new formula, trying every pattern of its side yields each match that uses it once.
+pub fn match_assumes(
+    pool: &TermPool,
+    rule: &Rule,
+    seq: &Sequent,
+    focus: Option<(usize, usize)>,
+    b: &mut Bindings,
+    k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    if focus.is_some_and(|(a, _)| a >= rule.assumes().len()) {
+        return ControlFlow::Continue(());
+    }
+    let cx = Ctx {
+        pool,
+        rule,
+        seq,
+        focus,
+        find_only: false,
+    };
+    let mark = b.mark();
+    let r = cx.steps(b, &[], 0, k);
+    b.undo(mark);
+    r
 }
 
 fn sequent_steps(
@@ -470,6 +565,7 @@ fn sequent_steps(
     rule: &Rule,
     seq: &Sequent,
     focus: Option<(Side, usize)>,
+    find_only: bool,
     b: &mut Bindings,
     k: &mut dyn FnMut(&Bindings) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
@@ -504,6 +600,7 @@ fn sequent_steps(
         rule,
         seq,
         focus: None,
+        find_only,
     };
     let mark = b.mark();
     let r = cx.steps(b, &find[..n], 0, k);
@@ -561,6 +658,7 @@ fn no_find_steps(
         rule,
         seq,
         focus,
+        find_only: false,
     };
     let mark = b.mark();
     let r = cx.steps(b, &[], 0, k);

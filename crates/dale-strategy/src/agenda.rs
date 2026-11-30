@@ -1,198 +1,977 @@
-//! The agenda of a goal: its candidates and the choice among them.
+//! The agenda of a goal: its candidates, kept from goal to goal.
+//!
+//! An agenda holds every candidate of its goal, as [`rebuild::all_candidates`] would compute it,
+//! and the candidate to apply is the least by [`Candidate::cmp_key`]. A child goal's agenda is
+//! made from its parent's ([`Agenda::child`]): the candidates that use a formula the step removed
+//! are dropped, and only the new formulas are matched. That makes a step cost time in proportion
+//! to what it changed, not to the size of the goal.
+//!
+//! # Formulas
+//!
+//! Candidates refer to formulas as `(side, TermIdx)`, which names one formula since a side has no
+//! duplicates, and not by position, which changes when formulas before it are removed. Positions
+//! are looked up when a candidate is handed out ([`Agenda::best`]).
+//!
+//! The tie-break compares positions, so candidates are ordered by a *label* per formula instead:
+//! labels increase along each side, and a formula keeps its label while it stays in the sequent
+//! (a step keeps the old formulas of a side in their order). Labels thus order candidates as
+//! positions do, and the order key of a candidate does not change. New formulas get labels
+//! between those of their neighbours; when there is no room left, the agenda is built anew with
+//! fresh labels, which gives the same candidates.
+//!
+//! # `\assumes`
+//!
+//! A new formula can complete an old find: `close` matches `\find(==> b)` and then needs `b` in
+//! the antecedent. So for rules with `\assumes` the agenda also keeps the *find matches* (the
+//! find alone, from [`match_term_find`] or [`match_sequent_find_at`]). When a formula is added,
+//! the find matches that may use it are completed against the new sequent ([`match_assumes`],
+//! focused on the new formula):
+//! * a pattern whose formula the find fixes (`b` in `close`, or a ground pattern) puts its find
+//!   match on the *waiting* list of exactly that formula, so a new formula only wakes the find
+//!   matches it completes;
+//! * any other pattern puts it on the *dormant* list of its rule and pattern, which is looked at
+//!   when the rule index says that the pattern may match the new formula
+//!   ([`RuleIndex::find_assumes_candidates`]).
+//!
+//! Rules without find, with `\assumes`, are matched with each new formula through
+//! [`RuleIndex::assumes_candidates`] and [`match_no_find_at`].
+//!
+//! # Costs
+//!
+//! A candidate's cost is computed once, when it is found, and kept while the candidate stays.
+//! That is right as long as costs only depend on the rule and the match (true for
+//! [`RulesetCosts`](crate::RulesetCosts)).
+//!
+//! TODO (step 5 of the design): costs that read the rest of the sequent or the proof history
+//! (the `sequent` and `history` stages of the `\rulesets` expressions) must be computed again
+//! when such a candidate reaches the top, and put back if it got worse.
+//!
+//! [`rebuild::all_candidates`]: crate::rebuild::all_candidates
 
 use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use dale_logic::{
-    Bindings, Find, PosInOccurrence, PosInTerm, Rule, RuleId, RuleIndex, Sequent, Side, TermIdx,
-    TermPool, match_no_find, match_sequent_at, match_term,
+    AssumesRef, Bindings, Find, NewFormulas, PatNode, PosInOccurrence, PosInTerm, Rule, RuleId,
+    Sequent, Side, TermIdx, match_assumes, match_no_find, match_no_find_at, match_sequent_at,
+    match_sequent_find_at,
 };
+use smallvec::SmallVec;
 
+use crate::cache::{MatchCache, TermMatch};
+use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
+use crate::hash::{FxMap, FxSet};
 
-/// A match of an automatic rule in a goal, with its cost.
-#[derive(Clone, Debug)]
-pub struct Candidate {
-    pub rule: RuleId,
-    /// Where a term `\find` matched; `None` for the other rules (see [`Bindings::matched`]).
-    pub find: Option<PosInOccurrence>,
-    pub bindings: Bindings,
-    /// The cost from the cost model.
-    pub cost: Cost,
-    /// The depth of the node where the newest formula the candidate uses entered the sequent.
-    pub birth: u32,
-    /// `cost` plus the age term: what candidates are compared by first.
-    pub key: Cost,
+type Formula = (Side, TermIdx);
+
+/// Where a formula is in the order of the tie-break: (in the succedent, label).
+type Place = (bool, u64);
+
+/// The distance between the labels of formulas that are laid out afresh, and between appended
+/// ones.
+const GAP: u64 = 1 << 32;
+
+#[derive(Clone, Copy, Debug)]
+struct Meta {
+    /// The depth of the node where the formula entered the sequent.
+    birth: u32,
+    label: u64,
 }
 
-impl Candidate {
-    /// The order of [`Agenda::best`]: `key`, then the tie-break of the crate documentation.
-    pub fn cmp_key(&self, o: &Candidate) -> Ordering {
+/// A term find: the formula, and the position of the matched term in it.
+type TermFind = (Side, TermIdx, PosInTerm);
+
+#[derive(Debug)]
+struct Cand {
+    rule: RuleId,
+    find: Option<TermFind>,
+    /// The formulas of [`Bindings::matched`], in order.
+    matched: SmallVec<[Formula; 2]>,
+    /// The positions in [`Bindings::matched`] are those of the goal the candidate was found in.
+    bindings: Arc<Bindings>,
+    cost: Cost,
+    birth: u32,
+    key: Cost,
+    find_place: Option<Place>,
+    matched_places: SmallVec<[Place; 2]>,
+}
+
+impl Cand {
+    /// [`Candidate::cmp_key`], with labels for positions.
+    fn cmp_order(&self, o: &Cand) -> Ordering {
         self.key
             .cmp(&o.key)
             .then(self.rule.cmp(&o.rule))
-            .then_with(|| cmp_pos(self.find.as_ref(), o.find.as_ref()))
-            .then_with(|| {
-                let side = |s: Side| s == Side::Succedent;
-                let m = |c: &Candidate| {
-                    c.bindings
-                        .matched()
-                        .iter()
-                        .map(|&(s, i)| (side(s), i))
-                        .collect::<Vec<_>>()
-                };
-                m(self).cmp(&m(o))
+            .then_with(|| match (&self.find, &o.find) {
+                (Some(a), Some(b)) => self
+                    .find_place
+                    .cmp(&o.find_place)
+                    .then_with(|| a.2.as_slice().cmp(b.2.as_slice())),
+                (a, b) => a.is_some().cmp(&b.is_some()),
             })
+            .then_with(|| self.matched_places.cmp(&o.matched_places))
     }
 }
 
-fn cmp_pos(a: Option<&PosInOccurrence>, b: Option<&PosInOccurrence>) -> Ordering {
-    let k = |p: &PosInOccurrence| (p.side == Side::Succedent, p.index);
-    match (a, b) {
-        (Some(a), Some(b)) => k(a)
-            .cmp(&k(b))
-            .then_with(|| a.term_pos.as_slice().cmp(b.term_pos.as_slice())),
-        (a, b) => a.is_some().cmp(&b.is_some()),
+/// A match of the find of a rule with `\assumes`, waiting to be completed by new formulas.
+#[derive(Debug)]
+struct FindMatch {
+    rule: RuleId,
+    find: Option<TermFind>,
+    /// The formulas of a sequent find (the start of [`Bindings::matched`]).
+    parts: SmallVec<[Formula; 2]>,
+    bindings: Arc<Bindings>,
+    /// The latest birth of the find formulas.
+    birth: u32,
+    find_place: Option<Place>,
+    parts_places: SmallVec<[Place; 2]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Item {
+    Cand(u32),
+    Find(u32),
+}
+
+#[derive(Clone, Debug)]
+struct HeapItem {
+    id: u32,
+    cand: Arc<Cand>,
+}
+
+impl PartialEq for HeapItem {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for HeapItem {}
+impl PartialOrd for HeapItem {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for HeapItem {
+    /// Reversed: [`BinaryHeap`] puts the greatest on top.
+    fn cmp(&self, o: &Self) -> Ordering {
+        o.cand.cmp_order(&self.cand).then(o.id.cmp(&self.id))
     }
 }
 
-/// What building an agenda needs besides the goal.
-pub(crate) struct Env<'a, C> {
-    pub pool: &'a TermPool,
-    pub rules: &'a [Rule],
-    /// An index of the automatic rules only.
-    pub index: &'a RuleIndex,
-    pub costs: &'a C,
-    pub age_weight: i64,
-}
+/// What identifies a candidate: two matches of a rule that use the same formulas (and the same
+/// term position) have the same bindings.
+type Identity = (RuleId, Option<TermFind>, SmallVec<[Formula; 2]>);
 
 /// The candidates of one goal: every match of an automatic rule in its sequent whose cost is not
-/// [`Cost::TOP`], each once.
+/// [`Cost::TOP`], each once. See the module documentation.
 #[derive(Debug, Default)]
 pub struct Agenda {
-    cands: Vec<Candidate>,
+    /// Per side (`[antecedent, succedent]`) and position.
+    meta: [Vec<Meta>; 2],
+    /// By id; `None` once dropped.
+    cands: Vec<Option<Arc<Cand>>>,
+    /// The candidates, least on top; dropped ones are skipped when they reach the top.
+    heap: BinaryHeap<HeapItem>,
+    finds: Vec<Option<Arc<FindMatch>>>,
+    /// The candidates and find matches that use a formula (also dropped ones, until compacted).
+    by_formula: FxMap<Formula, SmallVec<[Item; 4]>>,
+    /// The find matches whose `\assumes` pattern (the second number) can only match that formula.
+    waiting: FxMap<Formula, SmallVec<[(u32, u32); 2]>>,
+    /// The other find matches, by rule and `\assumes` pattern.
+    dormant: FxMap<(RuleId, u32), Vec<u32>>,
+    live_cands: usize,
+    live_finds: usize,
+}
+
+/// Buffers for changing agendas, kept by the worker (in its [`MatchCache`]) so that a change
+/// does not allocate them anew.
+#[derive(Default)]
+pub(crate) struct Bufs {
+    out: Vec<RuleId>,
+    refs: Vec<AssumesRef>,
+    todo: Vec<(TermIdx, PosInTerm)>,
+    tms: Vec<TermMatch>,
+    /// Identities of the candidates found through a focused match in this change: a match that
+    /// uses two new formulas is found for each of them.
+    seen: FxSet<Identity>,
+    /// The same for find matches of rules whose find has two parts.
+    seen_finds: FxSet<(RuleId, SmallVec<[Formula; 2]>)>,
+}
+
+impl Clone for Agenda {
+    /// A copy for a sibling goal, with room to grow: the copy gets new candidates right away, and
+    /// growing a vector from its exact size would copy it again.
+    fn clone(&self) -> Self {
+        fn roomy<T: Clone>(v: &[T]) -> Vec<T> {
+            let mut out = Vec::with_capacity(v.len() + v.len() / 2 + 8);
+            out.extend_from_slice(v);
+            out
+        }
+        let mut heap = roomy(self.heap.as_slice());
+        // dropped candidates are not worth copying
+        heap.retain(|h| self.cands[h.id as usize].is_some());
+        Agenda {
+            meta: [roomy(&self.meta[0]), roomy(&self.meta[1])],
+            cands: roomy(&self.cands),
+            heap: BinaryHeap::from(heap),
+            finds: roomy(&self.finds),
+            by_formula: self.by_formula.clone(),
+            waiting: self.waiting.clone(),
+            dormant: self.dormant.clone(),
+            live_cands: self.live_cands,
+            live_finds: self.live_finds,
+        }
+    }
+}
+
+/// Buffers for [`Agenda::child`].
+#[derive(Default)]
+pub(crate) struct ChildBufs {
+    labels: Vec<Option<Meta>>,
+    removed: Vec<Formula>,
+    fresh_at: [Vec<usize>; 2],
+    meta: [Vec<Meta>; 2],
+}
+
+/// The state of one change of an agenda.
+struct Build<'a, 'e, C> {
+    env: &'a Env<'e, C>,
+    cache: &'a mut MatchCache,
+    seq: &'a Sequent,
+    bufs: Bufs,
+}
+
+impl<'a, 'e, C> Build<'a, 'e, C> {
+    fn new(env: &'a Env<'e, C>, cache: &'a mut MatchCache, seq: &'a Sequent) -> Self {
+        let mut bufs = std::mem::take(&mut cache.bufs);
+        bufs.seen.clear();
+        bufs.seen_finds.clear();
+        Build {
+            env,
+            cache,
+            seq,
+            bufs,
+        }
+    }
+
+    fn finish(self) {
+        self.cache.bufs = self.bufs;
+    }
+}
+
+impl<'a, 'e, C: CostModel> Build<'a, 'e, C> {
+    fn take(&mut self, r: RuleId) -> Bindings {
+        self.cache.take(self.env.rules, r)
+    }
+
+    fn put(&mut self, r: RuleId, b: Bindings) {
+        self.cache.put(r, b);
+    }
 }
 
 impl Agenda {
-    /// Matches every formula of `seq` against the rule index. `births` gives, per side
-    /// (`[antecedent, succedent]`) and position, the depth at which the formula entered the
-    /// sequent.
+    /// The agenda of a goal with nothing to start from (the root): every formula is matched.
     pub(crate) fn for_goal<C: CostModel>(
         env: &Env<'_, C>,
+        cache: &mut MatchCache,
+        seq: &Sequent,
+    ) -> Agenda {
+        let births = [Side::Antecedent, Side::Succedent].map(|s| vec![0; seq.semisequent(s).len()]);
+        Self::build(env, cache, seq, &births)
+    }
+
+    /// Builds the agenda of `seq` from scratch, with the given births and fresh labels.
+    fn build<C: CostModel>(
+        env: &Env<'_, C>,
+        cache: &mut MatchCache,
         seq: &Sequent,
         births: &[Vec<u32>; 2],
     ) -> Agenda {
-        let mut ag = Agenda::default();
-        let mut bs: Vec<Option<Bindings>> = vec![None; env.rules.len()];
-        let mut out = Vec::new();
-        let add = |ag: &mut Agenda, rule: RuleId, find: Option<PosInOccurrence>, b: &Bindings| {
-            let r = &env.rules[rule as usize];
-            let cost = env.costs.cost(&CostCtx {
-                pool: env.pool,
-                rule_id: rule,
-                rule: r,
-                seq,
-                find: find.as_ref(),
-                bindings: b,
-            });
-            if cost.is_top() {
-                return;
-            }
-            let birth_of = |side: Side, i: usize| births[side_ix(side)][i];
-            let mut birth = find.as_ref().map_or(0, |p| birth_of(p.side, p.index));
-            for &(side, i) in b.matched() {
-                birth = birth.max(birth_of(side, i as usize));
-            }
-            let key = cost + Cost(env.age_weight.saturating_mul(birth as i64));
-            ag.cands.push(Candidate {
-                rule,
-                find,
-                bindings: b.clone(),
-                cost,
-                birth,
-                key,
-            });
+        let mut ag = Agenda {
+            meta: [0, 1].map(|k| {
+                births[k]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &birth)| Meta {
+                        birth,
+                        label: (i as u64 + 1) * GAP,
+                    })
+                    .collect()
+            }),
+            ..Agenda::default()
         };
-        // one `Bindings` per rule, created when first needed and reused
-        let take = |bs: &mut Vec<Option<Bindings>>, r: RuleId| -> Bindings {
-            bs[r as usize]
-                .take()
-                .unwrap_or_else(|| Bindings::new(&env.rules[r as usize]))
-        };
-        for side in [Side::Antecedent, Side::Succedent] {
-            for (i, &f) in seq.semisequent(side).iter().enumerate() {
-                // sequent finds with a part on this side, focused on `f`
-                env.index.sequent_candidates(env.pool, side, f, &mut out);
-                for &r in &out {
-                    let rule = &env.rules[r as usize];
-                    // a find with parts on both sides is found from its antecedent formula
-                    if let Find::Sequent { ante: Some(_), .. } = rule.find()
-                        && side == Side::Succedent
-                    {
-                        continue;
-                    }
-                    let mut b = take(&mut bs, r);
-                    let _ = match_sequent_at(env.pool, rule, seq, side, i, &mut b, &mut |m| {
-                        add(&mut ag, r, None, m);
-                        ControlFlow::Continue(())
-                    });
-                    bs[r as usize] = Some(b);
-                }
-                // term finds at every subterm
-                let mut todo: Vec<(TermIdx, PosInTerm)> = vec![(f, PosInTerm::top())];
-                while let Some((t, path)) = todo.pop() {
-                    env.index.candidates(env.pool, t, &mut out);
-                    for &r in &out {
-                        let rule = &env.rules[r as usize];
-                        let pos = PosInOccurrence::new(side, i, path.clone());
-                        let mut b = take(&mut bs, r);
-                        let _ = match_term(env.pool, rule, seq, t, &mut b, &mut |m| {
-                            add(&mut ag, r, Some(pos.clone()), m);
-                            ControlFlow::Continue(())
-                        });
-                        bs[r as usize] = Some(b);
-                    }
-                    for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
-                        todo.push((s, path.down(k as u16)));
-                    }
-                }
-            }
-        }
-        // rules without find: those with `\assumes` (the plain ones, like `cut`, have free schema
-        // variables and are not automatic)
-        for &r in env.index.no_find() {
+        let new = [Side::Antecedent, Side::Succedent]
+            .map(|s| (0..seq.semisequent(s).len()).collect::<Vec<_>>());
+        ag.ingest(env, cache, seq, &new, false);
+        // rules without find and `\assumes` apply to every goal and use no formula: found once at
+        // the root (or a rebuild), they stay
+        for &r in env.index.no_find_plain() {
             let rule = &env.rules[r as usize];
-            let mut b = take(&mut bs, r);
+            let mut b = cache.take(env.rules, r);
+            let mut found: SmallVec<[Bindings; 1]> = SmallVec::new();
             let _ = match_no_find(env.pool, rule, seq, &mut b, &mut |m| {
-                add(&mut ag, r, None, m);
+                found.push(m.clone());
                 ControlFlow::Continue(())
             });
-            bs[r as usize] = Some(b);
+            cache.put(r, b);
+            let mut bx = Build::new(env, cache, seq);
+            for m in found {
+                ag.add_cand(
+                    &mut bx,
+                    r,
+                    None,
+                    SmallVec::new(),
+                    Arc::new(m),
+                    0,
+                    None,
+                    SmallVec::new(),
+                    false,
+                );
+            }
+            bx.finish();
         }
         ag
     }
 
-    /// The candidate to apply: the least by [`Candidate::cmp_key`].
-    pub fn best(&self) -> Option<&Candidate> {
-        self.cands.iter().min_by(|a, b| a.cmp_key(b))
+    /// The agenda of a child of this agenda's goal `parent`, whose sequent is `child`. `new`
+    /// gives the positions of the formulas the step put in (`None`: unknown, every formula not
+    /// in the parent is new); they are born at `depth`.
+    pub(crate) fn child<C: CostModel>(
+        mut self,
+        env: &Env<'_, C>,
+        cache: &mut MatchCache,
+        parent: &Sequent,
+        child: &Sequent,
+        new: Option<&[NewFormulas; 2]>,
+        depth: u32,
+    ) -> Agenda {
+        let mut cb = std::mem::take(&mut cache.child_bufs);
+        let ChildBufs {
+            labels,
+            removed,
+            fresh_at,
+            meta,
+        } = &mut cb;
+        removed.clear();
+        let mut room = true;
+        for side in [Side::Antecedent, Side::Succedent] {
+            let k = side_ix(side);
+            let (old, kid) = (
+                parent.semisequent(side).as_slice(),
+                child.semisequent(side).as_slice(),
+            );
+            let is_fresh = |i: usize| {
+                new.is_some_and(|n| {
+                    let i = i as u32;
+                    n[k].inserted.contains(&i) || n[k].appended.contains(&i)
+                })
+            };
+            // the old formulas a child keeps are a subsequence of the parent's: one pass finds
+            // them and their labels; new ones get `None` for now
+            labels.clear();
+            fresh_at[k].clear();
+            let mut j = 0;
+            for (i, &f) in kid.iter().enumerate() {
+                if !is_fresh(i) {
+                    let start = j;
+                    while j < old.len() && old[j] != f {
+                        j += 1;
+                    }
+                    if j < old.len() {
+                        removed.extend(old[start..j].iter().map(|&g| (side, g)));
+                        labels.push(Some(self.meta[k][j]));
+                        j += 1;
+                        continue;
+                    }
+                    // not in the parent after all (only if `new` is unknown or wrong)
+                    j = start;
+                }
+                labels.push(None);
+                fresh_at[k].push(i);
+            }
+            // an old formula that is new again elsewhere on the side was removed too
+            removed.extend(old[j..].iter().map(|&g| (side, g)));
+            let out = &mut meta[k];
+            out.clear();
+            let mut i = 0;
+            while i < labels.len() {
+                if let Some(m) = labels[i] {
+                    out.push(m);
+                    i += 1;
+                    continue;
+                }
+                let run = labels[i..].iter().take_while(|l| l.is_none()).count();
+                let lo = out.last().map_or(0, |m: &Meta| m.label);
+                let hi = labels.get(i + run).map(|l| l.unwrap().label);
+                let n = run as u64;
+                let step = match hi {
+                    // appended: a fixed gap, as long as there is room
+                    None if lo.checked_add(n.saturating_mul(GAP)).is_some() => GAP,
+                    None => (u64::MAX - lo) / (n + 1),
+                    Some(hi) => (hi - lo) / (n + 1),
+                };
+                if step == 0 {
+                    room = false;
+                }
+                for r in 0..n {
+                    out.push(Meta {
+                        birth: depth,
+                        label: lo.wrapping_add(step.wrapping_mul(r + 1)),
+                    });
+                }
+                i += run;
+            }
+        }
+        if !room {
+            let births = [0, 1].map(|k| meta[k].iter().map(|m| m.birth).collect());
+            cache.child_bufs = cb;
+            return Self::build(env, cache, child, &births);
+        }
+        // the old metadata goes into the buffers, to be reused
+        std::mem::swap(&mut self.meta, meta);
+        for &f in removed.iter() {
+            self.remove_formula(env.rules, f);
+        }
+        self.ingest(env, cache, child, fresh_at, true);
+        cache.child_bufs = cb;
+        if self.cands.len() > 2 * self.live_cands + 64
+            || self.finds.len() > 2 * self.live_finds + 64
+        {
+            self.compact(env.rules);
+        }
+        self
     }
 
-    pub fn candidates(&self) -> &[Candidate] {
-        &self.cands
+    /// The candidate to apply, the least by [`Candidate::cmp_key`], with positions in `seq`, the
+    /// sequent of the agenda's goal. It stays in the agenda.
+    pub fn best(&mut self, seq: &Sequent) -> Option<Candidate> {
+        while let Some(top) = self.heap.peek() {
+            if self.cands[top.id as usize].is_none() {
+                self.heap.pop();
+                continue;
+            }
+            return Some(resolve(&top.cand, seq));
+        }
+        None
     }
 
+    /// All candidates, with positions in `seq` (the sequent of the agenda's goal), in no
+    /// particular order.
+    pub fn candidates(&self, seq: &Sequent) -> Vec<Candidate> {
+        self.cands
+            .iter()
+            .flatten()
+            .map(|c| resolve(c, seq))
+            .collect()
+    }
+
+    /// The number of candidates.
     pub fn len(&self) -> usize {
-        self.cands.len()
+        self.live_cands
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cands.is_empty()
+        self.live_cands == 0
+    }
+
+    /// Per side and position, the depth at which the formula entered the sequent.
+    pub fn births(&self) -> [Vec<u32>; 2] {
+        [0, 1].map(|k| self.meta[k].iter().map(|m| m.birth).collect())
+    }
+
+    fn remove_formula(&mut self, rules: &[Rule], f: Formula) {
+        let Some(items) = self.by_formula.remove(&f) else {
+            return;
+        };
+        for it in items {
+            match it {
+                Item::Cand(id) => {
+                    if self.cands[id as usize].take().is_some() {
+                        self.live_cands -= 1;
+                    }
+                }
+                Item::Find(id) => {
+                    if let Some(fm) = self.finds[id as usize].take() {
+                        self.live_finds -= 1;
+                        // off the waiting lists too (they are keyed by the formula waited for,
+                        // and would fill up with dropped find matches); the dormant lists are
+                        // cleaned when compacting
+                        let rule = &rules[fm.rule as usize];
+                        for (j, a) in rule.assumes().iter().enumerate() {
+                            if let Some(t) = determined(rule, &fm.bindings, j)
+                                && let Some(w) = self.waiting.get_mut(&(a.side, t))
+                            {
+                                w.retain(|&mut (x, _)| x != id);
+                                if w.is_empty() {
+                                    self.waiting.remove(&(a.side, t));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds the candidates that use one of the formulas at the positions `new` of `seq` (and
+    /// with `wake`, those that complete an older find match).
+    fn ingest<C: CostModel>(
+        &mut self,
+        env: &Env<'_, C>,
+        cache: &mut MatchCache,
+        seq: &Sequent,
+        new: &[Vec<usize>; 2],
+        wake: bool,
+    ) {
+        let mut bx = Build::new(env, cache, seq);
+        let first_find = self.finds.len() as u32;
+        for side in [Side::Antecedent, Side::Succedent] {
+            for &i in &new[side_ix(side)] {
+                let f = seq.semisequent(side).as_slice()[i];
+                self.sequent_finds(&mut bx, side, i, f);
+                self.term_finds(&mut bx, side, i, f);
+                self.no_finds(&mut bx, side, i, f);
+            }
+        }
+        if !wake {
+            bx.finish();
+            return;
+        }
+        let mut refs = std::mem::take(&mut bx.bufs.refs);
+        for side in [Side::Antecedent, Side::Succedent] {
+            for &i in &new[side_ix(side)] {
+                let f = seq.semisequent(side).as_slice()[i];
+                let mut woken: SmallVec<[(u32, u32); 4]> = SmallVec::new();
+                if let Some(w) = self.waiting.get(&(side, f)) {
+                    woken.extend(w.iter().copied());
+                }
+                env.index
+                    .find_assumes_candidates(env.pool, side, f, &mut refs);
+                for &(r, j) in &refs {
+                    if let Some(d) = self.dormant.get(&(r, j)) {
+                        woken.extend(d.iter().map(|&id| (id, j)));
+                    }
+                }
+                for (id, j) in woken {
+                    // find matches of this change were completed with every formula already
+                    if id >= first_find {
+                        continue;
+                    }
+                    if let Some(fm) = self.finds[id as usize].clone() {
+                        self.complete(&mut bx, &fm, Some((j as usize, i)));
+                    }
+                }
+            }
+        }
+        bx.bufs.refs = refs;
+        bx.finish();
+    }
+
+    fn sequent_finds<C: CostModel>(
+        &mut self,
+        bx: &mut Build<'_, '_, C>,
+        side: Side,
+        i: usize,
+        f: TermIdx,
+    ) {
+        let env = bx.env;
+        let mut rules = std::mem::take(&mut bx.bufs.out);
+        env.index.sequent_candidates(env.pool, side, f, &mut rules);
+        for &r in &rules {
+            let rule = &env.rules[r as usize];
+            let two_parts = matches!(
+                rule.find(),
+                Find::Sequent {
+                    ante: Some(_),
+                    succ: Some(_)
+                }
+            );
+            // a rule without `\assumes` is matched completely (with its conditions) right away
+            let complete = rule.assumes().is_empty();
+            let mut b = bx.take(r);
+            let mut found: SmallVec<[Bindings; 1]> = SmallVec::new();
+            let mut k = |m: &Bindings| {
+                found.push(m.clone());
+                ControlFlow::Continue(())
+            };
+            let _ = if complete {
+                match_sequent_at(env.pool, rule, bx.seq, side, i, &mut b, &mut k)
+            } else {
+                match_sequent_find_at(env.pool, rule, bx.seq, side, i, &mut b, &mut k)
+            };
+            bx.put(r, b);
+            for m in found {
+                let parts: SmallVec<[Formula; 2]> = m
+                    .matched()
+                    .iter()
+                    .map(|&(s, ix)| (s, bx.seq.semisequent(s).as_slice()[ix as usize]))
+                    .collect();
+                if two_parts && !bx.bufs.seen_finds.insert((r, parts.clone())) {
+                    continue;
+                }
+                let places: SmallVec<[Place; 2]> = m
+                    .matched()
+                    .iter()
+                    .map(|&(s, ix)| self.place(s, ix as usize))
+                    .collect();
+                let birth = m
+                    .matched()
+                    .iter()
+                    .map(|&(s, ix)| self.birth(s, ix as usize))
+                    .max()
+                    .unwrap_or(0);
+                if complete {
+                    self.add_cand(bx, r, None, parts, Arc::new(m), birth, None, places, false);
+                    continue;
+                }
+                self.add_find(
+                    bx,
+                    FindMatch {
+                        rule: r,
+                        find: None,
+                        parts,
+                        bindings: Arc::new(m),
+                        birth,
+                        find_place: None,
+                        parts_places: places,
+                    },
+                );
+            }
+        }
+        bx.bufs.out = rules;
+    }
+
+    fn term_finds<C: CostModel>(
+        &mut self,
+        bx: &mut Build<'_, '_, C>,
+        side: Side,
+        i: usize,
+        f: TermIdx,
+    ) {
+        let env = bx.env;
+        let place = self.place(side, i);
+        let birth = self.birth(side, i);
+        let mut todo = std::mem::take(&mut bx.bufs.todo);
+        let mut tms = std::mem::take(&mut bx.bufs.tms);
+        todo.push((f, PosInTerm::top()));
+        while let Some((t, path)) = todo.pop() {
+            let (matches, any) = bx.cache.get(env.pool, env.rules, env.index, t);
+            if !any {
+                continue;
+            }
+            tms.clear();
+            tms.extend_from_slice(matches);
+            for tm in tms.drain(..) {
+                let find = Some((side, f, path.clone()));
+                if tm.complete {
+                    self.add_cand(
+                        bx,
+                        tm.rule,
+                        find,
+                        SmallVec::new(),
+                        tm.bindings,
+                        birth,
+                        Some(place),
+                        SmallVec::new(),
+                        false,
+                    );
+                } else {
+                    self.add_find(
+                        bx,
+                        FindMatch {
+                            rule: tm.rule,
+                            find,
+                            parts: SmallVec::new(),
+                            bindings: tm.bindings,
+                            birth,
+                            find_place: Some(place),
+                            parts_places: SmallVec::new(),
+                        },
+                    );
+                }
+            }
+            for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
+                todo.push((s, path.down(k as u16)));
+            }
+        }
+        bx.bufs.todo = todo;
+        bx.bufs.tms = tms;
+    }
+
+    fn no_finds<C: CostModel>(
+        &mut self,
+        bx: &mut Build<'_, '_, C>,
+        side: Side,
+        i: usize,
+        f: TermIdx,
+    ) {
+        let env = bx.env;
+        let mut refs = std::mem::take(&mut bx.bufs.refs);
+        env.index.assumes_candidates(env.pool, side, f, &mut refs);
+        for &(r, j) in &refs {
+            let rule = &env.rules[r as usize];
+            let mut b = bx.take(r);
+            let mut found: SmallVec<[Bindings; 1]> = SmallVec::new();
+            let _ = match_no_find_at(env.pool, rule, bx.seq, j as usize, i, &mut b, &mut |m| {
+                found.push(m.clone());
+                ControlFlow::Continue(())
+            });
+            bx.put(r, b);
+            for m in found {
+                let (matched, places, birth) = self.formulas_of(bx.seq, &m, 0);
+                self.add_cand(bx, r, None, matched, Arc::new(m), birth, None, places, true);
+            }
+        }
+        bx.bufs.refs = refs;
+    }
+
+    /// Records a find match (if its rule has `\assumes`) and adds its completions in the current
+    /// sequent.
+    fn add_find<C: CostModel>(&mut self, bx: &mut Build<'_, '_, C>, fm: FindMatch) {
+        let rule = &bx.env.rules[fm.rule as usize];
+        let fm = Arc::new(fm);
+        if !rule.assumes().is_empty() {
+            let id = self.finds.len() as u32;
+            self.finds.push(Some(fm.clone()));
+            self.live_finds += 1;
+            self.index_find(rule, id, &fm);
+        }
+        self.complete(bx, &fm, None);
+    }
+
+    fn index_find(&mut self, rule: &Rule, id: u32, fm: &FindMatch) {
+        if let Some((s, f, _)) = fm.find {
+            self.by_formula
+                .entry((s, f))
+                .or_default()
+                .push(Item::Find(id));
+        }
+        for &p in &fm.parts {
+            self.by_formula.entry(p).or_default().push(Item::Find(id));
+        }
+        for (j, a) in rule.assumes().iter().enumerate() {
+            match determined(rule, &fm.bindings, j) {
+                Some(t) => self
+                    .waiting
+                    .entry((a.side, t))
+                    .or_default()
+                    .push((id, j as u32)),
+                None => self
+                    .dormant
+                    .entry((fm.rule, j as u32))
+                    .or_default()
+                    .push(id),
+            }
+        }
+    }
+
+    /// Adds the complete matches of a find match in the current sequent; with `focus`, only those
+    /// in which the given `\assumes` pattern matches the given (new) formula first.
+    fn complete<C: CostModel>(
+        &mut self,
+        bx: &mut Build<'_, '_, C>,
+        fm: &FindMatch,
+        focus: Option<(usize, usize)>,
+    ) {
+        let env = bx.env;
+        let rule = &env.rules[fm.rule as usize];
+        // a pattern that can only match one formula that is not there: no match (the common case
+        // for `close`, whose find matches every formula of its side)
+        for (j, a) in rule.assumes().iter().enumerate() {
+            if focus.is_some_and(|(fj, _)| fj == j) {
+                continue;
+            }
+            if let Some(t) = determined(rule, &fm.bindings, j)
+                && !bx.seq.semisequent(a.side).contains(t)
+            {
+                return;
+            }
+        }
+        let mut b = (*fm.bindings).clone();
+        // the find formulas at their positions in this sequent
+        for (k, &(s, f)) in fm.parts.iter().enumerate() {
+            b.set_matched_index(k, index_of(bx.seq, s, f) as u32);
+        }
+        let mut found: SmallVec<[Bindings; 1]> = SmallVec::new();
+        let _ = match_assumes(env.pool, rule, bx.seq, focus, &mut b, &mut |m| {
+            found.push(m.clone());
+            ControlFlow::Continue(())
+        });
+        for m in found {
+            let n = fm.parts.len();
+            let (rest, rest_places, birth) = self.formulas_of(bx.seq, &m, n);
+            let mut matched = fm.parts.clone();
+            matched.extend(rest);
+            let mut places = fm.parts_places.clone();
+            places.extend(rest_places);
+            self.add_cand(
+                bx,
+                fm.rule,
+                fm.find.clone(),
+                matched,
+                Arc::new(m),
+                birth.max(fm.birth),
+                fm.find_place,
+                places,
+                focus.is_some(),
+            );
+        }
+    }
+
+    /// The formulas of `m.matched()` from the `from`-th on (at positions of `seq`), their places
+    /// and their latest birth.
+    fn formulas_of(
+        &self,
+        seq: &Sequent,
+        m: &Bindings,
+        from: usize,
+    ) -> (SmallVec<[Formula; 2]>, SmallVec<[Place; 2]>, u32) {
+        let mut fs = SmallVec::new();
+        let mut ps = SmallVec::new();
+        let mut birth = 0;
+        for &(s, ix) in &m.matched()[from..] {
+            fs.push((s, seq.semisequent(s).as_slice()[ix as usize]));
+            ps.push(self.place(s, ix as usize));
+            birth = birth.max(self.birth(s, ix as usize));
+        }
+        (fs, ps, birth)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_cand<C: CostModel>(
+        &mut self,
+        bx: &mut Build<'_, '_, C>,
+        rule: RuleId,
+        find: Option<TermFind>,
+        matched: SmallVec<[Formula; 2]>,
+        bindings: Arc<Bindings>,
+        birth: u32,
+        find_place: Option<Place>,
+        matched_places: SmallVec<[Place; 2]>,
+        dedup: bool,
+    ) {
+        let env = bx.env;
+        let pos = find
+            .as_ref()
+            .map(|(s, f, p)| PosInOccurrence::new(*s, index_of(bx.seq, *s, *f), p.clone()));
+        let cost = env.costs.cost(&CostCtx {
+            pool: env.pool,
+            rule_id: rule,
+            rule: &env.rules[rule as usize],
+            seq: bx.seq,
+            find: pos.as_ref(),
+            bindings: &bindings,
+        });
+        if cost.is_top() {
+            return;
+        }
+        if dedup && !bx.bufs.seen.insert((rule, find.clone(), matched.clone())) {
+            return;
+        }
+        let key = cost + Cost(env.age_weight.saturating_mul(birth as i64));
+        let cand = Arc::new(Cand {
+            rule,
+            find,
+            matched,
+            bindings,
+            cost,
+            birth,
+            key,
+            find_place,
+            matched_places,
+        });
+        let id = self.cands.len() as u32;
+        self.index_cand(id, &cand);
+        self.cands.push(Some(cand.clone()));
+        self.heap.push(HeapItem { id, cand });
+        self.live_cands += 1;
+    }
+
+    fn index_cand(&mut self, id: u32, c: &Cand) {
+        if let Some((s, f, _)) = c.find {
+            self.by_formula
+                .entry((s, f))
+                .or_default()
+                .push(Item::Cand(id));
+        }
+        for &p in &c.matched {
+            self.by_formula.entry(p).or_default().push(Item::Cand(id));
+        }
+    }
+
+    /// Renumbers the candidates and find matches without the dropped ones.
+    fn compact(&mut self, rules: &[Rule]) {
+        let cands: Vec<Arc<Cand>> = std::mem::take(&mut self.cands)
+            .into_iter()
+            .flatten()
+            .collect();
+        let finds: Vec<Arc<FindMatch>> = std::mem::take(&mut self.finds)
+            .into_iter()
+            .flatten()
+            .collect();
+        self.by_formula.clear();
+        self.waiting.clear();
+        self.dormant.clear();
+        let mut heap = Vec::with_capacity(cands.len());
+        for (id, c) in cands.into_iter().enumerate() {
+            self.index_cand(id as u32, &c);
+            heap.push(HeapItem {
+                id: id as u32,
+                cand: c.clone(),
+            });
+            self.cands.push(Some(c));
+        }
+        self.heap = BinaryHeap::from(heap);
+        for (id, fm) in finds.into_iter().enumerate() {
+            self.index_find(&rules[fm.rule as usize], id as u32, &fm);
+            self.finds.push(Some(fm));
+        }
+    }
+
+    fn place(&self, side: Side, i: usize) -> Place {
+        (side == Side::Succedent, self.meta[side_ix(side)][i].label)
+    }
+
+    fn birth(&self, side: Side, i: usize) -> u32 {
+        self.meta[side_ix(side)][i].birth
     }
 }
 
-pub(crate) fn side_ix(side: Side) -> usize {
-    match side {
-        Side::Antecedent => 0,
-        Side::Succedent => 1,
+/// The formula an `\assumes` pattern can only match once the find matched: a ground pattern, or
+/// a schema variable the find bound at the top level (`b` of `close`).
+fn determined(rule: &Rule, b: &Bindings, j: usize) -> Option<TermIdx> {
+    match rule.node(rule.assumes()[j].pat) {
+        PatNode::Ground(g) => Some(*g),
+        PatNode::Sv(sv) => match b.get_at_depth(*sv) {
+            Some((t, 0)) => Some(t),
+            _ => None,
+        },
+        PatNode::App { .. } => None,
+    }
+}
+
+fn index_of(seq: &Sequent, side: Side, f: TermIdx) -> usize {
+    seq.semisequent(side)
+        .index_of(f)
+        .expect("a candidate's formula is in its goal")
+}
+
+fn resolve(c: &Cand, seq: &Sequent) -> Candidate {
+    let mut bindings = (*c.bindings).clone();
+    for (k, &(s, f)) in c.matched.iter().enumerate() {
+        bindings.set_matched_index(k, index_of(seq, s, f) as u32);
+    }
+    Candidate {
+        rule: c.rule,
+        find: c
+            .find
+            .as_ref()
+            .map(|(s, f, p)| PosInOccurrence::new(*s, index_of(seq, *s, *f), p.clone())),
+        bindings,
+        cost: c.cost,
+        birth: c.birth,
+        key: c.key,
     }
 }

@@ -55,6 +55,12 @@ pub struct CostCtx<'a> {
 }
 
 /// Assigns costs to candidates.
+///
+/// A candidate's cost is computed once, when the candidate is found, and kept while its formulas
+/// stay in the goal (see [`Agenda`](crate::Agenda)). So a cost may depend on the rule, the
+/// matched terms and the bindings, but not on the rest of the sequent, the positions, or the
+/// proof history. TODO (step 5): support such costs by recomputing them when the candidate is
+/// chosen.
 pub trait CostModel {
     /// Whether the strategy considers `rule` at all. Rules that are not are never matched.
     fn is_automatic(&self, rule: RuleId) -> bool;
@@ -67,6 +73,11 @@ pub trait CostModel {
 /// none of whose rulesets has a cost is not automatic; neither is one whose sum is `TOP`.
 ///
 /// A stand-in for the compiled `\rulesets` expressions, which may depend on the application.
+///
+/// TODO (step 1 of the strategy design): compile the cost expressions of the theory (the
+/// `\rulesets` section and its `fn`s) into a [`CostModel`], with an evaluator for the builtins
+/// `RustyDL.theokey` uses (`matched_assumes`, `directly_below_op_at_idx`, ...); that also makes
+/// the `replace_known_*` rules automatic.
 #[derive(Clone, Debug)]
 pub struct RulesetCosts {
     by_rule: Vec<Option<Cost>>,

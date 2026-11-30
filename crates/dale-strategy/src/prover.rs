@@ -1,4 +1,12 @@
 //! The sequential prover: depth-first over goals, best-first within a goal.
+//!
+//! TODO (step 4 of the strategy design): parallel workers. Each worker owns a pool forked from
+//! the theory's, a match cache, its open goals with their agendas, and a proof fragment per goal
+//! it received; an idle worker asks for work and gets the owner's oldest goal with its agenda.
+//! Fragments are grafted in node order at the end. The proof must be the same for any number of
+//! threads (test: identical trees for 1, 2 and 8 threads on the random corpus), which per-goal
+//! step budgets make possible; a global budget would make the set of finished goals depend on
+//! timing.
 
 use dale_logic::{
     NewFormulas, NodeId, ProofTree, Rule, RuleIndex, Sequent, Side, SortCheck, TermPool, ViewId,
@@ -6,8 +14,11 @@ use dale_logic::{
 };
 use dale_theory::Theory;
 
-use crate::agenda::{Agenda, Env, side_ix};
+use crate::agenda::Agenda;
+use crate::cache::MatchCache;
+use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::CostModel;
+use crate::rebuild;
 
 /// Settings of a proof search.
 #[derive(Clone, Debug)]
@@ -24,6 +35,12 @@ pub struct Config {
     pub stop_on_failure: bool,
     /// Whether rule applications check the sorts of the terms they build again.
     pub checks: SortCheck,
+    /// Keep each goal's [`Agenda`] from its parent's (step 3 of the design). Off, the candidates
+    /// are computed from scratch on every goal (step 2), which finds the same proof, slower.
+    pub incremental: bool,
+    /// For testing: on every goal, compare the agenda with the candidates computed from scratch,
+    /// and panic if they differ. Slow.
+    pub check_agendas: bool,
 }
 
 impl Default for Config {
@@ -33,6 +50,8 @@ impl Default for Config {
             age_weight: 1,
             stop_on_failure: false,
             checks: SortCheck::Skip,
+            incremental: true,
+            check_agendas: false,
         }
     }
 }
@@ -58,11 +77,17 @@ impl Outcome {
     }
 }
 
-/// An open goal waiting to be worked on, with the depth at which each of its formulas entered
-/// the sequent (per side and position).
+/// An open goal waiting to be worked on.
 struct Goal {
     node: NodeId,
-    births: [Vec<u32>; 2],
+    state: State,
+}
+
+enum State {
+    /// The depth at which each formula entered the sequent (per side and position); the
+    /// candidates are computed when the goal is worked on.
+    Births([Vec<u32>; 2]),
+    Agenda(Agenda),
 }
 
 /// Searches a proof of `root` with the rules of `th` (the theory's pool is used for new terms).
@@ -89,31 +114,52 @@ pub fn prove<C: CostModel>(
     let index = RuleIndex::build_filtered(pool, rules, |r| {
         rules[r as usize].free_svs().is_empty() && costs.is_automatic(r)
     });
-    let births = [
-        vec![0; root.antecedent().len()],
-        vec![0; root.succedent().len()],
-    ];
+    let mut cache = MatchCache::default();
+    // a macro, not a closure: each use borrows the pool anew
+    macro_rules! env {
+        ($pool:expr) => {
+            Env {
+                pool: $pool,
+                rules,
+                index: &index,
+                costs,
+                age_weight: cfg.age_weight,
+            }
+        };
+    }
+    let state = if cfg.incremental {
+        State::Agenda(Agenda::for_goal(&env!(pool), &mut cache, &root))
+    } else {
+        State::Births([
+            vec![0; root.antecedent().len()],
+            vec![0; root.succedent().len()],
+        ])
+    };
     let mut tree = ProofTree::new(root);
     let mut stack = vec![Goal {
         node: tree.root(),
-        births,
+        state,
     }];
     let (mut steps, mut stuck, mut out_of_steps) = (0, Vec::new(), false);
-    while let Some(g) = stack.pop() {
+    while let Some(mut g) = stack.pop() {
         if steps >= cfg.max_steps {
             out_of_steps = true;
             break;
         }
         let seq = tree.sequent(g.node).clone();
-        let env = Env {
-            pool,
-            rules,
-            index: &index,
-            costs,
-            age_weight: cfg.age_weight,
+        let best = {
+            let env = env!(pool);
+            match &mut g.state {
+                State::Births(births) => rebuild::best(rebuild::all_candidates(&env, &seq, births)),
+                State::Agenda(ag) => {
+                    if cfg.check_agendas {
+                        check_agenda(&env, ag, &seq);
+                    }
+                    ag.best(&seq)
+                }
+            }
         };
-        let agenda = Agenda::for_goal(&env, &seq, &g.births);
-        let Some(best) = agenda.best() else {
+        let Some(best) = best else {
             stuck.push(g.node);
             if cfg.stop_on_failure {
                 break;
@@ -134,17 +180,38 @@ pub fn prove<C: CostModel>(
         .unwrap_or_else(|e| panic!("applying rule {} failed: {e:?}", best.rule));
         steps += 1;
         let depth = tree.node(g.node).depth() + 1;
-        let kid_births: Vec<[Vec<u32>; 2]> = applied
-            .branches
-            .iter()
-            .map(|b| child_births(&seq, &g.births, &b.sequent, b.new_formulas.as_ref(), depth))
-            .collect();
+        let n = applied.branches.len();
+        let mut kid_states = Vec::with_capacity(n);
+        {
+            let env = env!(pool);
+            let mut parent = Some(g.state);
+            for (i, b) in applied.branches.iter().enumerate() {
+                let new = b.new_formulas.as_ref();
+                // the last child takes the parent's state, the others a copy
+                let st = if i + 1 == n {
+                    parent.take().unwrap()
+                } else {
+                    match parent.as_ref().unwrap() {
+                        State::Births(bs) => State::Births(bs.clone()),
+                        State::Agenda(a) => State::Agenda(a.clone()),
+                    }
+                };
+                kid_states.push(match st {
+                    State::Births(bs) => {
+                        State::Births(child_births(&seq, &bs, &b.sequent, new, depth))
+                    }
+                    State::Agenda(a) => {
+                        State::Agenda(a.child(&env, &mut cache, &seq, &b.sequent, new, depth))
+                    }
+                });
+            }
+        }
         let step = tree
             .apply(g.node, applied.app, ViewId::ZERO, applied.branches)
             .expect("an open goal");
         let kids: Vec<NodeId> = tree.step(step).children().into_iter().collect();
-        for (node, births) in kids.into_iter().zip(kid_births).rev() {
-            stack.push(Goal { node, births });
+        for (node, state) in kids.into_iter().zip(kid_states).rev() {
+            stack.push(Goal { node, state });
         }
     }
     Outcome {
@@ -154,6 +221,31 @@ pub fn prove<C: CostModel>(
         stuck,
         out_of_steps,
     }
+}
+
+/// Panics unless `ag` holds exactly the candidates computed from scratch, with the same costs
+/// and keys.
+fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent) {
+    let summary = |c: &Candidate| {
+        (
+            c.rule,
+            c.find.clone(),
+            c.bindings.matched().to_vec(),
+            c.cost,
+            c.birth,
+            c.key,
+        )
+    };
+    let mut got = ag.candidates(seq);
+    let mut want = rebuild::all_candidates(env, seq, &ag.births());
+    got.sort_by(|a, b| a.cmp_key(b));
+    want.sort_by(|a, b| a.cmp_key(b));
+    let got: Vec<_> = got.iter().map(summary).collect();
+    let want: Vec<_> = want.iter().map(summary).collect();
+    assert_eq!(
+        got, want,
+        "the agenda differs from the candidates computed from scratch"
+    );
 }
 
 /// The births of a child's formulas: those the step put in are born at `depth`, the others keep
