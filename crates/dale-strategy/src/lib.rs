@@ -12,11 +12,14 @@
 //! 2), which must give the same proof; [`Config::check_agendas`] compares the two on every goal.
 //!
 //! Still to come, in the order of the design:
-//! * TODO (step 1): compile the `\rulesets` cost expressions of the theory ([`RulesetCosts`]
-//!   gives every ruleset a fixed cost until then);
 //! * TODO (step 4): parallel workers with work sharing (see the `prover` module);
 //! * TODO (step 5): costs that depend on the sequent or the proof history, recomputed when such
 //!   a candidate is chosen (see the `agenda` module);
+//! * TODO: make rules like `replace_known_left` cheaper. Its `\find(b)` matches every formula
+//!   subterm, and each waits for an `\assumes` formula, so the agenda keeps (and on removal drops)
+//!   an entry per subterm: with the theory's own costs a step on `taut50` / `conj200` of the
+//!   `prove_bench` example costs about 10 times as much as without these rules (the cost
+//!   evaluation itself is negligible).
 //! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
 //!   them.
 //!
@@ -45,20 +48,27 @@
 //!
 //! # Costs
 //!
-//! Until the `\rulesets` cost expressions are compiled, [`RulesetCosts`] gives every ruleset a
-//! fixed cost; the cost of a rule is the sum over its rulesets, as in KeY.
+//! [`CompiledCosts`] is the theory's own cost model: the `\rulesets` and `\costs` sections
+//! compiled per rule (step 1 of the design). The cost of a rule is the sum over its rulesets, as
+//! in KeY; what a rule determines is folded at compile time, the rest is evaluated once per
+//! candidate. Rules whose costs need builtins that are not supported yet are not automatic, and
+//! [`CompiledCosts::diags`] lists them. [`RulesetCosts`] gives every ruleset a fixed cost from a
+//! table instead, e.g. to try other costs without changing the theory.
 //!
 //! [`Theory`]: dale_theory::Theory
 
 mod agenda;
 mod cache;
 mod candidate;
+mod compiled;
 mod cost;
+mod eval;
 mod hash;
 mod prover;
 mod rebuild;
 
 pub use agenda::Agenda;
 pub use candidate::Candidate;
+pub use compiled::CompiledCosts;
 pub use cost::{Cost, CostCtx, CostModel, RulesetCosts};
 pub use prover::{Config, Outcome, prove, prove_theory};

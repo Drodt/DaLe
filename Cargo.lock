@@ -104,6 +104,7 @@ name = "dale-strategy"
 version = "0.1.0"
 dependencies = [
  "dale-logic",
+ "dale-syn",
  "dale-theory",
  "dale-util",
  "smallvec",

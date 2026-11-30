@@ -43,7 +43,8 @@ pub struct RuleInfo {
     /// The rulesets the rule belongs to (the last segment of each `\rulesets(..)` path). Ruleset
     /// arguments are not lowered yet.
     pub rule_sets: Vec<Symbol>,
-    /// The IR declaration, e.g. to find its ruleset references again.
+    /// The IR declaration, e.g. to find its ruleset references again. Its `schema_vars[i]` is
+    /// the rule's `SvId(i)`.
     pub def: DefId,
     pub span: Span,
 }

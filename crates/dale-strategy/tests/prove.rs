@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use dale_logic::NodeId;
 use dale_strategy::*;
 
 /// Stand-in ruleset costs: the values of `Cost::CLOSE`, `Cost::REWRITE` and `Cost::DECOMPOSE`
@@ -150,4 +151,55 @@ fn example_problem_file() {
     let seq = th.problem.clone().unwrap();
     let costs = RulesetCosts::from_table(&th, &TABLE);
     assert!(prove_theory(&mut th, &costs, seq, &Config::default()).closed);
+}
+
+/// The theory's own costs ([`CompiledCosts`]): with `beta` at `top`, as `RustyDL.theokey` says,
+/// only proofs without branching close; `replace_known_left` makes this one of them
+/// (`imp(p0, p1)` becomes `imp(true, p1)`, then `p1`).
+#[test]
+fn the_theory_costs_prove_without_branching() {
+    let (mut th, s) = prop_goal("p0, imp(p0, p1) ==> p1");
+    let costs = CompiledCosts::new(&th);
+    assert!(costs.diags().is_empty());
+    let cfg = Config {
+        check_agendas: true,
+        ..Config::default()
+    };
+    let out = prove_theory(&mut th, &costs, s, &cfg);
+    assert!(out.closed);
+    let used: Vec<&str> = (0..out.tree.num_nodes())
+        .filter_map(|i| out.tree.step_of(NodeId::from_u32(i as u32)))
+        .map(|st| th.name(th.info[st.application().rule as usize].name))
+        .collect();
+    assert!(used.contains(&"replace_known_left"), "{used:?}");
+    // a branching proof does not close
+    let (mut th, s) = prop_goal("==> and(p0, imp(p0, p0))");
+    let costs = CompiledCosts::new(&th);
+    assert!(!prove_theory(&mut th, &costs, s, &cfg).closed);
+}
+
+/// The theory's own costs with `beta` made automatic (`override beta { 0 }`): the verdict equals
+/// the truth table, and the agendas agree with the candidates computed from scratch.
+#[test]
+fn compiled_costs_agree_with_truth_tables() {
+    let mut r = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut taut, mut non) = (0, 0);
+    for i in 0..150 {
+        let f = random_formula(&mut r, 4);
+        let mut th = prop_problem_with(
+            "\\rulesets { override beta { 0 } }",
+            &format!("==> {}", f.text()),
+        );
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        let cfg = Config {
+            check_agendas: i % 3 == 0,
+            ..Config::default()
+        };
+        let out = prove_theory(&mut th, &costs, s, &cfg);
+        assert!(!out.out_of_steps, "did not terminate: {}", f.text());
+        assert_eq!(out.closed, f.is_tautology(), "{}", f.text());
+        if out.closed { taut += 1 } else { non += 1 }
+    }
+    assert!(taut > 10 && non > 10, "{taut} tautologies, {non} others");
 }

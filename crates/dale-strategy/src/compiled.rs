@@ -1,0 +1,629 @@
+//! The cost model of a theory: its `\rulesets` and `\costs`, compiled per rule.
+//!
+//! For every rule, the bodies of the rulesets it belongs to are compiled into one expression
+//! ([`CExpr`]): the ruleset's parameters are bound to the arguments of the rule's
+//! `\rulesets(name(args))`, `const`s and `fn`s are inlined, and the cost of the rule is the sum
+//! over its rulesets, as in KeY. A ruleset changed with `extend` adds the extension to what it
+//! extends; `override` replaces everything before it (in file order).
+//!
+//! Folding happens per rule, so that what is known from the rule alone becomes a constant:
+//! `branch_count`, `matched_assumes` (a candidate is always a complete match),
+//! `different_assumes_and_find` of a rule without `\assumes`, `find_at_top_level` of a sequent
+//! find, and so on. A rule whose cost folds to a number costs that for every candidate (as
+//! [`RulesetCosts`](crate::RulesetCosts) did); one whose cost folds to `top` is not automatic.
+//! The rest is evaluated per candidate (see the `eval` module), once, when the candidate is found.
+//!
+//! # What is supported
+//!
+//! The builtins of the `taclet`, `app` and `formula` stages that only read the candidate: `find`,
+//! `find_formula`, `assumes`, `sub`, `inst`, `is_instantiated`, `matched_assumes`,
+//! `different_assumes_and_find`, `different_replacewith_and_find`, `find_depth`,
+//! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
+//! `is_literal`, `has_op`, `scale`, `min`, `max`, `abs`, `directly_below_op_at_idx`,
+//! `not_below_quantifier`, `below_binder`, `count_max_d_path`, and `sum` / `any` / `all` over
+//! `sub_terms(t)` and `super_terms(find)`.
+//!
+//! A rule whose cost needs anything else after folding is not automatic, and
+//! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the term
+//! orders (`term_smaller_than`, ...), `is_polynomial`, `find_rightish`, `no_self_application`,
+//! `is_below`, `prefix_restriction`, `count_pos_d_path`, `pure_pos_d_path`, the `sequent` and
+//! `history` stages, and guards (`no_duplicate_app`, ...).
+//!
+//! TODO (step 5 of the strategy design): the `sequent` and `history` builtins and the guards;
+//! they need costs that are recomputed when a candidate is chosen.
+//! TODO: the term orders and `count_pos_d_path` / `pure_pos_d_path`, once a theory needs them
+//! (KeY: `TermSmallerThanFeature`, `AbstractBetaFeature`).
+
+use std::collections::HashMap;
+
+use dale_logic::{Find, Replace, Rule, RuleId, SvId};
+use dale_syn::cost as catalogue;
+use dale_syn::ir::{
+    self, BinOp, CallArg, CostItemKind, Def, DefId, DefKind, Expr, ExprKind, ItemKind, Res,
+    RuleSetDecl, RuleSetExt, UnOp,
+};
+use dale_theory::{Diag, Theory};
+
+use crate::cost::{Cost, CostCtx, CostModel};
+use crate::eval::{self, B, CExpr, Ev, Fold, Gen, Logic, Val};
+
+/// How the strategy treats a rule.
+#[derive(Clone, Debug)]
+enum RuleCost {
+    /// Not automatic: no ruleset, a cost of `top`, or something unsupported.
+    Manual,
+    /// The same cost for every candidate.
+    Const(Cost),
+    /// Evaluated per candidate; `slots` locals.
+    Expr { expr: CExpr, slots: u32 },
+}
+
+/// The cost model given by the theory's own `\rulesets` and `\costs` (see the module docs).
+#[derive(Clone, Debug)]
+pub struct CompiledCosts {
+    rules: Vec<RuleCost>,
+    logic: Logic,
+    diags: Vec<Diag>,
+}
+
+impl CompiledCosts {
+    /// Compiles the costs of every rule of `th`.
+    pub fn new(th: &Theory) -> Self {
+        let mut c = Compiler::new(th);
+        let rules = (0..th.rules.len()).map(|r| c.rule(r)).collect();
+        CompiledCosts {
+            rules,
+            logic: Logic::new(&th.sig, |s| th.name(s).to_owned()),
+            diags: c.diags,
+        }
+    }
+
+    /// Why rules are not automatic although they have a ruleset (unsupported builtins, ...).
+    pub fn diags(&self) -> &[Diag] {
+        &self.diags
+    }
+
+    /// The cost of every candidate of `rule`, if that does not depend on the candidate.
+    pub fn const_cost(&self, rule: RuleId) -> Option<Cost> {
+        match self.rules.get(rule as usize)? {
+            RuleCost::Const(c) => Some(*c),
+            _ => None,
+        }
+    }
+}
+
+impl CostModel for CompiledCosts {
+    fn is_automatic(&self, rule: RuleId) -> bool {
+        !matches!(self.rules.get(rule as usize), None | Some(RuleCost::Manual))
+    }
+
+    fn cost(&self, cx: &CostCtx<'_>) -> Cost {
+        match &self.rules[cx.rule_id as usize] {
+            RuleCost::Manual => Cost::TOP,
+            RuleCost::Const(c) => *c,
+            RuleCost::Expr { expr, slots } => {
+                let v = Ev::new(cx, &self.logic, *slots).eval(expr);
+                eval::to_cost(v).unwrap_or(Cost::TOP)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+type IrRule = ir::Rule<'static>;
+type IrExpr = Expr<'static>;
+
+struct Compiler<'t> {
+    th: &'t Theory,
+    map: &'static ir::Map<'static>,
+    /// Per ruleset (the original declaration): the declarations whose bodies add up to its cost,
+    /// the original or the last `override` first.
+    chains: HashMap<DefId, Vec<&'static RuleSetDecl<'static>>>,
+    ir_rules: HashMap<DefId, &'static IrRule>,
+    diags: Vec<Diag>,
+    reported: Vec<(DefId, String)>,
+    // per rule
+    rule: Option<(&'t Rule, &'static IrRule)>,
+    env: HashMap<DefId, CExpr>,
+    slots: u32,
+    depth: u32,
+}
+
+/// A value that can be used in place of its expression without evaluating it twice.
+fn trivial(e: &CExpr) -> bool {
+    matches!(e, CExpr::Lit(_) | CExpr::Local(_) | CExpr::Sv(_))
+}
+
+impl<'t> Compiler<'t> {
+    fn new(th: &'t Theory) -> Self {
+        let mut chains: HashMap<DefId, Vec<&'static RuleSetDecl<'static>>> = HashMap::new();
+        let mut ir_rules = HashMap::new();
+        for item in th.items() {
+            match item.kind {
+                ItemKind::RuleSets(ds) => {
+                    for d in ds {
+                        match (d.ext, d.base) {
+                            (None, _) => {
+                                chains.insert(d.id, vec![d]);
+                            }
+                            (Some(ext), Some(Res::Def(DefKind::RuleSet, base))) => {
+                                let ch = chains.entry(base).or_default();
+                                if ext == RuleSetExt::Override {
+                                    ch.clear();
+                                }
+                                ch.push(d);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ItemKind::Rules(rs) => {
+                    for r in rs {
+                        ir_rules.insert(r.id, r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Compiler {
+            th,
+            map: th.parsed.map,
+            chains,
+            ir_rules,
+            diags: Vec::new(),
+            reported: Vec::new(),
+            rule: None,
+            env: HashMap::new(),
+            slots: 0,
+            depth: 0,
+        }
+    }
+
+    fn name(&self, s: dale_util::symbol::Symbol) -> &'t str {
+        self.th.name(s)
+    }
+
+    fn rule(&mut self, r: usize) -> RuleCost {
+        let info = &self.th.info[r];
+        let Some(&ir_rule) = self.ir_rules.get(&info.def) else {
+            return RuleCost::Manual;
+        };
+        let Some((_, refs)) = ir_rule.rule_sets else {
+            return RuleCost::Manual;
+        };
+        self.rule = Some((&self.th.rules[r], ir_rule));
+        self.slots = 0;
+        let mut total: Option<CExpr> = None;
+        let mut unsupported = false;
+        for x in refs {
+            let Res::Def(DefKind::RuleSet, base) = x.path.res else {
+                continue;
+            };
+            let Some(chain) = self.chains.get(&base).cloned() else {
+                continue;
+            };
+            let e = self.rule_set_ref(x, &chain);
+            let mut names = Vec::new();
+            e.unsupported(&mut names);
+            if !names.is_empty() {
+                unsupported = true;
+                for n in names {
+                    self.report(base, &chain, n);
+                }
+                continue;
+            }
+            total = Some(match total {
+                None => e,
+                Some(t) => self.bin(BinOp::Add, t, e),
+            });
+        }
+        self.rule = None;
+        self.env.clear();
+        let Some(total) = total.filter(|_| !unsupported) else {
+            return RuleCost::Manual;
+        };
+        match total.as_lit() {
+            Some(v) => match eval::to_cost(v) {
+                Some(c) if c.is_top() => RuleCost::Manual,
+                Some(c) => RuleCost::Const(c),
+                None => {
+                    self.diags.push(Diag::new(
+                        Some(info.span),
+                        format!(
+                            "the cost of rule `{}` is not a number; the rule is not applied automatically",
+                            self.name(info.name)
+                        ),
+                    ));
+                    RuleCost::Manual
+                }
+            },
+            None => RuleCost::Expr {
+                expr: total,
+                slots: self.slots,
+            },
+        }
+    }
+
+    fn report(&mut self, base: DefId, chain: &[&RuleSetDecl<'static>], what: String) {
+        if self.reported.iter().any(|(b, w)| *b == base && *w == what) {
+            return;
+        }
+        let decl = chain.first().copied();
+        let rs = decl.map_or("?", |d| self.name(d.name.name));
+        self.diags.push(Diag::new(
+            decl.map(|d| d.span),
+            format!(
+                "ruleset `{rs}` uses {what}, which the strategy does not support yet; its rules are not applied automatically"
+            ),
+        ));
+        self.reported.push((base, what));
+    }
+
+    /// The cost of one `\rulesets(name(args))` of the current rule.
+    fn rule_set_ref(
+        &mut self,
+        x: &'static ir::RuleSetRef<'static>,
+        chain: &[&'static RuleSetDecl<'static>],
+    ) -> CExpr {
+        let args: Vec<CExpr> = x.args.iter().map(|a| self.expr(a)).collect();
+        let mut sum: Option<CExpr> = None;
+        for d in chain {
+            let mut e = if let Some(g) = d.guards.first() {
+                let n = g.segments.last().map_or("?", |s| self.name(s.ident.name));
+                CExpr::Unsupported(format!("the guard `{n}`"))
+            } else {
+                let params: Vec<DefId> = d.params.iter().map(|p| p.id).collect();
+                self.with_params(&params, args.clone(), |c| c.expr(d.body))
+            };
+            if let Some(s) = sum.take() {
+                e = self.bin(BinOp::Add, s, e);
+            }
+            sum = Some(e);
+        }
+        sum.unwrap_or(CExpr::Lit(Val::Err))
+    }
+
+    /// Binds `params` to `args` (through `let` slots where an argument is not trivial) while
+    /// compiling `body`.
+    fn with_params(
+        &mut self,
+        params: &[DefId],
+        args: Vec<CExpr>,
+        body: impl FnOnce(&mut Self) -> CExpr,
+    ) -> CExpr {
+        let mut lets = Vec::new();
+        let mut saved = Vec::new();
+        for (p, a) in params.iter().zip(args) {
+            let v = if trivial(&a) {
+                a
+            } else {
+                let s = self.slot();
+                lets.push((s, a));
+                CExpr::Local(s)
+            };
+            saved.push((*p, self.env.insert(*p, v)));
+        }
+        let mut e = body(self);
+        for (p, old) in saved.into_iter().rev() {
+            match old {
+                Some(v) => self.env.insert(p, v),
+                None => self.env.remove(&p),
+            };
+        }
+        for (s, v) in lets.into_iter().rev() {
+            e = self.let_(s, v, e);
+        }
+        e
+    }
+
+    fn slot(&mut self) -> u32 {
+        self.slots += 1;
+        self.slots - 1
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Expressions
+    // ------------------------------------------------------------------------------------------
+
+    fn expr(&mut self, e: &'static IrExpr) -> CExpr {
+        match e.kind {
+            ExprKind::Int(i) => CExpr::Lit(Val::Int(i)),
+            ExprKind::Float(f) => CExpr::Lit(Val::Float(f)),
+            ExprKind::Top => CExpr::Lit(Val::Cost(Cost::TOP)),
+            ExprKind::Path(p) => self.path(p.res),
+            ExprKind::Call(p, args) => self.call(p.res, args),
+            ExprKind::Unary(op, x) => {
+                let x = self.expr(x);
+                match (op, x.as_lit()) {
+                    (UnOp::Neg, Some(v)) => CExpr::Lit(eval::unary_neg(v)),
+                    (UnOp::Not, Some(v)) => CExpr::Lit(eval::unary_not(v)),
+                    (UnOp::Neg, None) => CExpr::Neg(Box::new(x)),
+                    (UnOp::Not, None) => CExpr::Not(Box::new(x)),
+                }
+            }
+            ExprKind::Binary(op, a, b) => {
+                let a = self.expr(a);
+                let b = self.expr(b);
+                self.bin(op, a, b)
+            }
+            ExprKind::If(c, a, b) => {
+                let c = self.expr(c);
+                match c.as_lit() {
+                    Some(Val::Bool(true)) => self.expr(a),
+                    Some(Val::Bool(false)) => self.expr(b),
+                    Some(_) => CExpr::Lit(Val::Err),
+                    None => {
+                        let a = self.expr(a);
+                        let b = self.expr(b);
+                        CExpr::If(Box::new(c), Box::new(a), Box::new(b))
+                    }
+                }
+            }
+            ExprKind::Let {
+                def, value, body, ..
+            } => {
+                let v = self.expr(value);
+                self.with_params(&[def], vec![v], |c| c.expr(body))
+            }
+        }
+    }
+
+    fn bin(&mut self, op: BinOp, a: CExpr, b: CExpr) -> CExpr {
+        match (op, a.as_lit(), b.as_lit()) {
+            (_, Some(x), Some(y)) => CExpr::Lit(eval::binary(op, x, y)),
+            (_, Some(Val::Err), _) => CExpr::Lit(Val::Err),
+            // short circuits, as in evaluation
+            (BinOp::And, Some(Val::Bool(false)), _) => CExpr::Lit(Val::Bool(false)),
+            (BinOp::Or, Some(Val::Bool(true)), _) => CExpr::Lit(Val::Bool(true)),
+            // `true && b` is `b` (the checker made sure that `b` is a boolean)
+            (BinOp::And, Some(Val::Bool(true)), _) | (BinOp::Or, Some(Val::Bool(false)), _) => b,
+            _ => CExpr::Bin(op, Box::new(a), Box::new(b)),
+        }
+    }
+
+    fn let_(&mut self, s: u32, v: CExpr, body: CExpr) -> CExpr {
+        if body.as_lit().is_some() {
+            body
+        } else {
+            CExpr::Let(s, Box::new(v), Box::new(body))
+        }
+    }
+
+    fn path(&mut self, res: Res) -> CExpr {
+        match res {
+            Res::Builtin(sym) => {
+                let name = self.name(sym);
+                if catalogue::builtin(name).is_some() {
+                    self.builtin(name, Vec::new())
+                } else if let Some(v) = catalogue::cost_const(name) {
+                    CExpr::Lit(Val::Cost(eval::finite(v)))
+                } else {
+                    CExpr::Lit(Val::Err)
+                }
+            }
+            Res::Def(DefKind::CostConst, id) => match self.map.get_def(id) {
+                Def::CostItem(ir::CostItem {
+                    kind: CostItemKind::Const { value, .. },
+                    ..
+                }) => self.nested(|c| c.expr(value)),
+                _ => CExpr::Lit(Val::Err),
+            },
+            Res::Def(DefKind::CostParam | DefKind::CostLocal, id) => {
+                self.env.get(&id).cloned().unwrap_or(CExpr::Lit(Val::Err))
+            }
+            Res::Def(DefKind::SchemaVar, id) => match self.rule {
+                Some((_, r)) => r
+                    .schema_vars
+                    .iter()
+                    .position(|sv| sv.id == id)
+                    .map_or(CExpr::Lit(Val::Err), |i| CExpr::Sv(SvId(i as u32))),
+                None => CExpr::Lit(Val::Err),
+            },
+            Res::Def(DefKind::Operator | DefKind::Fn | DefKind::Pred, id) => self
+                .th
+                .op_decl_of(id)
+                .map_or(CExpr::Lit(Val::Err), |o| CExpr::Lit(Val::Op(o))),
+            _ => CExpr::Lit(Val::Err),
+        }
+    }
+
+    /// Guards against runaway inlining (the checker rejects recursion already).
+    fn nested(&mut self, f: impl FnOnce(&mut Self) -> CExpr) -> CExpr {
+        if self.depth > 64 {
+            return CExpr::Unsupported("nesting of cost functions deeper than 64".into());
+        }
+        self.depth += 1;
+        let e = f(self);
+        self.depth -= 1;
+        e
+    }
+
+    fn call(&mut self, res: Res, args: &'static [CallArg<'static>]) -> CExpr {
+        match res {
+            Res::Builtin(sym) => {
+                let name = self.name(sym);
+                if let [CallArg::Binder(bd)] = args {
+                    return self.binder(name, bd);
+                }
+                let mut xs = Vec::with_capacity(args.len());
+                for a in args {
+                    match a {
+                        CallArg::Expr(e) => xs.push(self.expr(e)),
+                        CallArg::Binder(_) => return CExpr::Lit(Val::Err),
+                    }
+                }
+                self.builtin(name, xs)
+            }
+            Res::Def(DefKind::CostFn, id) => {
+                let Def::CostItem(ir::CostItem {
+                    kind: CostItemKind::Fn { params, body, .. },
+                    ..
+                }) = self.map.get_def(id)
+                else {
+                    return CExpr::Lit(Val::Err);
+                };
+                let mut xs = Vec::with_capacity(args.len());
+                for a in args {
+                    match a {
+                        CallArg::Expr(e) => xs.push(self.expr(e)),
+                        CallArg::Binder(_) => return CExpr::Lit(Val::Err),
+                    }
+                }
+                let ps: Vec<DefId> = params.iter().map(|p| p.id).collect();
+                self.nested(|c| c.with_params(&ps, xs, |c| c.expr(body)))
+            }
+            _ => CExpr::Lit(Val::Err),
+        }
+    }
+
+    /// `sum(x in gen: body)`, `any(..)`, `all(..)`.
+    fn binder(&mut self, name: &str, bd: &'static ir::Binder<'static>) -> CExpr {
+        let kind = match name {
+            "sum" => Fold::Sum,
+            "any" => Fold::Any,
+            "all" => Fold::All,
+            _ => return CExpr::Lit(Val::Err),
+        };
+        let ExprKind::Call(gp, gargs) = bd.generator.kind else {
+            return CExpr::Lit(Val::Err);
+        };
+        let Res::Builtin(gsym) = gp.res else {
+            return CExpr::Lit(Val::Err);
+        };
+        let gname = self.name(gsym);
+        let garg = match gargs {
+            [CallArg::Expr(e)] => self.expr(e),
+            [] => CExpr::Lit(Val::Err),
+            _ => return CExpr::Lit(Val::Err),
+        };
+        let generator = match gname {
+            "sub_terms" => Gen::SubTerms,
+            "super_terms" if matches!(garg, CExpr::Call(B::Find, _)) => Gen::SuperTerms,
+            "super_terms" => {
+                return CExpr::Unsupported("`super_terms` of a term other than `find`".into());
+            }
+            n => return CExpr::Unsupported(format!("`{n}`")),
+        };
+        let slot = self.slot();
+        let body = self.with_params(&[bd.def], vec![CExpr::Local(slot)], |c| c.expr(bd.body));
+        if let Some(Val::Err) = garg.as_lit() {
+            return CExpr::Lit(Val::Err);
+        }
+        CExpr::Fold {
+            kind,
+            slot,
+            generator,
+            arg: Box::new(garg),
+            body: Box::new(body),
+        }
+    }
+
+    /// A builtin of the current rule, folded where the rule determines it.
+    fn builtin(&mut self, name: &str, args: Vec<CExpr>) -> CExpr {
+        let (rule, _) = self.rule.expect("costs are compiled per rule");
+        let find = rule.find();
+        let lit = CExpr::Lit;
+        let seq_find = matches!(find, Find::Sequent { .. });
+        let no_find = matches!(find, Find::None);
+        if args.iter().any(|a| a.as_lit() == Some(Val::Err)) && name != "is_instantiated" {
+            return lit(Val::Err);
+        }
+        let call = |b: B, args: Vec<CExpr>| {
+            if no_find
+                && matches!(
+                    b,
+                    B::Find
+                        | B::FindFormula
+                        | B::FindDepth
+                        | B::FindAtTop
+                        | B::FindInAntec
+                        | B::DirectlyBelow
+                        | B::NotBelowQuantifier
+                        | B::BelowBinder
+                        | B::CountMaxDPath
+                )
+            {
+                lit(Val::Err)
+            } else {
+                CExpr::Call(b, args.into_boxed_slice())
+            }
+        };
+        match name {
+            "matched_assumes" => lit(Val::Bool(true)),
+            "branch_count" => lit(Val::Int(rule.goals().len() as i64)),
+            "different_assumes_and_find" if rule.assumes().is_empty() || no_find => {
+                lit(Val::Bool(true))
+            }
+            "different_assumes_and_find" => call(B::DiffAssumes, args),
+            "different_replacewith_and_find" => {
+                let rewrites = rule
+                    .goals()
+                    .iter()
+                    .any(|g| matches!(g.replace, Replace::Term(_)));
+                if rewrites && matches!(find, Find::Term(_)) {
+                    call(B::DiffReplacewith, args)
+                } else {
+                    lit(Val::Bool(true))
+                }
+            }
+            "find" => call(B::Find, args),
+            "find_formula" => call(B::FindFormula, args),
+            "assumes" => call(B::Assumes, args),
+            "sub" => call(B::Sub, args),
+            "inst" => match args.first() {
+                Some(a) if trivial(a) && !matches!(a, CExpr::Local(_)) => a.clone(),
+                _ => call(B::Inst, args),
+            },
+            "is_instantiated" => match args.first() {
+                Some(CExpr::Sv(sv)) if !rule.is_free(*sv) => lit(Val::Bool(true)),
+                _ => call(B::IsInstantiated, args),
+            },
+            "find_depth" if seq_find => lit(Val::Int(0)),
+            "find_depth" => call(B::FindDepth, args),
+            "find_at_top_level" if seq_find => lit(Val::Bool(true)),
+            "find_at_top_level" => call(B::FindAtTop, args),
+            "find_in_antec" => match find {
+                Find::Sequent {
+                    ante: Some(_),
+                    succ: None,
+                } => lit(Val::Bool(true)),
+                Find::Sequent {
+                    ante: None,
+                    succ: Some(_),
+                } => lit(Val::Bool(false)),
+                _ => call(B::FindInAntec, args),
+            },
+            "directly_below_op_at_idx" if seq_find => lit(Val::Bool(false)),
+            "directly_below_op_at_idx" => call(B::DirectlyBelow, args),
+            "not_below_quantifier" if seq_find => lit(Val::Bool(true)),
+            "not_below_quantifier" => call(B::NotBelowQuantifier, args),
+            "below_binder" if seq_find => lit(Val::Bool(false)),
+            "below_binder" => call(B::BelowBinder, args),
+            "count_max_d_path" => call(B::CountMaxDPath, args),
+            "contains" => call(B::Contains, args),
+            "eq" => call(B::Eq, args),
+            "is_atom" => call(B::IsAtom, args),
+            "is_literal" => call(B::IsLiteral, args),
+            "has_op" => call(B::HasOp, args),
+            "scale" | "min" | "max" | "abs" => {
+                let b = match name {
+                    "scale" => B::Scale,
+                    "min" => B::Min,
+                    "max" => B::Max,
+                    _ => B::Abs,
+                };
+                let lits: Option<Vec<Val>> = args.iter().map(|a| a.as_lit()).collect();
+                match lits {
+                    Some(vs) => lit(eval::cost_fn(b, &vs)),
+                    None => call(b, args),
+                }
+            }
+            n => CExpr::Unsupported(format!("`{n}`")),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "compiled_tests.rs"]
+mod tests;

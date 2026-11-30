@@ -1,0 +1,533 @@
+//! Tests of the cost compiler and evaluator: one or more per builtin, on a probe ruleset and a
+//! probe rule added to the propositional part of `RustyDL.theokey`.
+
+use std::path::PathBuf;
+
+use dale_logic::{PosInOccurrence, RuleIndex, Sequent};
+use dale_theory::Theory;
+
+use super::*;
+use crate::candidate::Env;
+use crate::rebuild::all_candidates;
+
+/// `RustyDL.theokey`, a theory `Atoms` with the predicates `p0`..`p3` and `extra`, and the
+/// problem `seq`.
+fn load(extra: &str, seq: &str) -> Theory {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dale-syn/examples");
+    let text = format!(
+        "\\module RustyDL;\n\\theory Atoms {{\n  \\use RustyDL::Prop::*;\n  \\predicates {{ p0; p1; p2; p3; }}\n{extra}\n}}\n\\problem {{\n  \\use RustyDL::Prop::*;\n  \\use Atoms::*;\n  {seq}\n}}\n",
+    );
+    Theory::load_text(dir.join("CostTest.theokey"), text).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A theory with the `\costs` items `costs`, the ruleset `probe` (header and body as given, e.g.
+/// `probe { 1 }`) and the rule `probeRule` (`rule` is its body without `\rulesets`, which is
+/// `\rulesets(<refs>)`).
+fn probe_theory(costs: &str, rulesets: &str, rule: &str, refs: &str, seq: &str) -> Theory {
+    load(
+        &format!(
+            "\\costs {{ {costs} }}\n\\rulesets {{ {rulesets} }}\n\\rules {{ probeRule {{ {rule} \\rulesets({refs}) }} }}"
+        ),
+        seq,
+    )
+}
+
+/// A model that makes every match of `rule` a candidate, at cost 0.
+struct All(RuleId);
+
+impl CostModel for All {
+    fn is_automatic(&self, rule: RuleId) -> bool {
+        rule == self.0
+    }
+    fn cost(&self, _: &CostCtx<'_>) -> Cost {
+        Cost::ZERO
+    }
+}
+
+/// Every match of `probeRule` in the problem, as `"<find> = <cost>"`, sorted.
+fn costs_of(th: &Theory) -> Vec<String> {
+    let model = CompiledCosts::new(th);
+    let rule = th.rule_named("probeRule").expect("probeRule");
+    let seq: Sequent = th.problem.clone().expect("a problem");
+    let all = All(rule);
+    let index = RuleIndex::build_filtered(&th.pool, &th.rules, |r| r == rule);
+    let env = Env {
+        pool: &th.pool,
+        rules: &th.rules,
+        index: &index,
+        costs: &all,
+        age_weight: 0,
+    };
+    let births = [
+        vec![0; seq.antecedent().len()],
+        vec![0; seq.succedent().len()],
+    ];
+    let mut out: Vec<String> = all_candidates(&env, &seq, &births)
+        .iter()
+        .map(|c| {
+            let cost = model.cost(&CostCtx {
+                pool: &th.pool,
+                rule_id: rule,
+                rule: &th.rules[rule as usize],
+                seq: &seq,
+                find: c.find.as_ref(),
+                bindings: &c.bindings,
+            });
+            let at = match &c.find {
+                Some(p) => describe(th, &seq, p),
+                None => {
+                    let (s, i) = c.bindings.matched()[0];
+                    let t = seq.get(s, i as usize).unwrap();
+                    format!("{}", th.pool.show_term(th.names(), t))
+                }
+            };
+            format!("{at} = {cost}")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn describe(th: &Theory, seq: &Sequent, p: &PosInOccurrence) -> String {
+    let t = p.sub_term(&th.pool, seq).unwrap();
+    let side = if p.side == dale_logic::Side::Antecedent {
+        "A"
+    } else {
+        "S"
+    };
+    format!(
+        "{side}{}{:?} {}",
+        p.index,
+        p.term_pos.as_slice(),
+        th.pool.show_term(th.names(), t)
+    )
+}
+
+/// The cost of `probeRule` when it does not depend on the candidate.
+fn const_cost(th: &Theory) -> Option<Cost> {
+    CompiledCosts::new(th).const_cost(th.rule_named("probeRule").unwrap())
+}
+
+const SEQ_FIND: &str = "\\find(==> p0) \\replacewith(==> p1)";
+
+/// A constant cost expression on a sequent-find rule.
+fn constant(expr: &str) -> Option<Cost> {
+    const_cost(&probe_theory(
+        "",
+        &format!("probe {{ {expr} }}"),
+        SEQ_FIND,
+        "probe",
+        "==> p0",
+    ))
+}
+
+#[test]
+fn constants_and_arithmetic_fold() {
+    assert_eq!(constant("Cost::CLOSE + 3 * 2 - 1"), Some(Cost(-14995)));
+    assert_eq!(constant("-(2 + 3)"), Some(Cost(-5)));
+    assert_eq!(
+        constant("if 1 < 2 && !(3 >= 4) { 7 } else { 8 }"),
+        Some(Cost(7))
+    );
+    assert_eq!(
+        constant("if 1 == 1 || 0 > 1 { 1 } else { 2 }"),
+        Some(Cost(1))
+    );
+    assert_eq!(constant("Cost::DEFER * 2"), Some(Cost(1000)));
+    // `top` absorbs: the rule is not automatic
+    assert_eq!(constant("top + -5"), None);
+    assert_eq!(constant("top"), None);
+    assert_eq!(constant("if top > 1000000 { 3 } else { 4 }"), Some(Cost(3)));
+}
+
+#[test]
+fn scale_min_max_abs() {
+    // truncation towards zero, as KeY's `(long) (coeff * value)`
+    assert_eq!(constant("scale(-7, 1.5)"), Some(Cost(-10)));
+    assert_eq!(constant("scale(7, 1.5)"), Some(Cost(10)));
+    assert_eq!(constant("scale(top, 0.0)"), Some(Cost(0)));
+    assert_eq!(constant("scale(top, 2.0)"), None);
+    assert_eq!(constant("min(top, 3)"), Some(Cost(3)));
+    assert_eq!(constant("max(-3, 2)"), Some(Cost(2)));
+    assert_eq!(constant("max(top, 2)"), None);
+    assert_eq!(constant("abs(-4)"), Some(Cost(4)));
+}
+
+#[test]
+fn consts_fns_lets_and_parameters() {
+    let th = probe_theory(
+        "const BASE: Cost = -100; fn plus(a: Cost, b: Int) -> Cost { let c = a + b; c * 2 }",
+        "probe(k: Int) { plus(BASE, k) + branch_count }",
+        SEQ_FIND,
+        "probe(7)",
+        "==> p0",
+    );
+    // (-100 + 7) * 2 + 1 goal
+    assert_eq!(const_cost(&th), Some(Cost(-185)));
+}
+
+#[test]
+fn rulesets_add_up_and_extend_or_override() {
+    let th = probe_theory(
+        "",
+        "probe { 10 } other { 5 }",
+        SEQ_FIND,
+        "probe, other",
+        "==> p0",
+    );
+    assert_eq!(const_cost(&th), Some(Cost(15)));
+    // `extend` adds to the ruleset, `override` replaces all before it; the theory `Prop` (used)
+    // declares `alpha` as `Cost::DECOMPOSE`
+    let rules = "\\rules { probeRule { \\find(==> p0) \\replacewith(==> p1) \\rulesets(alpha) } }";
+    let cost = |sets: &str| {
+        let th = load(&format!("\\rulesets {{ {sets} }}\n{rules}"), "==> p0");
+        const_cost(&th)
+    };
+    assert_eq!(cost("extend alpha { 3 }"), Some(Cost(-6997)));
+    assert_eq!(
+        cost("extend alpha { 3 } extend alpha { 4 }"),
+        Some(Cost(-6993))
+    );
+    assert_eq!(
+        cost("extend alpha { 3 } override alpha { 1 }"),
+        Some(Cost(1))
+    );
+    assert_eq!(
+        cost("override alpha { 1 } extend alpha { 2 }"),
+        Some(Cost(3))
+    );
+}
+
+/// A term-find rule `\find(b) \replacewith(b)` with the cost `expr`, on `seq`.
+fn on_subterms(expr: &str, seq: &str) -> Vec<String> {
+    costs_of(&probe_theory(
+        "",
+        &format!("probe {{ {expr} }}"),
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        seq,
+    ))
+}
+
+#[test]
+fn find_position_builtins() {
+    let got = on_subterms(
+        "find_depth * 10 + if find_in_antec { 1000 } else { 0 } + if find_at_top_level { 5 } else { 0 }",
+        "and(p0, not(p1)) ==> p2",
+    );
+    assert_eq!(
+        got,
+        [
+            "A0[0] p0 = 1010",
+            "A0[1, 0] p1 = 1020",
+            "A0[1] not(p1) = 1010",
+            "A0[] and(p0, not(p1)) = 1005",
+            "S0[] p2 = 5",
+        ]
+    );
+}
+
+#[test]
+fn directly_below_op_at_idx() {
+    let got = on_subterms(
+        "(if directly_below_op_at_idx(and, 1) { 1 } else { 0 }) + (if directly_below_op_at_idx(imp, -1) { 10 } else { 0 })",
+        "==> and(p0, imp(p1, p2))",
+    );
+    assert_eq!(
+        got,
+        [
+            "S0[0] p0 = 0",
+            "S0[1, 0] p1 = 10",
+            "S0[1, 1] p2 = 10",
+            "S0[1] imp(p1, p2) = 1",
+            "S0[] and(p0, imp(p1, p2)) = 0",
+        ]
+    );
+}
+
+#[test]
+fn count_max_d_path() {
+    // the whole formula counts, in the polarity of its side
+    let c = |seq: &str| {
+        costs_of(&probe_theory(
+            "",
+            "probe { count_max_d_path }",
+            "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+            "probe",
+            seq,
+        ))
+        .into_iter()
+        .filter(|s| s.contains("[]"))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        c("==> and(p0, or(p1, p2))"),
+        ["S0[] and(p0, or(p1, p2)) = 2"]
+    );
+    assert_eq!(
+        c("and(p0, or(p1, p2)) ==>"),
+        ["A0[] and(p0, or(p1, p2)) = 2"]
+    );
+    assert_eq!(c("==> or(p0, or(p1, p2))"), ["S0[] or(p0, or(p1, p2)) = 1"]);
+    assert_eq!(c("or(p0, or(p1, p2)) ==>"), ["A0[] or(p0, or(p1, p2)) = 3"]);
+    assert_eq!(
+        c("==> imp(p0, and(p1, p2))"),
+        ["S0[] imp(p0, and(p1, p2)) = 2"]
+    );
+    assert_eq!(
+        c("imp(p0, and(p1, p2)) ==>"),
+        ["A0[] imp(p0, and(p1, p2)) = 2"]
+    );
+    assert_eq!(
+        c("==> equiv(p0, and(p1, p2))"),
+        ["S0[] equiv(p0, and(p1, p2)) = 3"]
+    );
+    assert_eq!(c("==> not(and(p0, p1))"), ["S0[] not(and(p0, p1)) = 1"]);
+    // the same for every position in the formula
+    let all = costs_of(&probe_theory(
+        "",
+        "probe { count_max_d_path }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        "==> and(p0, p1)",
+    ));
+    assert!(all.iter().all(|s| s.ends_with("= 2")), "{all:?}");
+}
+
+#[test]
+fn assumes_builtins() {
+    let got = costs_of(&probe_theory(
+        "",
+        "probe { (if matched_assumes { 1 } else { 0 }) + (if different_assumes_and_find { 10 } else { 20 }) + (if eq(assumes(0), find) { 100 } else { 0 }) }",
+        "\\schemaVar b: Formula; \\assumes(b ==>) \\find(b) \\replacewith(true)",
+        "probe",
+        "p0, and(p0, p1) ==> p0",
+    ));
+    // `p1` matches no `\assumes` formula, so it is no candidate
+    assert_eq!(
+        got,
+        [
+            // the find is the assumes formula itself
+            "A0[] p0 = 121",
+            "A1[0] p0 = 111",
+            "A1[] and(p0, p1) = 121",
+            "S0[] p0 = 111",
+        ]
+    );
+}
+
+#[test]
+fn different_replacewith_and_find() {
+    let got = costs_of(&probe_theory(
+        "",
+        "probe { if different_replacewith_and_find { 1 } else { 2 } }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(true)",
+        "probe",
+        "true ==> and(true, p0)",
+    ));
+    assert_eq!(
+        got,
+        [
+            "A0[] true = 2",
+            "S0[0] true = 2",
+            "S0[1] p0 = 1",
+            "S0[] and(true, p0) = 1",
+        ]
+    );
+    // a template with schema variables: `and(b, c)` rewritten to `and(b, c)` is no change
+    let got = costs_of(&probe_theory(
+        "",
+        "probe { if different_replacewith_and_find { 1 } else { 2 } }",
+        "\\schemaVar b: Formula; \\schemaVar c: Formula; \\find(and(b, c)) \\replacewith(and(b, c))",
+        "probe",
+        "==> and(p0, p1)",
+    ));
+    assert_eq!(got, ["S0[] and(p0, p1) = 2"]);
+    // rules without a term rewrite always differ
+    assert_eq!(
+        const_cost(&probe_theory(
+            "",
+            "probe { if different_replacewith_and_find { 1 } else { 2 } }",
+            SEQ_FIND,
+            "probe",
+            "==> p0",
+        )),
+        Some(Cost(1))
+    );
+}
+
+#[test]
+fn term_builtins_and_schema_variable_arguments() {
+    let got = costs_of(&probe_theory(
+        "",
+        "probe(t: Term<Formula>) { \
+           (if is_atom(t) { 1 } else { 0 }) \
+         + (if is_literal(t) { 10 } else { 0 }) \
+         + (if has_op(t, not) { 100 } else { 0 }) \
+         + (if contains(sub(find, 1), sub(t, 0)) { 1000 } else { 0 }) \
+         + (if eq(inst(t), sub(find, 0)) { 10000 } else { 0 }) \
+         + (if is_instantiated(t) { 100000 } else { 0 }) }",
+        "\\schemaVar b: Formula; \\schemaVar c: Formula; \\find(or(b, c)) \\replacewith(c)",
+        "probe(b)",
+        "==> or(not(p1), p0), or(and(p0, p2), not(p0))",
+    ));
+    assert_eq!(
+        got,
+        [
+            // b = not(p1): a literal with `not`; `p0` does not contain `p1`
+            "S0[] or(not(p1), p0) = 110110",
+            // b = and(p0, p2): neither atom nor literal; `not(p0)` contains `p0`
+            "S1[] or(and(p0, p2), not(p0)) = 111000",
+        ]
+    );
+    // `sub` out of range is an error: the candidate gets `top`
+    let got = on_subterms(
+        "if eq(sub(find, 2), find) { 1 } else { 2 }",
+        "==> and(p0, p1)",
+    );
+    assert!(got.iter().all(|s| s.ends_with("= top")), "{got:?}");
+}
+
+#[test]
+fn sums_and_quantified_conditions() {
+    let got = on_subterms(
+        "sum(x in sub_terms(find): if is_atom(x) { 1 } else { 10 })",
+        "==> and(p0, not(p1))",
+    );
+    assert_eq!(
+        got,
+        [
+            "S0[0] p0 = 0",
+            "S0[1, 0] p1 = 0",
+            "S0[1] not(p1) = 1",
+            "S0[] and(p0, not(p1)) = 11",
+        ]
+    );
+    let got = on_subterms(
+        "(if any(x in super_terms(find): has_op(x, not)) { 1 } else { 0 }) + (if all(x in super_terms(find): has_op(x, and)) { 10 } else { 0 })",
+        "==> and(p0, not(p1))",
+    );
+    assert_eq!(
+        got,
+        [
+            "S0[0] p0 = 10",
+            "S0[1, 0] p1 = 1",
+            "S0[1] not(p1) = 10",
+            // no terms above: `any` is false, `all` true
+            "S0[] and(p0, not(p1)) = 10",
+        ]
+    );
+}
+
+#[test]
+fn binders_are_absent_in_propositional_formulas() {
+    let got = on_subterms(
+        "(if below_binder { 1 } else { 0 }) + (if not_below_quantifier { 10 } else { 0 })",
+        "==> not(p0)",
+    );
+    assert_eq!(got, ["S0[0] p0 = 10", "S0[] not(p0) = 10"]);
+}
+
+#[test]
+fn unsupported_builtins_make_rules_manual_with_a_message() {
+    for (sets, what) in [
+        (
+            "probe { if term_smaller_than(find, find) { 1 } else { 0 } }",
+            "`term_smaller_than`",
+        ),
+        ("probe { count_occurrences(find) }", "`count_occurrences`"),
+        (
+            "probe { guard no_duplicate_app; 0 }",
+            "the guard `no_duplicate_app`",
+        ),
+        (
+            "probe { sum(x in sequent_formulas(): 1) }",
+            "`sequent_formulas`",
+        ),
+    ] {
+        let th = probe_theory(
+            "",
+            sets,
+            "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+            "probe",
+            "==> p0",
+        );
+        let m = CompiledCosts::new(&th);
+        assert!(
+            !m.is_automatic(th.rule_named("probeRule").unwrap()),
+            "{sets}"
+        );
+        assert_eq!(m.diags().len(), 1, "{sets}");
+        assert!(
+            m.diags()[0].message.contains(what),
+            "{}",
+            m.diags()[0].message
+        );
+    }
+    // an unsupported builtin in a branch that folds away does not matter
+    let th = probe_theory(
+        "",
+        "probe { if branch_count > 5 { count_occurrences(find) } else { 3 } }",
+        SEQ_FIND,
+        "probe",
+        "==> p0",
+    );
+    assert_eq!(const_cost(&th), Some(Cost(3)));
+    assert!(CompiledCosts::new(&th).diags().is_empty());
+}
+
+#[test]
+fn the_costs_of_rusty_dl() {
+    let th = load("", "==> p0");
+    let m = CompiledCosts::new(&th);
+    assert!(m.diags().is_empty(), "{:?}", m.diags());
+    let r = |n: &str| th.rule_named(n).unwrap();
+    assert_eq!(m.const_cost(r("close")), Some(Cost(-15000)));
+    assert_eq!(m.const_cost(r("closeFalse")), Some(Cost(-15000)));
+    assert_eq!(m.const_cost(r("true_left")), Some(Cost(-11000)));
+    assert_eq!(m.const_cost(r("notLeft")), Some(Cost(-7000)));
+    for n in ["impLeft", "andRight", "closeAntec"] {
+        assert!(!m.is_automatic(r(n)), "{n}");
+    }
+    for n in ["replace_known_left", "replace_known_right"] {
+        assert!(m.is_automatic(r(n)) && m.const_cost(r(n)).is_none(), "{n}");
+    }
+}
+
+#[test]
+fn replace_known_costs() {
+    let th = load("", "p0 ==> imp(p1, p0), and(p0, p2)");
+    let m = CompiledCosts::new(&th);
+    let rule = th.rule_named("replace_known_left").unwrap();
+    let seq = th.problem.clone().unwrap();
+    let all = All(rule);
+    let index = RuleIndex::build_filtered(&th.pool, &th.rules, |r| r == rule);
+    let env = Env {
+        pool: &th.pool,
+        rules: &th.rules,
+        index: &index,
+        costs: &all,
+        age_weight: 0,
+    };
+    let births = [vec![0; 1], vec![0; 2]];
+    let mut got: Vec<String> = all_candidates(&env, &seq, &births)
+        .iter()
+        .map(|c| {
+            let cost = m.cost(&CostCtx {
+                pool: &th.pool,
+                rule_id: rule,
+                rule: &th.rules[rule as usize],
+                seq: &seq,
+                find: c.find.as_ref(),
+                bindings: &c.bindings,
+            });
+            format!("{} = {cost}", describe(&th, &seq, c.find.as_ref().unwrap()))
+        })
+        .collect();
+    got.sort();
+    // REPLACE (-5000) + 10 * count_max_d_path; the assumes formula itself is excluded
+    assert_eq!(
+        got,
+        ["A0[] p0 = top", "S0[1] p0 = -4990", "S1[0] p0 = -4980",]
+    );
+}

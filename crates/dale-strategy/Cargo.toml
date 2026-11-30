@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 dale-logic = { path = "../dale-logic" }
 dale-theory = { path = "../dale-theory" }
+dale-syn = { path = "../dale-syn" }
+dale-util = { path = "../dale-util" }
 smallvec = { version = "1", features = ["union"] }
 
-[dev-dependencies]
-dale-util = { path = "../dale-util" }

@@ -266,6 +266,64 @@ fn inst(
     }
 }
 
+/// Whether instantiating the template `t` of `rule` with `b` gives `term`, without building
+/// anything (so it works on a shared pool). Used by strategies, e.g. to rule out rewrites of a
+/// term to itself.
+///
+/// It answers `false` where building the instance would fail or where the instance cannot be
+/// compared without building it: a schema variable that has to be shifted (its term mentions
+/// variables bound outside it) is taken to differ. Inferred generic arguments are taken to agree
+/// when the operator and the arguments do.
+pub fn instance_is(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId, term: TermIdx) -> bool {
+    instance_is_at(pool, rule, b, t, 0, term)
+}
+
+fn instance_is_at(
+    pool: &TermPool,
+    rule: &Rule,
+    b: &Bindings,
+    t: TmplId,
+    depth: u32,
+    term: TermIdx,
+) -> bool {
+    match rule.tmpl(t) {
+        TmplNode::Ground(g) => *g == term,
+        TmplNode::Sv(sv) => match b.get_at_depth(*sv) {
+            Some((x, d0)) => (d0 == depth || pool[x].is_closed()) && x == term,
+            None => false,
+        },
+        TmplNode::App {
+            decl,
+            gens,
+            meta,
+            args,
+            bind_mask,
+        } => {
+            let op = &pool[pool.op_of(term)];
+            if op.decl() != *decl || op.meta() != &meta[..] || op.arity() != args.len() {
+                return false;
+            }
+            if !gens.iter().any(|g| matches!(g, GenTmpl::Infer)) {
+                for (g, have) in gens.iter().zip(op.generics()) {
+                    let want = match g {
+                        GenTmpl::Exact(x) => Some(*x),
+                        GenTmpl::Slot(i) => b.slot(*i),
+                        GenTmpl::Infer => unreachable!(),
+                    };
+                    if want != Some(*have) {
+                        return false;
+                    }
+                }
+            }
+            let subs = pool.subs_of(term);
+            args.iter().enumerate().all(|(i, &x)| {
+                let d = depth + binds_arg(*bind_mask, i) as u32;
+                instance_is_at(pool, rule, b, x, d, subs[i])
+            })
+        }
+    }
+}
+
 fn side_index(side: Side) -> usize {
     match side {
         Side::Antecedent => 0,

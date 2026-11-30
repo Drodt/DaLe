@@ -39,7 +39,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{Applied, ApplyError, apply_rule};
+pub use apply::{Applied, ApplyError, apply_rule, instance_is};
 pub use display::Show;
 pub use error::LogicError;
 pub use ids::{NodeId, OpDeclId, OpIdx, SortDeclId, SortIdx, StepId, TermIdx, ViewId};

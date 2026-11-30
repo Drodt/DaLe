@@ -39,8 +39,10 @@
 //! # Costs
 //!
 //! A candidate's cost is computed once, when it is found, and kept while the candidate stays.
-//! That is right as long as costs only depend on the rule and the match (true for
-//! [`RulesetCosts`](crate::RulesetCosts)).
+//! That is right as long as costs only depend on the rule, the match and the formulas it uses
+//! (true for [`RulesetCosts`](crate::RulesetCosts), and for
+//! [`CompiledCosts`](crate::CompiledCosts), which supports the `taclet`, `app` and `formula`
+//! stages).
 //!
 //! TODO (step 5 of the design): costs that read the rest of the sequent or the proof history
 //! (the `sequent` and `history` stages of the `\rulesets` expressions) must be computed again

@@ -186,6 +186,12 @@ impl Theory {
             .map(|i| i as RuleId)
     }
 
+    /// The declarations of all theories of the file (and of the modules it loads), in file
+    /// order.
+    pub fn items(&self) -> Vec<&'static dale_syn::ir::Item<'static>> {
+        sig::items(&self.parsed)
+    }
+
     /// `path:line:col: message`.
     pub fn render(&self, d: &Diag) -> String {
         render(&self.parsed, d)
