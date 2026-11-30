@@ -15,11 +15,6 @@
 //! * TODO (step 4): parallel workers with work sharing (see the `prover` module);
 //! * TODO (step 5): costs that depend on the sequent or the proof history, recomputed when such
 //!   a candidate is chosen (see the `agenda` module);
-//! * TODO: make rules like `replace_known_left` cheaper. Its `\find(b)` matches every formula
-//!   subterm, and each waits for an `\assumes` formula, so the agenda keeps (and on removal drops)
-//!   an entry per subterm: with the theory's own costs a step on `taut50` / `conj200` of the
-//!   `prove_bench` example costs about 10 times as much as without these rules (the cost
-//!   evaluation itself is negligible).
 //! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
 //!   them.
 //!

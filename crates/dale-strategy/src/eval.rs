@@ -23,7 +23,6 @@ use dale_syn::ir::BinOp;
 use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
-use crate::hash::FxMap;
 
 /// A value of the cost language.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -363,7 +362,8 @@ pub(crate) enum Conn {
 /// (`count_max_d_path`, `is_atom`, ...).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Logic {
-    conns: FxMap<OpDeclId, Conn>,
+    /// By operator declaration.
+    conns: Vec<Option<Conn>>,
 }
 
 impl Logic {
@@ -371,7 +371,7 @@ impl Logic {
         sig: &dale_logic::Signature,
         name: impl Fn(dale_util::symbol::Symbol) -> String,
     ) -> Self {
-        let mut conns = FxMap::default();
+        let mut conns = Vec::new();
         for (id, d) in sig.op_decls() {
             let c = match (name(d.name).as_str(), d.args.len()) {
                 ("true", 0) => Conn::True,
@@ -383,13 +383,17 @@ impl Logic {
                 ("equiv", 2) => Conn::Equiv,
                 _ => continue,
             };
-            conns.insert(id, c);
+            if conns.len() <= id.index() {
+                conns.resize(id.index() + 1, None);
+            }
+            conns[id.index()] = Some(c);
         }
         Logic { conns }
     }
 
     fn conn(&self, pool: &TermPool, t: TermIdx) -> Option<Conn> {
-        self.conns.get(&pool[pool.op_of(t)].decl()).copied()
+        let d = pool[pool.op_of(t)].decl().index();
+        self.conns.get(d).copied().flatten()
     }
 
     /// A formula that is not built by a connective or a quantifier (a binder of formula sort).
@@ -407,35 +411,35 @@ impl Logic {
     }
 
     /// KeY's `maxDPath`: the greatest number of formulas on one branch when `t` is decomposed by
-    /// the propositional rules, in the polarity `pos` (succedent) or not (antecedent). Every
-    /// formula that is not a connective counts 1.
-    fn max_d_path(
-        &self,
-        pool: &TermPool,
-        t: TermIdx,
-        pos: bool,
-        memo: &mut FxMap<(TermIdx, bool), i64>,
-    ) -> i64 {
-        if let Some(v) = memo.get(&(t, pos)) {
-            return *v;
-        }
+    /// the propositional rules, as `(in the succedent, in the antecedent)`. Every formula that is
+    /// not a connective counts 1. Both polarities in one pass keep it linear (KeY caches the
+    /// values per term instead).
+    fn max_d_path(&self, pool: &TermPool, t: TermIdx) -> (i64, i64) {
         let s = pool.subs_of(t);
-        let mut f = |t, p| self.max_d_path(pool, t, p, memo);
-        let v = match self.conn(pool, t) {
-            Some(Conn::And) if pos => f(s[0], pos) + f(s[1], pos),
-            Some(Conn::Or) if !pos => f(s[0], pos) + f(s[1], pos),
-            Some(Conn::And | Conn::Or) => f(s[0], pos).max(f(s[1], pos)),
-            Some(Conn::Not) => f(s[0], !pos),
-            Some(Conn::Imp) if pos => f(s[0], !pos).max(f(s[1], pos)),
-            Some(Conn::Imp) => f(s[0], !pos) + f(s[1], pos),
-            Some(Conn::Equiv) if pos => {
-                (f(s[0], pos) + f(s[1], pos)).max(f(s[0], !pos) + f(s[1], !pos))
+        let f = |t| self.max_d_path(pool, t);
+        match self.conn(pool, t) {
+            Some(Conn::And) => {
+                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
+                (ap + bp, an.max(bn))
             }
-            Some(Conn::Equiv) => (f(s[0], !pos) + f(s[1], pos)).max(f(s[0], pos) + f(s[1], !pos)),
-            _ => 1,
-        };
-        memo.insert((t, pos), v);
-        v
+            Some(Conn::Or) => {
+                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
+                (ap.max(bp), an + bn)
+            }
+            Some(Conn::Not) => {
+                let (p, n) = f(s[0]);
+                (n, p)
+            }
+            Some(Conn::Imp) => {
+                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
+                (an.max(bp), ap + bn)
+            }
+            Some(Conn::Equiv) => {
+                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
+                ((ap + bp).max(an + bn), (an + bp).max(ap + bn))
+            }
+            _ => (1, 1),
+        }
     }
 }
 
@@ -453,6 +457,9 @@ enum At<'a> {
     None,
 }
 
+/// The find term and its parent with the argument index the find is at.
+type Walk = (Option<TermIdx>, Option<(TermIdx, u16)>);
+
 /// Evaluates compiled expressions on one candidate.
 pub(crate) struct Ev<'a, 'c> {
     cx: &'a CostCtx<'c>,
@@ -461,6 +468,8 @@ pub(crate) struct Ev<'a, 'c> {
     /// The number of `\find` formulas at the start of `bindings.matched()`.
     nfind: usize,
     locals: SmallVec<[Val; 8]>,
+    /// The find term and its parent (with the argument index), once walked to.
+    walked: Option<Walk>,
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
@@ -488,6 +497,7 @@ impl<'a, 'c> Ev<'a, 'c> {
             at,
             nfind,
             locals: SmallVec::from_elem(Val::Err, slots as usize),
+            walked: None,
         }
     }
 
@@ -516,9 +526,31 @@ impl<'a, 'c> Ev<'a, 'c> {
         }
     }
 
-    fn find_term(&self) -> Option<TermIdx> {
-        let f = self.formula()?;
-        PosInTerm::from_path(self.path()).sub_term(self.pool(), f)
+    /// The find term and its parent with the argument index, walked to once per candidate.
+    fn walk(&mut self) -> Walk {
+        if let Some(w) = self.walked {
+            return w;
+        }
+        let w = match self.formula() {
+            None => (None, None),
+            Some(mut t) => {
+                let mut parent = None;
+                for &i in self.path() {
+                    parent = Some((t, i));
+                    match self.pool().subs_of(t).get(i as usize) {
+                        Some(&s) => t = s,
+                        None => return (None, None),
+                    }
+                }
+                (Some(t), parent)
+            }
+        };
+        self.walked = Some(w);
+        w
+    }
+
+    fn find_term(&mut self) -> Option<TermIdx> {
+        self.walk().0
     }
 
     /// The formulas the `\find` matched, as (side, index).
@@ -710,8 +742,8 @@ impl<'a, 'c> Ev<'a, 'c> {
                 if matches!(self.at, At::None) {
                     return Val::Err;
                 }
-                Val::Bool(match self.ancestors().last() {
-                    Some(&(parent, i)) => {
+                Val::Bool(match self.walk().1 {
+                    Some((parent, i)) => {
                         pool[pool.op_of(parent)].decl() == op && (idx == -1 || idx == i as i64)
                     }
                     None => false,
@@ -729,19 +761,17 @@ impl<'a, 'c> Ev<'a, 'c> {
                 Val::Bool(if b == B::BelowBinder { below } else { !below })
             }
             B::CountMaxDPath => match (self.formula(), self.side()) {
-                (Some(f), Some(s)) => Val::Int(self.logic.max_d_path(
-                    pool,
-                    f,
-                    s == Side::Succedent,
-                    &mut FxMap::default(),
-                )),
+                (Some(f), Some(s)) => {
+                    let (pos, neg) = self.logic.max_d_path(pool, f);
+                    Val::Int(if s == Side::Succedent { pos } else { neg })
+                }
                 _ => Val::Err,
             },
         }
     }
 
     /// No `\replacewith` of a term find rewrites the find term to itself.
-    fn diff_replacewith(&self) -> Option<bool> {
+    fn diff_replacewith(&mut self) -> Option<bool> {
         let rule: &Rule = self.cx.rule;
         let bindings: &Bindings = self.cx.bindings;
         let find = match self.at {

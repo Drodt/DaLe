@@ -184,3 +184,42 @@ fn labels_run_out() {
     let out = same_proof("", &format!("p0, {f}, p2 ==> p1"), &TABLE, 1);
     assert!(out.closed);
 }
+
+/// The agendas with the theory's own costs ([`CompiledCosts`], `beta` made automatic), whose
+/// `replace_known_*` candidates depend on the match: the same proofs as from scratch.
+#[test]
+fn random_sequents_compiled_costs() {
+    let extra = "\\rulesets { override beta { 0 } }";
+    let go = |seq: &str, cfg: &Config| {
+        let mut th = prop_problem_with(extra, seq);
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        prove_theory(&mut th, &costs, s, cfg)
+    };
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut closed = 0;
+    for _ in 0..120 {
+        let seq = random_sequent(&mut r);
+        let base = Config {
+            max_steps: 3_000,
+            ..Config::default()
+        };
+        let inc = go(
+            &seq,
+            &Config {
+                check_agendas: true,
+                ..base.clone()
+            },
+        );
+        let scratch = go(
+            &seq,
+            &Config {
+                incremental: false,
+                ..base
+            },
+        );
+        assert_eq!(trace(&inc), trace(&scratch), "{seq}");
+        closed += inc.closed as u32;
+    }
+    assert!(closed > 10 && closed < 110, "{closed} of 120 closed");
+}

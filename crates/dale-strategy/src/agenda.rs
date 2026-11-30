@@ -36,6 +36,15 @@
 //! Rules without find, with `\assumes`, are matched with each new formula through
 //! [`RuleIndex::assumes_candidates`] and [`match_no_find_at`].
 //!
+//! *Keyed* term-find matches ([`TermMatch::keyed`](crate::cache::TermMatch::keyed)), whose
+//! `\assumes` formulas are all fixed by the find, are not kept at all: `replace_known_left`
+//! matches every subterm, and keeping (and dropping) a waiting entry for each one cost more than
+//! the rest of the agenda. Such a match is completed when its formula comes in if its `\assumes`
+//! formulas are present; otherwise a later formula `F` that one of them needs finds it again:
+//! [`MatchCache`] keeps, per term, a 64-bit Bloom summary of the formulas its keyed matches (and
+//! those of its subterms) need, so `F` only walks the old formulas whose summary has the bit of
+//! `F`, and only the subterms on the way.
+//!
 //! # Costs
 //!
 //! A candidate's cost is computed once, when it is found, and kept while the candidate stays.
@@ -62,7 +71,7 @@ use dale_logic::{
 };
 use smallvec::SmallVec;
 
-use crate::cache::{MatchCache, TermMatch};
+use crate::cache::{MatchCache, req_bit};
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
 use crate::hash::{FxMap, FxSet};
@@ -194,12 +203,13 @@ pub(crate) struct Bufs {
     out: Vec<RuleId>,
     refs: Vec<AssumesRef>,
     todo: Vec<(TermIdx, PosInTerm)>,
-    tms: Vec<TermMatch>,
     /// Identities of the candidates found through a focused match in this change: a match that
     /// uses two new formulas is found for each of them.
     seen: FxSet<Identity>,
     /// The same for find matches of rules whose find has two parts.
     seen_finds: FxSet<(RuleId, SmallVec<[Formula; 2]>)>,
+    /// Per side and position: the formula is new in this change.
+    is_new: [Vec<bool>; 2],
 }
 
 impl Clone for Agenda {
@@ -568,7 +578,82 @@ impl Agenda {
             }
         }
         bx.bufs.refs = refs;
+        self.wake_keyed(&mut bx, new);
         bx.finish();
+    }
+
+    /// Completes the keyed term-find matches ([`TermMatch::keyed`]) of the old formulas with the
+    /// new formulas at the positions `new`: per new formula, the old formulas whose `req` summary
+    /// may contain it are walked, down the subterms whose summaries may contain it.
+    fn wake_keyed<C: CostModel>(&mut self, bx: &mut Build<'_, '_, C>, new: &[Vec<usize>; 2]) {
+        let env = bx.env;
+        let seq = bx.seq;
+        let mut is_new = std::mem::take(&mut bx.bufs.is_new);
+        for side in [Side::Antecedent, Side::Succedent] {
+            let k = side_ix(side);
+            is_new[k].clear();
+            is_new[k].resize(seq.semisequent(side).len(), false);
+            for &i in &new[k] {
+                is_new[k][i] = true;
+            }
+        }
+        let mut todo = std::mem::take(&mut bx.bufs.todo);
+        for fside in [Side::Antecedent, Side::Succedent] {
+            for &fi in &new[side_ix(fside)] {
+                let f = seq.semisequent(fside).as_slice()[fi];
+                let bit = req_bit(f);
+                for gside in [Side::Antecedent, Side::Succedent] {
+                    for (gi, &g) in seq.semisequent(gside).as_slice().iter().enumerate() {
+                        if is_new[side_ix(gside)][gi]
+                            || bx.cache.req(env.pool, env.rules, env.index, g) & bit == 0
+                        {
+                            continue;
+                        }
+                        let place = self.place(gside, gi);
+                        let birth = self.birth(gside, gi);
+                        todo.push((g, PosInTerm::top()));
+                        while let Some((t, path)) = todo.pop() {
+                            if bx.cache.req(env.pool, env.rules, env.index, t) & bit == 0 {
+                                continue;
+                            }
+                            let (range, _) = bx.cache.get_range(env.pool, env.rules, env.index, t);
+                            for k in range {
+                                let tm = bx.cache.matches(k);
+                                if !tm.keyed {
+                                    continue;
+                                }
+                                let rule = &env.rules[tm.rule as usize];
+                                for (j, a) in rule.assumes().iter().enumerate() {
+                                    if a.side != fside
+                                        || determined(rule, &tm.bindings, j) != Some(f)
+                                        || !keyed_ready(rule, &tm.bindings, seq, Some(j))
+                                    {
+                                        continue;
+                                    }
+                                    let fm = FindMatch {
+                                        rule: tm.rule,
+                                        find: Some((gside, g, path.clone())),
+                                        parts: SmallVec::new(),
+                                        bindings: tm.bindings.clone(),
+                                        birth,
+                                        find_place: Some(place),
+                                        parts_places: SmallVec::new(),
+                                    };
+                                    self.complete(bx, &fm, Some((j, fi)));
+                                    // `tm` borrowed the cache, which `complete` may use
+                                    break;
+                                }
+                            }
+                            for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
+                                todo.push((s, path.down(k as u16)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        bx.bufs.todo = todo;
+        bx.bufs.is_new = is_new;
     }
 
     fn sequent_finds<C: CostModel>(
@@ -656,16 +741,22 @@ impl Agenda {
         let place = self.place(side, i);
         let birth = self.birth(side, i);
         let mut todo = std::mem::take(&mut bx.bufs.todo);
-        let mut tms = std::mem::take(&mut bx.bufs.tms);
         todo.push((f, PosInTerm::top()));
         while let Some((t, path)) = todo.pop() {
-            let (matches, any) = bx.cache.get(env.pool, env.rules, env.index, t);
+            let (range, any) = bx.cache.get_range(env.pool, env.rules, env.index, t);
             if !any {
                 continue;
             }
-            tms.clear();
-            tms.extend_from_slice(matches);
-            for tm in tms.drain(..) {
+            for k in range {
+                let tm = bx.cache.matches(k);
+                // a keyed match is not kept; it is completed here if its `\assumes` formulas are
+                // there, and found again through the cache's `req` when they come in
+                if tm.keyed
+                    && !keyed_ready(&env.rules[tm.rule as usize], &tm.bindings, bx.seq, None)
+                {
+                    continue;
+                }
+                let tm = tm.clone();
                 let find = Some((side, f, path.clone()));
                 if tm.complete {
                     self.add_cand(
@@ -680,18 +771,20 @@ impl Agenda {
                         false,
                     );
                 } else {
-                    self.add_find(
-                        bx,
-                        FindMatch {
-                            rule: tm.rule,
-                            find,
-                            parts: SmallVec::new(),
-                            bindings: tm.bindings,
-                            birth,
-                            find_place: Some(place),
-                            parts_places: SmallVec::new(),
-                        },
-                    );
+                    let fm = FindMatch {
+                        rule: tm.rule,
+                        find,
+                        parts: SmallVec::new(),
+                        bindings: tm.bindings,
+                        birth,
+                        find_place: Some(place),
+                        parts_places: SmallVec::new(),
+                    };
+                    if tm.keyed {
+                        self.complete(bx, &fm, None);
+                    } else {
+                        self.add_find(bx, fm);
+                    }
                 }
             }
             for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
@@ -699,7 +792,6 @@ impl Agenda {
             }
         }
         bx.bufs.todo = todo;
-        bx.bufs.tms = tms;
     }
 
     fn no_finds<C: CostModel>(
@@ -941,9 +1033,18 @@ impl Agenda {
     }
 }
 
+/// Whether every `\assumes` pattern of `rule` (but `skip`) can find its formula in `seq`; for
+/// keyed matches, whose patterns are all determined.
+fn keyed_ready(rule: &Rule, b: &Bindings, seq: &Sequent, skip: Option<usize>) -> bool {
+    rule.assumes().iter().enumerate().all(|(j, a)| {
+        Some(j) == skip
+            || determined(rule, b, j).is_some_and(|t| seq.semisequent(a.side).contains(t))
+    })
+}
+
 /// The formula an `\assumes` pattern can only match once the find matched: a ground pattern, or
 /// a schema variable the find bound at the top level (`b` of `close`).
-fn determined(rule: &Rule, b: &Bindings, j: usize) -> Option<TermIdx> {
+pub(crate) fn determined(rule: &Rule, b: &Bindings, j: usize) -> Option<TermIdx> {
     match rule.node(rule.assumes()[j].pat) {
         PatNode::Ground(g) => Some(*g),
         PatNode::Sv(sv) => match b.get_at_depth(*sv) {

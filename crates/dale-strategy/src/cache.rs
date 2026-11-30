@@ -3,7 +3,7 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use crate::agenda::{Bufs, ChildBufs};
+use crate::agenda::{Bufs, ChildBufs, determined};
 use dale_logic::{
     Bindings, Rule, RuleId, RuleIndex, Sequent, TermIdx, TermPool, match_term, match_term_find,
 };
@@ -16,6 +16,16 @@ pub(crate) struct TermMatch {
     /// The match is complete: the rule has no `\assumes`, and its conditions hold. Otherwise only
     /// the find matched, and the `\assumes` are matched per goal.
     pub complete: bool,
+    /// Not complete, and the find determines the formula of every `\assumes` pattern
+    /// ([`determined`]), as for `replace_known_left` (`\find(b)`, `\assumes(b ==>)`). Agendas
+    /// do not keep such find matches: they look for them through [`MatchCache::req`] when a
+    /// formula they may need comes in.
+    pub keyed: bool,
+}
+
+/// The Bloom bit of a term in [`MatchCache::req`].
+pub(crate) fn req_bit(t: TermIdx) -> u64 {
+    1u64 << ((t.index() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -25,6 +35,8 @@ struct Entry {
     len: u32,
     /// Some rule matches this term or one of its subterms.
     any: bool,
+    /// The Bloom bits ([`req_bit`]) of the formulas the keyed matches at this term and below need.
+    req: u64,
     filled: bool,
 }
 
@@ -70,21 +82,31 @@ impl MatchCache {
         self.scratch[r as usize] = Some(b);
     }
 
-    /// The matches at `t` itself, and whether anything matches in `t` or below. Fills the entries
-    /// of `t` and its subterms as needed.
-    pub fn get(
+    /// A Bloom filter of the formulas that the keyed matches ([`TermMatch::keyed`]) at `t` or
+    /// below need for their `\assumes`: if a formula `f` is one of them, `req(t)` has
+    /// [`req_bit`]`(f)`. Fills the entries of `t` and its subterms as needed.
+    pub fn req(&mut self, pool: &TermPool, rules: &[Rule], index: &RuleIndex, t: TermIdx) -> u64 {
+        self.fill(pool, rules, index, t);
+        self.entries[t.index()].req
+    }
+
+    /// Like [`get`](Self::get), but the matches as a range of [`matches`](Self::matches), so that
+    /// the cache can be used mutably in between.
+    pub fn get_range(
         &mut self,
         pool: &TermPool,
         rules: &[Rule],
         index: &RuleIndex,
         t: TermIdx,
-    ) -> (&[TermMatch], bool) {
+    ) -> (std::ops::Range<usize>, bool) {
         self.fill(pool, rules, index, t);
         let e = self.entries[t.index()];
-        (
-            &self.matches[e.start as usize..(e.start + e.len) as usize],
-            e.any,
-        )
+        (e.start as usize..(e.start + e.len) as usize, e.any)
+    }
+
+    /// The `k`-th match of all.
+    pub fn matches(&self, k: usize) -> &TermMatch {
+        &self.matches[k]
     }
 
     fn fill(&mut self, pool: &TermPool, rules: &[Rule], index: &RuleIndex, t: TermIdx) {
@@ -110,6 +132,18 @@ impl MatchCache {
             self.match_at(pool, rules, index, u);
             let len = self.matches.len() as u32 - start;
             let any = len > 0 || pool.subs_of(u).iter().any(|s| self.entries[s.index()].any);
+            let mut req = 0;
+            for s in pool.subs_of(u) {
+                req |= self.entries[s.index()].req;
+            }
+            for tm in &self.matches[start as usize..] {
+                if tm.keyed {
+                    let rule = &rules[tm.rule as usize];
+                    for j in 0..rule.assumes().len() {
+                        req |= req_bit(determined(rule, &tm.bindings, j).expect("keyed"));
+                    }
+                }
+            }
             if self.entries.len() <= u.index() {
                 self.entries.resize(u.index() + 1, Entry::default());
             }
@@ -117,6 +151,7 @@ impl MatchCache {
                 start,
                 len,
                 any,
+                req,
                 filled: true,
             };
         }
@@ -136,10 +171,13 @@ impl MatchCache {
             let mut b = self.take(rules, r);
             let matches = &mut self.matches;
             let mut k = |m: &Bindings| {
+                let keyed = !complete
+                    && (0..rule.assumes().len()).all(|j| determined(rule, m, j).is_some());
                 matches.push(TermMatch {
                     rule: r,
                     bindings: Arc::new(m.clone()),
                     complete,
+                    keyed,
                 });
                 ControlFlow::Continue(())
             };
