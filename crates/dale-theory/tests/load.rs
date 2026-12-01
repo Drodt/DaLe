@@ -584,3 +584,49 @@ fn generic_operators_are_checked() {
     let m = Theory::load_text("G.theokey", bad).unwrap_err().to_string();
     assert!(m.contains("error[check]"), "{m}");
 }
+
+/// Two theories in modules that declare the same names, with different sorts.
+const CLASHING: &str = r#"
+\theory Base { \sorts { \top Any; \formula Formula; } }
+\module First {
+  \module Second {
+    \theory A {
+      \sorts { S; }
+      \functions { \rigid c -> S; }
+      \predicates { p(S); }
+    }
+  }
+  \theory B {
+    \sorts { S; }
+    \functions { \rigid c -> S; }
+    \predicates { p(S); }
+  }
+}
+"#;
+
+fn clashing_problem(seq: &str) -> Result<Theory, LoadError> {
+    Theory::load_text("C.theokey", format!("{CLASHING}\n\\problem {{ {seq} }}"))
+}
+
+#[test]
+fn qualified_paths_pick_the_named_theory() {
+    let th =
+        clashing_problem("First::Second::A::p(First::Second::A::c) ==> First::B::p(First::B::c)")
+            .unwrap_or_else(|e| panic!("{e}"));
+    let seq = th.problem.clone().unwrap();
+    let [a] = seq.antecedent().as_slice() else {
+        panic!("one formula")
+    };
+    let [b] = seq.succedent().as_slice() else {
+        panic!("one formula")
+    };
+    // Same names, but different operators.
+    assert_ne!(th.pool[*a].op(), th.pool[*b].op());
+    assert_eq!(2, th.ops_named("p").len());
+    // `A::c` is not of the sort `B::p` expects.
+    let m = match clashing_problem("==> First::B::p(First::Second::A::c)") {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("loaded"),
+    };
+    assert!(m.contains("not subsort"), "{m}");
+}

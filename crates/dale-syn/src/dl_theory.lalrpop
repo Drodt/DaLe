@@ -458,18 +458,32 @@ TermOrSeq: TermOrSeq = {
 StringValue: String = <l:r#""[^\n"]+""#> => l[1..l.len() - 1].into();
 
 // \rulesets { [extend|override] name[(params)] [\stage(s)] { [guard g;]* cost } }
+// `extend` / `override` name the ruleset they change by a path: `extend Base::alpha { ... }`.
 RuleSetDecl: RuleSetDecl = {
-    <start: @L> <ext:RuleSetExt?> <name:Ident> <params:RuleSetParams?> <stage:StageAssert?>
+    <start: @L> <name:Ident> <params:RuleSetParams?> <stage:StageAssert?>
     "{" <guards:Guard*> <body:Expr> "}" <end: @R> => RuleSetDecl {
         id: ctx.id(),
         span: ctx.span(start, end),
-        ext,
+        ext: None,
         name,
+        base: None,
         params: params.unwrap_or_default(),
         stage,
         guards,
         body
-    }
+    },
+    <start: @L> <ext:RuleSetExt> <base:Path> <params:RuleSetParams?> <stage:StageAssert?>
+    "{" <guards:Guard*> <body:Expr> "}" <end: @R> => RuleSetDecl {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        ext: Some(ext),
+        name: base.segments.last().expect("non-empty path").ident,
+        base: Some(base),
+        params: params.unwrap_or_default(),
+        stage,
+        guards,
+        body
+    },
 }
 
 RuleSetExt: RuleSetExt = {

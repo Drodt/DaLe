@@ -306,7 +306,10 @@ pub struct RuleSetDecl {
     pub id: NodeId,
     pub span: Span,
     pub ext: Option<RuleSetExt>,
+    /// The name of the ruleset; for `extend` / `override` the last segment of `base`.
     pub name: Ident,
+    /// `extend` / `override`: the path of the ruleset that is changed.
+    pub base: Option<Path>,
     pub params: Vec<CostParam>,
     /// The stage the author asserts for the body (checked after name resolution).
     pub stage: Option<Ident>,

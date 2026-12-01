@@ -824,26 +824,28 @@ mod tests {
     #[test]
     fn modules_in_other_files() {
         let top = "\\theory Top { \\use Base::Prop::*; \\operators { \\rigid neg(Formula) -> Formula; } }";
-        // `Top` may come before or after the module it uses.
-        for root in [
-            format!("\\module Base;\n{top}"),
-            format!("{top}\n\\module Base;"),
-        ] {
-            let dir = TempDir::new(&[("root.theokey", &root), ("Base.theokey", PROP)]);
-            let p = parse(dir.path("root.theokey")).unwrap_or_else(|e| panic!("{e}"));
-            let theories = p.map.file.theories();
-            assert_eq!(2, theories.len());
-            let prop = theories
-                .iter()
-                .find(|t| p.name(t.name.name) == "Prop")
-                .unwrap();
-            // The span points into the file of the module, not into the root file.
-            assert_ne!(LOCAL_FILE, prop.name.span.file);
-            assert_eq!("Prop", p.snippet(prop.name.span));
-            let (path, lc) = p.sources.location(prop.name.span).unwrap();
-            assert!(path.ends_with("Base.theokey"));
-            assert_eq!(1, lc.line);
-        }
+        let root = format!("\\module Base;\n{top}");
+        let dir = TempDir::new(&[("root.theokey", &root), ("Base.theokey", PROP)]);
+        let p = parse(dir.path("root.theokey")).unwrap_or_else(|e| panic!("{e}"));
+        let theories = p.map.file.theories();
+        assert_eq!(2, theories.len());
+        let prop = theories
+            .iter()
+            .find(|t| p.name(t.name.name) == "Prop")
+            .unwrap();
+        // The span points into the file of the module, not into the root file.
+        assert_ne!(LOCAL_FILE, prop.name.span.file);
+        assert_eq!("Prop", p.snippet(prop.name.span));
+        let (path, lc) = p.sources.location(prop.name.span).unwrap();
+        assert!(path.ends_with("Base.theokey"));
+        assert_eq!(1, lc.line);
+        // Files are read top to bottom: a module is only visible below its declaration.
+        let f = failure_of(&[
+            ("root.theokey", &format!("{top}\n\\module Base;")),
+            ("Base.theokey", PROP),
+        ]);
+        let m = &f.errors().next().unwrap().message;
+        assert!(m.contains("Base in theory namespace"), "{m}");
     }
 
     #[test]
@@ -906,14 +908,24 @@ mod tests {
     }
 
     #[test]
-    fn use_cycles_are_errors() {
+    fn theories_are_used_below_their_declaration() {
+        // `Y` is declared below `X`, so `X` cannot use it; this also rules out cycles.
         let f = failure_of(&[(
             "root.theokey",
             "\\theory X { \\use Y::*; }\n\\theory Y { \\use X::*; }",
         )]);
         let d = f.errors().next().unwrap();
         assert_eq!(Phase::Resolve, d.phase);
-        assert!(d.message.contains("cyclic"), "{}", d.message);
+        assert!(d.message.contains("Y in theory namespace"), "{}", d.message);
+        assert_eq!(1, f.errors().count());
+        // Also inside a module.
+        let f = failure("\\module M { \\theory A { \\use M::B::*; } \\theory B {} }");
+        let m = &f.errors().next().unwrap().message;
+        assert!(m.contains("B in theory namespace"), "{m}");
+        // A theory cannot use itself.
+        let f = failure("\\theory X { \\sorts { S; } \\use X::*; }");
+        let m = &f.errors().next().unwrap().message;
+        assert!(m.contains("X uses itself"), "{m}");
     }
 
     #[test]
@@ -928,6 +940,125 @@ mod tests {
                 .message
                 .contains("Failed to resolve")
         );
+    }
+
+    /// A theory `T` in the modules `M::N` that declares one item of every kind.
+    const QUALIFIED_BASE: &str = r"\module M { \module N { \theory T {
+        \sorts { \top Any; \formula Formula; S; }
+        \predicates { p(S); }
+        \functions { c -> S; }
+        \costs { const K: Cost = 5; fn f(x: Cost) -> Cost { x } }
+        \rulesets { alpha { 1 } }
+        \rules { r { \schemaVar x: Formula; \find(x) \replacewith(x) \rulesets(alpha) } }
+    } } }";
+
+    fn qualified(rest: &str) -> Result<Parsed, Error> {
+        text(&format!("{QUALIFIED_BASE}\n{rest}"))
+    }
+
+    fn qualified_error(rest: &str) -> String {
+        match qualified(rest) {
+            Err(Error::Invalid(f)) => f.errors().next().unwrap().message.clone(),
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn qualified_paths_name_declarations_of_other_theories() {
+        // No `\use`: sorts, operators, rulesets and costs are named by their full paths.
+        let p = qualified(
+            r"\theory U {
+                \rulesets {
+                    extend M::N::T::alpha { M::N::T::K }
+                    beta { if has_op(find, M::N::T::p) { M::N::T::f(1) } else { 0 } }
+                }
+                \rules { u {
+                    \schemaVar x: M::N::T::S;
+                    \find(M::N::T::p(M::N::T::c))
+                    \replacewith(M::N::T::p(x))
+                    \rulesets(M::N::T::alpha, beta)
+                } }
+            }
+            \problem { ==> M::N::T::p(M::N::T::c) }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(3, p.map.file.theories().len());
+    }
+
+    #[test]
+    fn qualified_paths_start_in_the_enclosing_modules() {
+        // Inside `M`, `N::T` names `M::N::T`; the full path works as well.
+        text(
+            r"\module M {
+                \module N { \theory T { \sorts { S; } } }
+                \theory V { \functions { d -> N::T::S; e -> M::N::T::S; } }
+            }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        // A theory can name its own declarations above by a path.
+        text(r"\theory W { \sorts { S; } \functions { c -> W::S; } }")
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[test]
+    fn qualified_paths_only_see_what_is_above() {
+        let error = |src: &str| match text(src) {
+            Err(Error::Invalid(f)) => f.errors().next().unwrap().message.clone(),
+            other => panic!("expected a failure, got {other:?}"),
+        };
+        // A theory below.
+        let m = error(r"\theory U { \functions { c -> V::S; } } \theory V { \sorts { S; } }");
+        assert!(m.contains("V in theory namespace"), "{m}");
+        // A module below, or a theory below inside a module above.
+        let m = error(
+            r"\theory U { \functions { c -> M::V::S; } } \module M { \theory V { \sorts { S; } } }",
+        );
+        assert!(m.contains("M in theory namespace"), "{m}");
+        // A declaration below in the own theory, as for plain names.
+        let m = error(r"\theory W { \functions { c -> W::S; } \sorts { S; } }");
+        assert!(m.contains("S in sort namespace"), "{m}");
+        let m = error(r"\theory W { \functions { c -> S; } \sorts { S; } }");
+        assert!(m.contains("S in sort namespace"), "{m}");
+    }
+
+    #[test]
+    fn qualified_paths_are_checked() {
+        let in_rule = |path: &str| {
+            qualified_error(&format!(
+                r"\theory U {{ \rules {{ u {{ \schemaVar x: M::N::T::Formula;
+                    \find({path}) \replacewith(x) }} }} }}"
+            ))
+        };
+        // The last segment must be declared by the theory, in the namespace of the use.
+        let m = in_rule("M::N::T::nope");
+        assert!(m.contains("nope in operator namespace"), "{m}");
+        let m = in_rule("M::N::T::S");
+        assert!(m.contains("S in operator namespace"), "{m}");
+        // The prefix must name a theory through modules.
+        let m = in_rule("M::X::T::p");
+        assert!(m.contains("X in theory namespace"), "{m}");
+        let m = in_rule("M::N::p");
+        assert!(m.contains("N is not a theory"), "{m}");
+        let m = in_rule("M::N::T::p::q");
+        assert!(m.contains("T is not a module"), "{m}");
+        // Sorts, rulesets and costs are looked up in their own namespaces.
+        let m = qualified_error(r"\theory U { \functions { d -> M::N::T::c; } }");
+        assert!(m.contains("c in sort namespace"), "{m}");
+        let m = qualified_error(
+            r"\theory U { \rules { u { \schemaVar x: M::N::T::Formula;
+                \find(x) \replacewith(x) \rulesets(M::N::T::r) } } }",
+        );
+        assert!(m.contains("r in rule sets namespace"), "{m}");
+        let m = qualified_error(r"\theory U { \rulesets { extend M::N::T::K { 1 } } }");
+        assert!(m.contains("K in rule sets namespace"), "{m}");
+        let m = qualified_error(r"\theory U { \rulesets { a { M::N::T::alpha } } }");
+        assert!(m.contains("alpha in cost namespace"), "{m}");
+        // What a theory only imports is not part of it.
+        let m = qualified_error(
+            r"\theory U { \use M::N::T::*; }
+              \theory V { \functions { d -> U::S; } }",
+        );
+        assert!(m.contains("S in sort namespace"), "{m}");
     }
 
     #[test]

@@ -19,16 +19,15 @@ use crate::{
     },
 };
 
+/// Resolves the names of `file`. The file is read top to bottom: at every point only what is
+/// declared or imported above is visible, also to paths. So a theory can only use (or name by a
+/// path) theories above it, and a path into the current theory sees its declarations above.
 pub fn resolve<'cx>(cx: Ctx<'cx>, file: &File) -> Resolver {
     let mut r = Resolver::new();
     collect_defs(&mut r, file);
-    // Modules and the targets of `\use`s first; then every theory, after the theories it uses.
-    let (order, use_targets) = ModulePass::new(&mut r).run(file);
+    let root = r.def_id(file.id);
     let mut sb = ScopeBuilder::new(cx, &mut r);
-    sb.use_targets = use_targets;
-    for t in order {
-        sb.visit_theory(t);
-    }
+    sb.walk_module(&file.items, root, &mut Vec::new());
     r
 }
 
@@ -39,203 +38,32 @@ struct ModuleData {
     names: IndexMap<Symbol, Res>,
 }
 
-struct TheoryInfo<'a> {
-    theory: &'a raw::Theory,
-    def: DefId,
-    /// The enclosing modules, outermost (the file) first.
-    scope: Vec<DefId>,
-}
+/// The names a theory declares itself (not the ones it imports), per namespace.
+type Exports = PerNS<IndexMap<Symbol, Res>>;
 
-/// A leaf of a `\use` tree with its full path.
-struct UseLeaf {
-    id: NodeId,
-    path: Vec<PathSegment>,
-    glob: bool,
-    span: Span,
-}
-
-fn collect_use_leaves(
-    tree: &raw::UseTree,
-    prefix: &[PathSegment],
-    id: NodeId,
-    out: &mut Vec<UseLeaf>,
-) {
-    let mut path = prefix.to_vec();
-    path.extend(tree.prefix.segments.iter().cloned());
-    match &tree.kind {
-        UseTreeKind::Glob => out.push(UseLeaf {
-            id,
-            path,
-            glob: true,
-            span: tree.span,
-        }),
-        UseTreeKind::Simple(_) => out.push(UseLeaf {
-            id,
-            path,
-            glob: false,
-            span: tree.span,
-        }),
-        UseTreeKind::Nested { items, .. } => {
-            for (t, nid) in items {
-                collect_use_leaves(t, &path, *nid, out);
-            }
-        }
-    }
-}
-
-/// Resolves the module structure: who is declared where, which theory every `\use` names, and in
-/// which order the theories have to be processed.
-struct ModulePass<'a, 'r> {
-    resolver: &'r mut Resolver,
+/// The module tree as far as it has been read: the names every module declares, the names every
+/// theory exports, and the modules enclosing every theory. It grows while the file is read top
+/// to bottom, so lookups only see what is declared above.
+#[derive(Default)]
+struct Modules {
     modules: FxMap<DefId, ModuleData>,
-    theories: Vec<TheoryInfo<'a>>,
+    exports: FxMap<DefId, Exports>,
+    /// The enclosing modules of each theory, outermost (the file) first.
+    scopes: FxMap<DefId, Vec<DefId>>,
 }
 
-impl<'a, 'r> ModulePass<'a, 'r> {
-    fn new(resolver: &'r mut Resolver) -> Self {
-        Self {
-            resolver,
-            modules: FxMap::default(),
-            theories: Vec::new(),
-        }
-    }
-
-    fn run(mut self, file: &'a File) -> (Vec<&'a raw::Theory>, FxMap<NodeId, DefId>) {
-        let root = self.resolver.def_id(file.id);
-        let mut scope = Vec::new();
-        self.collect(&file.items, root, &mut scope);
-
-        // `\use` targets and the dependency edges between theories.
-        let mut targets = FxMap::default();
-        let mut edges: FxMap<DefId, Vec<(DefId, Span)>> = FxMap::default();
-        for i in 0..self.theories.len() {
-            let th: &'a raw::Theory = self.theories[i].theory;
-            let (def, scope, items) = (
-                self.theories[i].def,
-                self.theories[i].scope.clone(),
-                &th.items,
-            );
-            let mut leaves = Vec::new();
-            for item in items {
-                if let raw::ItemKind::Use(tree) = &item.kind {
-                    collect_use_leaves(tree, &[], item.id, &mut leaves);
-                }
-            }
-            for leaf in leaves {
-                let theory_path = if leaf.glob {
-                    &leaf.path[..]
-                } else {
-                    &leaf.path[..leaf.path.len() - 1]
-                };
-                let target = if theory_path.is_empty() {
-                    // `\use Name;` has no theory to import from.
-                    let name = leaf.path.last().expect("non-empty path").ident;
-                    self.resolver
-                        .errors
-                        .push(ResolveErr::ExpectedTheory(name.node, name.span));
-                    None
-                } else {
-                    self.resolve_theory_path(&scope, theory_path, leaf.span)
-                };
-                if let Some(t) = target {
-                    targets.insert(leaf.id, t);
-                    edges.entry(def).or_default().push((t, leaf.span));
-                }
-            }
-        }
-
-        // Dependencies first (depth-first); cyclic edges are reported and dropped.
-        let index: FxMap<DefId, usize> = self
-            .theories
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.def, i))
-            .collect();
-        let mut state = vec![0u8; self.theories.len()];
-        let mut order = Vec::with_capacity(self.theories.len());
-        for i in 0..self.theories.len() {
-            self.dfs(i, &index, &edges, &mut state, &mut order);
-        }
-        (
-            order.into_iter().map(|i| self.theories[i].theory).collect(),
-            targets,
-        )
-    }
-
-    fn dfs(
-        &mut self,
-        i: usize,
-        index: &FxMap<DefId, usize>,
-        edges: &FxMap<DefId, Vec<(DefId, Span)>>,
-        state: &mut Vec<u8>,
-        order: &mut Vec<usize>,
-    ) {
-        if state[i] != 0 {
-            return;
-        }
-        state[i] = 1;
-        let def = self.theories[i].def;
-        let name = self.theories[i].theory.name.node;
-        for (dep, span) in edges.get(&def).into_iter().flatten() {
-            let Some(&j) = index.get(dep) else { continue };
-            if state[j] == 1 {
-                self.resolver
-                    .errors
-                    .push(ResolveErr::CyclicUse(name, *span));
-            } else {
-                self.dfs(j, index, edges, state, order);
-            }
-        }
-        state[i] = 2;
-        order.push(i);
-    }
-
-    fn declare(&mut self, module: DefId, name: Ident, res: Res) {
-        let data = self.modules.entry(module).or_default();
-        match data.names.entry(name.node) {
-            indexmap::map::Entry::Occupied(_) => {
-                self.resolver
-                    .errors
-                    .push(ResolveErr::DuplicateName(name.node, name.span));
-            }
-            indexmap::map::Entry::Vacant(v) => {
-                v.insert(res);
-            }
-        }
-    }
-
-    fn collect(&mut self, items: &'a [raw::ModuleItem], module: DefId, scope: &mut Vec<DefId>) {
-        self.modules.entry(module).or_default();
-        scope.push(module);
-        for item in items {
-            match item {
-                raw::ModuleItem::Theory(t) => {
-                    let def = self.resolver.def_id(t.id);
-                    self.declare(module, t.name, Res::Def(DefKind::Theory, def));
-                    self.theories.push(TheoryInfo {
-                        theory: t,
-                        def,
-                        scope: scope.clone(),
-                    });
-                }
-                raw::ModuleItem::Module(m) => {
-                    let def = self.resolver.def_id(m.id);
-                    self.declare(module, m.name, Res::Def(DefKind::Module, def));
-                    self.collect(&m.items, def, scope);
-                }
-            }
-        }
-        scope.pop();
-    }
-
-    /// The first segment is looked up in the enclosing modules, innermost first; every further
-    /// segment in the module the previous one named.
+impl Modules {
+    /// Resolves the path of a theory, as written in `from`: the first segment is looked up in the
+    /// modules enclosing `from`, innermost first; every further segment in the module the
+    /// previous one named. The segments are recorded as resolved.
     fn resolve_theory_path(
-        &mut self,
-        scope: &[DefId],
+        &self,
+        resolver: &mut Resolver,
+        from: DefId,
         segs: &[PathSegment],
         span: Span,
     ) -> Option<DefId> {
+        let scope = &self.scopes[&from];
         let mut cur: Option<Res> = None;
         for (i, seg) in segs.iter().enumerate() {
             let name = seg.ident.node;
@@ -251,7 +79,7 @@ impl<'a, 'r> ModulePass<'a, 'r> {
                     }
                     _ => {
                         let prev = segs[i - 1].ident;
-                        self.resolver
+                        resolver
                             .errors
                             .push(ResolveErr::ExpectedModule(prev.node, prev.span));
                         return None;
@@ -259,21 +87,19 @@ impl<'a, 'r> ModulePass<'a, 'r> {
                 }
             };
             let Some(res) = found else {
-                self.resolver.errors.push(ResolveErr::NotFound(
-                    name,
-                    Namespace::TheoryNS,
-                    seg.span,
-                ));
+                resolver
+                    .errors
+                    .push(ResolveErr::NotFound(name, Namespace::TheoryNS, seg.span));
                 return None;
             };
-            self.resolver.resolved.insert(seg.id, res);
+            resolver.resolved.insert(seg.id, res);
             cur = Some(res);
         }
         match cur {
             Some(Res::Def(DefKind::Theory, def)) => Some(def),
             _ => {
                 let last = segs.last().expect("non-empty path").ident;
-                self.resolver
+                resolver
                     .errors
                     .push(ResolveErr::ExpectedTheory(last.node, span));
                 None
@@ -292,7 +118,7 @@ pub enum ResolveErr {
     ExpectedTheory(Symbol, Span),
     /// A path segment followed by `::` that is not a module.
     ExpectedModule(Symbol, Span),
-    /// The theory (named) uses itself, directly or through other theories.
+    /// The theory (named) uses itself.
     CyclicUse(Symbol, Span),
 }
 
@@ -320,10 +146,7 @@ impl ResolveErr {
                 format!("{} is not a module", cx.interner.get(*sym))
             }
             ResolveErr::CyclicUse(sym, _) => {
-                format!(
-                    "Theory {} uses itself (cyclic \\use)",
-                    cx.interner.get(*sym)
-                )
+                format!("Theory {} uses itself", cx.interner.get(*sym))
             }
             ResolveErr::InvalidStage(sym, _) => {
                 format!(
@@ -511,10 +334,6 @@ fn collect_defs(resolver: &mut Resolver, file: &File) {
     coll.visit_file(file);
 }
 
-struct TheoryData {
-    scopes: PerNS<Scope>,
-}
-
 pub struct DefCollector<'a> {
     resolver: &'a mut Resolver,
     in_operator_mode: bool,
@@ -660,10 +479,10 @@ pub struct ScopeBuilder<'a, 'cx> {
     resolver: &'a mut Resolver,
     in_operator_context: bool,
     expected_ns: Namespace,
-    theory_data: FxMap<DefId, TheoryData>,
+    modules: Modules,
+    /// The theory being resolved.
+    theory: Option<DefId>,
     active_id: Option<NodeId>,
-    /// The theory each `\\use` leaf (by node id) imports from, found by the module pass.
-    use_targets: FxMap<NodeId, DefId>,
 }
 
 impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
@@ -674,9 +493,9 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
             resolver,
             in_operator_context: false,
             expected_ns: Namespace::TheoryNS,
-            theory_data: Default::default(),
+            modules: Modules::default(),
+            theory: None,
             active_id: None,
-            use_targets: FxMap::default(),
         }
     }
 
@@ -715,6 +534,63 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
                 v.insert(res);
             }
         };
+        // Declarations of the theory itself (never locals, parameters or schema variables) can
+        // be named by paths from here on.
+        if let Res::Def(
+            DefKind::Operator
+            | DefKind::Fn
+            | DefKind::Pred
+            | DefKind::Sort
+            | DefKind::Rule
+            | DefKind::RuleSet
+            | DefKind::CostConst
+            | DefKind::CostFn,
+            _,
+        ) = res
+            && let Some(theory) = self.theory
+        {
+            self.modules.exports.entry(theory).or_default()[ns]
+                .entry(ident.node)
+                .or_insert(res);
+        }
+    }
+
+    fn declare(&mut self, module: DefId, name: Ident, res: Res) {
+        let data = self.modules.modules.entry(module).or_default();
+        match data.names.entry(name.node) {
+            indexmap::map::Entry::Occupied(_) => {
+                self.resolver
+                    .errors
+                    .push(ResolveErr::DuplicateName(name.node, name.span));
+            }
+            indexmap::map::Entry::Vacant(v) => {
+                v.insert(res);
+            }
+        }
+    }
+
+    /// Reads the items of a module (or the file) in order. A theory or module is declared before
+    /// its contents are read, so paths inside it can name it.
+    fn walk_module(&mut self, items: &[raw::ModuleItem], module: DefId, scope: &mut Vec<DefId>) {
+        self.modules.modules.entry(module).or_default();
+        scope.push(module);
+        for item in items {
+            match item {
+                raw::ModuleItem::Theory(t) => {
+                    let def = self.resolver.def_id(t.id);
+                    self.declare(module, t.name, Res::Def(DefKind::Theory, def));
+                    self.modules.scopes.insert(def, scope.clone());
+                    self.modules.exports.insert(def, Exports::default());
+                    self.visit_theory(t);
+                }
+                raw::ModuleItem::Module(m) => {
+                    let def = self.resolver.def_id(m.id);
+                    self.declare(module, m.name, Res::Def(DefKind::Module, def));
+                    self.walk_module(&m.items, def, scope);
+                }
+            }
+        }
+        scope.pop();
     }
 
     /// Resolves a path in a cost expression.
@@ -734,12 +610,8 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
     fn lookup_expr_path(&mut self, path: &raw::Path, is_callee: bool) -> Res {
         let interner = self.cx.interner;
         if path.segments.len() != 1 {
-            self.resolver.errors.push(ResolveErr::NotFound(
-                path.segments.last().unwrap().ident.node,
-                Namespace::CostNS,
-                path.span,
-            ));
-            return Res::Err;
+            // `T::name`: a constant or function, else an operator, of the theory `T`.
+            return self.resolve_qualified(path, &[Namespace::CostNS, Namespace::OpNS]);
         }
         let name = path.segments[0].ident.node;
         let lookup = |scopes: &Vec<Scope>| {
@@ -767,10 +639,44 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
         Res::Err
     }
 
+    /// Resolves a path `M1::...::T::name` with at least two segments: the prefix names a theory,
+    /// looked up as in a `\\use`; `name` one of the theory's own declarations, in the first of
+    /// `nss` that has it. Records the resolution of every segment.
+    fn resolve_qualified(&mut self, path: &raw::Path, nss: &[Namespace]) -> Res {
+        let (last, prefix) = path.segments.split_last().expect("non-empty path");
+        let from = self.theory.expect("paths are resolved inside a theory");
+        let prefix_span = Span(prefix[0].span.0, prefix[prefix.len() - 1].span.1);
+        let res = match self
+            .modules
+            .resolve_theory_path(self.resolver, from, prefix, prefix_span)
+        {
+            None => Res::Err,
+            Some(t) => {
+                let exports = &self.modules.exports[&t];
+                match nss
+                    .iter()
+                    .find_map(|ns| exports[*ns].get(&last.ident.node).copied())
+                {
+                    Some(res) => res,
+                    None => {
+                        self.resolver.errors.push(ResolveErr::NotFound(
+                            last.ident.node,
+                            nss[0],
+                            last.span,
+                        ));
+                        Res::Err
+                    }
+                }
+            }
+        };
+        self.resolver.resolved.insert(last.id, res);
+        res
+    }
+
     /// Brings the names of the theory a `\\use` leaf names into the current scopes.
     fn add_import_leaf(
         tree: &UseTree,
-        td: &TheoryData,
+        td: &Exports,
         id: NodeId,
         scopes: &mut PerNS<Vec<Scope>>,
         import_res_map: &mut FxMap<NodeId, PerNS<Option<Res>>>,
@@ -793,7 +699,7 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
                     .node;
                 let mut import_res = PerNS::default();
                 for ns in nss {
-                    if let Some(r) = td.scopes[ns].bindings.get(&item) {
+                    if let Some(r) = td[ns].get(&item) {
                         let s = scopes[ns].last_mut().unwrap();
                         let name = rename.map_or(item, |i| i.node);
                         s.bindings.insert(name, *r);
@@ -805,30 +711,52 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
             UseTreeKind::Glob => {
                 for ns in nss {
                     let s = scopes[ns].last_mut().unwrap();
-                    s.bindings.extend(td.scopes[ns].bindings.iter());
+                    s.bindings.extend(td[ns].iter());
                 }
             }
             UseTreeKind::Nested { .. } => unreachable!("only leaves import"),
         }
     }
 
-    fn import_tree(&mut self, tree: &UseTree, id: NodeId) {
-        if let UseTreeKind::Nested { items, .. } = &tree.kind {
-            for (t, nid) in items {
-                self.import_tree(t, *nid);
+    /// Imports a `\\use` tree; `prefix` is the path of the enclosing nested trees.
+    fn import_tree(&mut self, tree: &UseTree, id: NodeId, prefix: &[PathSegment]) {
+        let mut path = prefix.to_vec();
+        path.extend(tree.prefix.segments.iter().cloned());
+        let theory_path = match &tree.kind {
+            UseTreeKind::Nested { items, .. } => {
+                for (t, nid) in items {
+                    self.import_tree(t, *nid, &path);
+                }
+                return;
             }
+            UseTreeKind::Glob => &path[..],
+            UseTreeKind::Simple(_) => &path[..path.len() - 1],
+        };
+        let from = self.theory.expect("`\\use` inside a theory");
+        let target = if theory_path.is_empty() {
+            // `\\use Name;` has no theory to import from.
+            let name = path.last().expect("non-empty path").ident;
+            self.resolver
+                .errors
+                .push(ResolveErr::ExpectedTheory(name.node, name.span));
+            None
+        } else {
+            self.modules
+                .resolve_theory_path(self.resolver, from, theory_path, tree.span)
+        };
+        let Some(def) = target else {
+            return;
+        };
+        if def == from {
+            let name = path[theory_path.len() - 1].ident.node;
+            self.resolver
+                .errors
+                .push(ResolveErr::CyclicUse(name, tree.span));
             return;
         }
-        // A missing target was reported by the module pass.
-        let Some(def) = self.use_targets.get(&id).copied() else {
-            return;
-        };
-        let Some(td) = self.theory_data.get(&def) else {
-            return;
-        };
         Self::add_import_leaf(
             tree,
-            td,
+            &self.modules.exports[&def],
             id,
             &mut self.scopes,
             &mut self.resolver.import_res_map,
@@ -838,43 +766,27 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
 
 impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
     fn visit_theory(&mut self, x: &'ast crate::raw_theory::Theory) {
-        self.scopes[Namespace::OpNS].push(Scope::new(ScopeKind::Theory));
-        self.scopes[Namespace::RuleSetNS].push(Scope::new(ScopeKind::Theory));
-        self.scopes[Namespace::SortNS].push(Scope::new(ScopeKind::Theory));
-        self.scopes[Namespace::RuleNS].push(Scope::new(ScopeKind::Theory));
-        self.scopes[Namespace::CostNS].push(Scope::new(ScopeKind::Theory));
-        visit_theory(self, x);
-        let mut theory = TheoryData {
-            scopes: PerNS {
-                op_ns: Scope::new(ScopeKind::Theory),
-                theory_ns: Scope::new(ScopeKind::Theory),
-                rule_ns: Scope::new(ScopeKind::Theory),
-                rule_set_ns: Scope::new(ScopeKind::Theory),
-                sort_ns: Scope::new(ScopeKind::Theory),
-                cost_ns: Scope::new(ScopeKind::Theory),
-            },
-        };
-        for ns in [
+        self.theory = Some(self.resolver.def_id(x.id));
+        let nss = [
             Namespace::OpNS,
             Namespace::RuleSetNS,
             Namespace::RuleNS,
             Namespace::SortNS,
             Namespace::CostNS,
-        ] {
+        ];
+        for ns in nss {
+            self.scopes[ns].push(Scope::new(ScopeKind::Theory));
+        }
+        visit_theory(self, x);
+        for ns in nss {
             while let Some(scope) = self.scopes[ns].pop() {
                 if scope.kind == ScopeKind::File {
                     self.scopes[ns].push(scope);
                     break;
                 }
-                if scope.kind == ScopeKind::Use {
-                    // We ignore important items
-                    continue;
-                }
-                theory.scopes[ns].bindings.extend(scope.bindings);
             }
         }
-        let def_id = self.resolver.node_id_to_def_id[&x.id].to_def_id();
-        self.theory_data.insert(def_id, theory);
+        self.theory = None;
     }
 
     fn visit_item(&mut self, x: &'ast raw::Item) {
@@ -911,7 +823,7 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
 
     fn visit_use_tree(&mut self, x: &'ast raw::UseTree) {
         let id = self.active_id.take().expect("use tree of an item");
-        self.import_tree(x, id);
+        self.import_tree(x, id, &[]);
     }
 
     fn visit_function_decl(&mut self, x: &'ast raw::FunctionDecl) {
@@ -970,22 +882,14 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
                 Res::Def(DefKind::RuleSet, def),
             ),
             Some(_) => {
-                // `extend` / `override` refer to a ruleset that is already in scope.
-                let found = self.scopes[Namespace::RuleSetNS]
-                    .iter()
-                    .rev()
-                    .find_map(|sc| sc.bindings.get(&x.name.node).copied());
-                let res = match found {
-                    Some(res) => res,
-                    None => {
-                        self.resolver.errors.push(ResolveErr::NotFound(
-                            x.name.node,
-                            Namespace::RuleSetNS,
-                            x.name.span,
-                        ));
-                        Res::Err
-                    }
-                };
+                // `extend` / `override` name a ruleset in scope, or one of another theory by a
+                // path.
+                let base = x.base.as_ref().expect("`extend` names its base");
+                let old_ns = self.expected_ns;
+                self.expected_ns = Namespace::RuleSetNS;
+                self.visit_path(base);
+                self.expected_ns = old_ns;
+                let res = self.resolver.resolved[&base.segments.last().unwrap().id];
                 self.resolver.resolved.insert(x.id, res);
             }
         }
@@ -1182,8 +1086,11 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
     }
 
     fn visit_path(&mut self, x: &'ast raw::Path) {
-        // TODO: lift this restriction
-        assert!(x.segments.len() == 1);
+        if x.segments.len() > 1 {
+            // Rules are never named by a path, so `expected_ns` is never `RuleNS` here.
+            self.resolve_qualified(x, &[self.expected_ns]);
+            return;
+        }
         let seg = &x.segments[0];
         for sc in self.scopes[self.expected_ns].iter().rev() {
             if let Some(res) = sc.bindings.get(&seg.ident.node) {
