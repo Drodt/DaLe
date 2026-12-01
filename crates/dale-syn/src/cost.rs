@@ -1,6 +1,5 @@
 //! Compile-time knowledge about the cost language of `\rulesets`: the *stages* an expression can
-//! live in (what information it needs) and the catalogue of builtin constants, functions and
-//! guards.
+//! live in (what information it needs) and the catalogue of builtin functions and guards.
 //!
 //! The stages mirror the locality scale of KeY's strategy features (`@StableCost`,
 //! `@WeakStableCost`, volatile):
@@ -138,6 +137,8 @@ pub enum Ty {
 pub struct Builtin {
     pub name: &'static str,
     pub params: &'static [Ty],
+    /// The type of any number of further arguments after `params`, if the builtin takes them.
+    pub rest: Option<Ty>,
     pub ret: Ty,
     pub stage: Stage,
 }
@@ -146,14 +147,40 @@ const fn b(name: &'static str, params: &'static [Ty], ret: Ty, stage: Stage) -> 
     Builtin {
         name,
         params,
+        rest: None,
         ret,
         stage,
     }
 }
 
+/// A builtin that takes any number of arguments of type `rest` after `params`.
+const fn variadic(
+    name: &'static str,
+    params: &'static [Ty],
+    rest: Ty,
+    ret: Ty,
+    stage: Stage,
+) -> Builtin {
+    Builtin {
+        rest: Some(rest),
+        ..b(name, params, ret, stage)
+    }
+}
+
+/// The propositional connectives `not`, `and`, `or`, `imp`, `equiv`: the operators the builtins
+/// that look at the propositional structure of a formula (`count_max_d_path`, ...) take, in this
+/// order, since the logic does not fix them.
+const CONNS: &[Ty] = &[Op, Op, Op, Op, Op];
+
 use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 
 /// The builtin catalogue (without everything that deals with programs).
+///
+/// Builtins that depend on the logic take the operators they look at as arguments: `is_atom(t,
+/// ops...)` (`t` is a formula built by none of the connectives `ops` and not by a quantifier),
+/// `is_literal(t, not, ops...)` (an atom or the negation `not` of one) and
+/// `count_max_d_path(not, and, or, imp, equiv)`. A theory usually wraps them in `fn`s of its
+/// `\costs`.
 pub static BUILTINS: &[Builtin] = &[
     // The application: find, instantiations, matched \assumes
     b("find", &[], Term, Stage::APP),
@@ -180,8 +207,8 @@ pub static BUILTINS: &[Builtin] = &[
     b("contains", &[Term, Term], Bool, Stage::APP),
     b("eq", &[Term, Term], Bool, Stage::APP),
     b("is_polynomial", &[Term], Bool, Stage::APP),
-    b("is_literal", &[Term], Bool, Stage::APP),
-    b("is_atom", &[Term], Bool, Stage::APP),
+    variadic("is_literal", &[Term, Op], Op, Bool, Stage::APP),
+    variadic("is_atom", &[Term], Op, Bool, Stage::APP),
     b("has_op", &[Term, Op], Bool, Stage::APP),
     // Arithmetic on costs
     b("scale", &[Cost, Float], Cost, Stage::TACLET),
@@ -194,9 +221,9 @@ pub static BUILTINS: &[Builtin] = &[
     b("not_below_quantifier", &[], Bool, Stage::FORMULA),
     b("below_binder", &[], Bool, Stage::FORMULA),
     b("prefix_restriction", &[Any], Bool, Stage::FORMULA),
-    b("count_max_d_path", &[], Int, Stage::FORMULA),
-    b("count_pos_d_path", &[], Int, Stage::FORMULA),
-    b("pure_pos_d_path", &[], Int, Stage::FORMULA),
+    b("count_max_d_path", CONNS, Int, Stage::FORMULA),
+    b("count_pos_d_path", CONNS, Int, Stage::FORMULA),
+    b("pure_pos_d_path", CONNS, Int, Stage::FORMULA),
     // The sequent
     b("count_occurrences", &[Term], Int, Stage::SEQUENT),
     // The proof history
@@ -217,27 +244,6 @@ pub static BUILTINS: &[Builtin] = &[
     b("all", &[Any], Bool, Stage::TACLET),
 ];
 
-/// The predefined cost bands, written `Cost::NAME`. They are the shared priority ladder of the
-/// theories: a theory defines its own bands relative to these.
-pub static COST_CONSTS: &[(&str, i64)] = &[
-    ("CLOSE", -15000),
-    ("REWRITE", -11000),
-    ("SUBST", -10000),
-    ("ELIMINATE", -8000),
-    ("DECOMPOSE", -7000),
-    ("TYPE", -6000),
-    ("NORMALIZE", -5000),
-    ("SIMPLIFY", -4500),
-    ("EXECUTE", -4000),
-    ("SOLVE", -3000),
-    ("ENLARGE", -2000),
-    ("PREFER", -500),
-    ("DEFAULT", 0),
-    ("DEFER", 500),
-    ("DEFER_STRONG", 10000),
-    ("LAST_RESORT", 1_000_000),
-];
-
 /// The vetoes usable in a ruleset's `guard` clauses (not part of the cost value).
 pub static GUARDS: &[&str] = &[
     "no_duplicate_app",
@@ -247,13 +253,6 @@ pub static GUARDS: &[&str] = &[
 
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.name == name)
-}
-
-pub fn cost_const(name: &str) -> Option<i64> {
-    COST_CONSTS
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, v)| *v)
 }
 
 pub fn is_guard(name: &str) -> bool {

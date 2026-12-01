@@ -23,13 +23,12 @@ use std::sync::Arc;
 
 use dale_logic::Side;
 use dale_logic::{
-    GenArg, GenPat, GenTmpl, GoalTemplate, OpDeclId, PatId, Replace, Rule, RuleBuilder, Signature,
+    GenPat, GenTmpl, GoalTemplate, OpDeclId, PatId, Replace, Rule, RuleBuilder, Signature,
     SortDeclId, SortIdx, SortReq, SvId, SvKind, TermIdx, TermPool, TmplId,
 };
 use dale_syn::Parsed;
 use dale_syn::ir::{
-    self, DefId, DefKind, GenericArg, GoalSpecs, ItemKind, Res, SortRef, Span, Term, TermKind,
-    TermOrSeq,
+    self, DefId, DefKind, GoalSpecs, ItemKind, Res, SortRef, Span, Term, TermKind, TermOrSeq,
 };
 use dale_util::symbol::Symbol;
 
@@ -120,7 +119,7 @@ struct RuleLower<'a> {
 /// What a term's head refers to.
 enum Head<'ir> {
     Sv(SvId),
-    Op(OpDeclId, &'ir [GenericArg<'ir>], &'ir [Term<'ir>]),
+    Op(OpDeclId, &'ir [SortRef<'ir>], &'ir [Term<'ir>]),
 }
 
 impl RuleLower<'_> {
@@ -240,21 +239,11 @@ impl RuleLower<'_> {
         };
         let mut args = Vec::with_capacity(r.args.len());
         for a in r.args {
-            args.push(self.gen_arg(a)?);
+            args.push(self.sort(a)?);
         }
         self.pool
             .mk_sort(decl, &args)
             .map_err(|e| (Some(r.span), e.to_string()))
-    }
-
-    fn gen_arg(&mut self, a: &GenericArg<'static>) -> Res2<GenArg> {
-        match a {
-            GenericArg::Sort(s) => Ok(GenArg::Sort(self.sort(s)?)),
-            GenericArg::Const(t, span) => match self.ground(t)? {
-                Some(t) => Ok(GenArg::Const(t)),
-                None => fail(*span, "a const generic argument must be ground"),
-            },
-        }
     }
 
     fn head(&self, t: &Term<'static>) -> Res2<Head<'static>> {
@@ -309,7 +298,7 @@ impl RuleLower<'_> {
         } else {
             let mut ga = Vec::with_capacity(gens.len());
             for g in gens {
-                ga.push(self.gen_arg(g)?);
+                ga.push(self.sort(g)?);
             }
             self.pool
                 .mk_op(op, &ga, &[])
@@ -336,7 +325,7 @@ impl RuleLower<'_> {
                         .collect()
                 } else {
                     gens.iter()
-                        .map(|g| self.gen_arg(g).map(GenPat::Exact))
+                        .map(|g| self.sort(g).map(GenPat::Exact))
                         .collect::<Res2<_>>()?
                 };
                 let args = subs.iter().map(|s| self.pat(s)).collect::<Res2<Vec<_>>>()?;
@@ -358,7 +347,7 @@ impl RuleLower<'_> {
                     vec![GenTmpl::Infer; n_gens]
                 } else {
                     gens.iter()
-                        .map(|g| self.gen_arg(g).map(GenTmpl::Exact))
+                        .map(|g| self.sort(g).map(GenTmpl::Exact))
                         .collect::<Res2<_>>()?
                 };
                 let args = self.tmpls(subs)?;

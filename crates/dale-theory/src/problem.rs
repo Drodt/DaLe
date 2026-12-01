@@ -20,10 +20,10 @@
 use dale_util::hash::FxMap;
 
 use dale_logic::{
-    GenArg, MetaValue, OpDeclId, OpKind, Sequent, Signature, SortDeclId, SortIdx, TermIdx, TermPool,
+    MetaValue, OpDeclId, OpKind, Sequent, Signature, SortDeclId, SortIdx, TermIdx, TermPool,
 };
 use dale_syn::Parsed;
-use dale_syn::ir::{DefId, GenericArg, Res, SortRef, Span, Term, TermKind};
+use dale_syn::ir::{DefId, Res, SortRef, Span, Term, TermKind};
 
 use crate::Diag;
 
@@ -83,21 +83,10 @@ impl ProblemLower<'_> {
         let Some(&decl) = self.sorts.get(&def) else {
             return fail(r.span, "not a sort of the signature");
         };
-        let args = r
-            .args
-            .iter()
-            .map(|a| self.gen_arg(a))
-            .collect::<R<Vec<_>>>()?;
+        let args = r.args.iter().map(|a| self.sort(a)).collect::<R<Vec<_>>>()?;
         self.pool
             .mk_sort(decl, &args)
             .map_err(|e| Diag::new(Some(r.span), e.to_string()))
-    }
-
-    fn gen_arg(&mut self, a: &GenericArg<'static>) -> R<GenArg> {
-        match a {
-            GenericArg::Sort(s) => Ok(GenArg::Sort(self.sort(s)?)),
-            GenericArg::Const(t, _) => Ok(GenArg::Const(self.term(t)?)),
-        }
     }
 
     fn term(&mut self, t: &Term<'static>) -> R<TermIdx> {
@@ -138,7 +127,7 @@ impl ProblemLower<'_> {
                     None => return fail(t.span, format!("`var({n})` is not bound here")),
                 }
             } else {
-                let [GenericArg::Sort(s)] = gens else {
+                let [s] = gens else {
                     return fail(t.span, "the bound variable has one sort argument");
                 };
                 self.sort(s)?
@@ -156,10 +145,7 @@ impl ProblemLower<'_> {
             let args = subs.iter().map(|s| self.term(s)).collect::<R<Vec<_>>>()?;
             return self.pool.mk_inferred(op, &meta, &args).map_err(err);
         }
-        let gens = gens
-            .iter()
-            .map(|g| self.gen_arg(g))
-            .collect::<R<Vec<_>>>()?;
+        let gens = gens.iter().map(|g| self.sort(g)).collect::<R<Vec<_>>>()?;
         let o = self.pool.mk_op(op, &gens, &meta).map_err(err)?;
         let bind = self.pool[o].bind();
         let mut args = Vec::with_capacity(subs.len());

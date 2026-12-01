@@ -210,27 +210,15 @@ pub struct Sort {
 #[derive(Debug, Clone)]
 pub enum SortKind {
     Simple(Path),
-    Parametric(Path, Vec<GenericArg>),
+    /// A generic sort applied to its arguments, which are sorts: `Seq<int>`.
+    Parametric(Path, Vec<Sort>),
 }
 
-#[derive(Debug, Clone)]
-pub enum GenericArg {
-    Sort(Sort),
-    Const(Term, Span),
-}
-
+/// A generic parameter of a declaration; it stands for a sort.
 #[derive(Debug, Clone)]
 pub struct GenericParam {
     pub id: NodeId,
     pub name: Ident,
-    pub kind: GenericParamKind,
-    pub colon_span: Option<Span>,
-}
-
-#[derive(Debug, Clone)]
-pub enum GenericParamKind {
-    Sort,
-    Const { sort: Sort, span: Span },
 }
 
 #[derive(Debug, Clone)]
@@ -243,9 +231,9 @@ pub struct Term {
 #[derive(Debug, Clone)]
 pub enum TermKind {
     Path(Path),
-    ParametricPath(Path, Vec<GenericArg>),
+    ParametricPath(Path, Vec<Sort>),
     Call(Path, Vec<Term>),
-    ParametricCall(Path, Vec<GenericArg>, Vec<Term>),
+    ParametricCall(Path, Vec<Sort>, Vec<Term>),
     /// A number literal; only in problems, as a meta argument (`var(0)`).
     Num(u64),
 }

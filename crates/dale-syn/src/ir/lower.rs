@@ -494,46 +494,22 @@ impl<'ir> LowerCtx<'ir> {
         }
     }
 
-    fn lower_generic_param(&mut self, p: &raw::GenericParam) -> GenericParam<'ir> {
+    fn lower_generic_param(&mut self, p: &raw::GenericParam) -> GenericParam {
         let id = self.resolver.def_id(p.id);
         let name = self.lower_ident(&p.name);
-        let kind = self.lower_generic_param_kind(&p.kind);
-        let colon_span = p.colon_span.map(|s| self.lower_span(&s));
-        let gp = GenericParam {
-            id,
-            name,
-            kind,
-            colon_span,
-        };
+        let gp = GenericParam { id, name };
         self.defs.insert(id, Def::GenParam(gp));
         gp
-    }
-
-    fn lower_generic_param_kind(&mut self, k: &raw::GenericParamKind) -> GenericParamKind<'ir> {
-        match k {
-            raw::GenericParamKind::Sort => GenericParamKind::Sort,
-            raw::GenericParamKind::Const { sort, span } => GenericParamKind::Const {
-                sort: self.arena.alloc(self.lower_sort_ref(sort)),
-                span: self.lower_span(span),
-            },
-        }
     }
 
     fn lower_sort_ref(&mut self, s: &raw::Sort) -> SortRef<'ir> {
         let id = self.lower_node_id(s.id);
         let span = self.lower_span(&s.span);
-        let (name, args): (&Path<'_>, &[GenericArg<'_>]) = match &s.kind {
-            raw::SortKind::Simple(path) => (
-                self.arena.alloc(self.lower_path(path, s.id)),
-                self.arena.alloc_from_iter(
-                    [].iter()
-                        .map(|a: &raw::GenericArg| self.lower_generic_arg(a)),
-                ),
-            ),
+        let (name, args): (&Path<'_>, &[SortRef<'_>]) = match &s.kind {
+            raw::SortKind::Simple(path) => (self.arena.alloc(self.lower_path(path, s.id)), &[]),
             raw::SortKind::Parametric(path, generic_args) => (
                 self.arena.alloc(self.lower_path(path, s.id)),
-                self.arena
-                    .alloc_from_iter(generic_args.iter().map(|a| self.lower_generic_arg(a))),
+                self.lower_sort_refs(generic_args),
             ),
         };
         SortRef {
@@ -544,16 +520,9 @@ impl<'ir> LowerCtx<'ir> {
         }
     }
 
-    fn lower_generic_arg(&mut self, a: &raw::GenericArg) -> GenericArg<'ir> {
-        match a {
-            raw::GenericArg::Sort(sort) => {
-                GenericArg::Sort(self.arena.alloc(self.lower_sort_ref(sort)))
-            }
-            raw::GenericArg::Const(term, span) => GenericArg::Const(
-                self.arena.alloc(self.lower_term(term)),
-                self.lower_span(span),
-            ),
-        }
+    fn lower_sort_refs(&mut self, sorts: &[raw::Sort]) -> &'ir [SortRef<'ir>] {
+        self.arena
+            .alloc_from_iter(sorts.iter().map(|s| self.lower_sort_ref(s)))
     }
 
     fn lower_path(&mut self, path: &raw::Path, id: NodeId) -> Path<'ir> {
@@ -629,31 +598,22 @@ impl<'ir> LowerCtx<'ir> {
         let id = self.lower_node_id(t.id);
         let span = self.lower_span(&t.span);
         let kind = match &t.kind {
-            raw::TermKind::Path(path) => TermKind::Path(
-                self.arena.alloc(self.lower_path(path, t.id)),
-                self.arena.alloc_from_iter(
-                    [].iter()
-                        .map(|a: &raw::GenericArg| self.lower_generic_arg(a)),
-                ),
-            ),
+            raw::TermKind::Path(path) => {
+                TermKind::Path(self.arena.alloc(self.lower_path(path, t.id)), &[])
+            }
             raw::TermKind::ParametricPath(path, generic_args) => TermKind::Path(
                 self.arena.alloc(self.lower_path(path, t.id)),
-                self.arena
-                    .alloc_from_iter(generic_args.iter().map(|a| self.lower_generic_arg(a))),
+                self.lower_sort_refs(generic_args),
             ),
             raw::TermKind::Call(path, terms) => TermKind::Call(
                 self.arena.alloc(self.lower_path(path, t.id)),
-                self.arena.alloc_from_iter(
-                    [].iter()
-                        .map(|a: &raw::GenericArg| self.lower_generic_arg(a)),
-                ),
+                &[],
                 self.arena
                     .alloc_from_iter(terms.iter().map(|t| self.lower_term(t))),
             ),
             raw::TermKind::ParametricCall(path, generic_args, terms) => TermKind::Call(
                 self.arena.alloc(self.lower_path(path, t.id)),
-                self.arena
-                    .alloc_from_iter(generic_args.iter().map(|a| self.lower_generic_arg(a))),
+                self.lower_sort_refs(generic_args),
                 self.arena
                     .alloc_from_iter(terms.iter().map(|t| self.lower_term(t))),
             ),

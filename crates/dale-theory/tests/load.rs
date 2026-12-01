@@ -42,16 +42,13 @@ fn rustydl_signature() {
     // predicates are formulas; flags carry over
     assert_eq!(op("leq").result, SortPat::simple(th.sig.formula()));
     assert!(op("add").flags.rigid && !op("rdiv").flags.rigid);
-    // const generics: `len<E, const N: int>(Array<E, const N>) -> int`
+    // generic sorts: `len<E>(Array<E>) -> int`
     let len = op("len");
-    assert!(matches!(len.generics[1].kind, GenKind::Const(_)));
+    assert_eq!(len.generics.len(), 1);
     let SortPat::Inst { args, .. } = &len.args[0] else {
         panic!()
     };
-    assert_eq!(
-        args[..],
-        [GenArgPat::Sort(SortPat::Param(0)), GenArgPat::Const(1)]
-    );
+    assert_eq!(args[..], [SortPat::Param(0)]);
     // the meta sort is not a sort of the signature
     assert!(
         th.sig
@@ -272,6 +269,29 @@ fn front_end_errors_are_passed_on() {
     assert!(matches!(e, LoadError::Front(_)), "{e}");
 }
 
+#[test]
+fn generic_arguments_are_sorts() {
+    let th = |decls: &str| {
+        Theory::load_text(
+            "T.theokey",
+            format!(
+                "\\theory T {{ \\sorts {{ \\top Any; \\formula Formula; Seq<E>; }} \
+                 \\functions {{ zero -> Any; {decls} }} }}"
+            ),
+        )
+    };
+    th("len<E>(Seq<E>) -> Any;").unwrap();
+    // neither const parameters nor terms as arguments
+    for decls in [
+        "len<E, const N: Any>(Seq<E>) -> Any;",
+        "len(Seq<const zero>) -> Any;",
+        "len(Seq<zero>) -> Any;",
+    ] {
+        let e = th(decls).unwrap_err();
+        assert!(matches!(e, LoadError::Front(_)), "{decls}: {e}");
+    }
+}
+
 const BINDERS: &str = r#"
 \theory B {
   \sorts { \top Any; \formula Formula; \meta NUMBER; int; }
@@ -311,8 +331,8 @@ fn binders_of_several_arguments() {
     let v = p.mk_var(int, 0).unwrap();
     let a = p.mk_inferred(le, &[], &[v, zero]).unwrap();
     let b = p.mk_inferred(le, &[], &[zero, v]).unwrap();
-    let both_int = p.mk_op(both, &[GenArg::Sort(int)], &[]).unwrap();
-    let second_int = p.mk_op(second, &[GenArg::Sort(int)], &[]).unwrap();
+    let both_int = p.mk_op(both, &[int], &[]).unwrap();
+    let second_int = p.mk_op(second, &[int], &[]).unwrap();
     // bound in both arguments: closed
     let t = p.mk(both_int, &[a, b]).unwrap();
     assert!(p[t].is_closed());
@@ -334,7 +354,7 @@ fn binders_of_several_arguments() {
     // the sort of the variable is checked in every bound argument: `var<int>(0)` in the second
     // argument is not a variable of `both<Any>`
     let any = p.top();
-    let bad = p.mk_op(both, &[GenArg::Sort(any)], &[]).unwrap();
+    let bad = p.mk_op(both, &[any], &[]).unwrap();
     assert!(matches!(
         p.mk(bad, &[zz, b]),
         Err(LogicError::BindSort { .. })
@@ -494,7 +514,7 @@ fn supersorts() {
         decl("NeSeq").1.extends,
         Some(SortPat::Inst {
             decl: seq,
-            args: vec![GenArgPat::Sort(SortPat::Param(0))]
+            args: vec![SortPat::Param(0)]
         })
     );
     let (nat_d, ne_d) = (decl("nat").0, decl("NeSeq").0);
@@ -504,9 +524,9 @@ fn supersorts() {
         pool.mk_sort(int, &[]).unwrap(),
     );
     assert!(pool.is_subsort(nat, int) && !pool.is_subsort(int, nat));
-    let ne = pool.mk_sort(ne_d, &[GenArg::Sort(nat)]).unwrap();
-    let s = pool.mk_sort(seq, &[GenArg::Sort(nat)]).unwrap();
-    let s_int = pool.mk_sort(seq, &[GenArg::Sort(int)]).unwrap();
+    let ne = pool.mk_sort(ne_d, &[nat]).unwrap();
+    let s = pool.mk_sort(seq, &[nat]).unwrap();
+    let s_int = pool.mk_sort(seq, &[int]).unwrap();
     assert!(pool.is_subsort(ne, s) && !pool.is_subsort(ne, s_int));
     assert_eq!(th.problem.as_ref().unwrap().len(), 2);
     assert!(th.skipped.is_empty(), "{:?}", th.skipped);

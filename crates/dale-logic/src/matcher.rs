@@ -27,9 +27,10 @@ use std::ops::ControlFlow;
 
 use smallvec::SmallVec;
 
+use crate::ids::SortIdx;
 use crate::ids::TermIdx;
 use crate::pattern::{Cond, Find, GenPat, MetaPat, PatId, PatNode, Rule, SortReq, SvId, SvKind};
-use crate::pool::{GenArg, TermPool};
+use crate::pool::TermPool;
 use crate::sequent::{Sequent, Side};
 use crate::sig::binds_arg;
 
@@ -48,7 +49,7 @@ pub struct Bindings {
     /// For each schema variable: the matched term and the number of pattern binders above the
     /// place where it was first matched.
     svs: SmallVec<[Option<(TermIdx, u32)>; 4]>,
-    slots: SmallVec<[Option<GenArg>; 2]>,
+    slots: SmallVec<[Option<SortIdx>; 2]>,
     trail: SmallVec<[Undo; 4]>,
     /// The sequent formulas matched so far: the `\find` parts first, then the `\assumes`
     /// formulas, as (side, index in the semisequent).
@@ -100,7 +101,7 @@ impl Bindings {
     }
 
     /// The generic argument bound to slot `i`.
-    pub fn slot(&self, i: u32) -> Option<GenArg> {
+    pub fn slot(&self, i: u32) -> Option<SortIdx> {
         self.slots[i as usize]
     }
 
@@ -162,7 +163,7 @@ impl Bindings {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Instantiation {
     pub svs: Box<[Option<TermIdx>]>,
-    pub slots: Box<[Option<GenArg>]>,
+    pub slots: Box<[Option<SortIdx>]>,
 }
 
 impl Bindings {
@@ -402,7 +403,7 @@ fn bind_sv(
             }
         }
         SortReq::Slot(i) => {
-            if !bind_slot(b, i, GenArg::Sort(sort)) {
+            if !bind_slot(b, i, sort) {
                 return false;
             }
         }
@@ -412,7 +413,7 @@ fn bind_sv(
     true
 }
 
-fn bind_slot(b: &mut Bindings, i: u32, v: GenArg) -> bool {
+fn bind_slot(b: &mut Bindings, i: u32, v: SortIdx) -> bool {
     match b.slots[i as usize] {
         Some(x) => x == v,
         None => {

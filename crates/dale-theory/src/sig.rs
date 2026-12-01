@@ -16,13 +16,11 @@
 use dale_util::hash::{FxMap, FxSet};
 
 use dale_logic::{
-    Binding, GenArgPat, GenKind, GenParam, MetaKind, OpDecl, OpDeclId, OpFlags, OpKind, Signature,
-    SignatureBuilder, SortDecl, SortDeclId, SortKind, SortPat,
+    Binding, GenParam, MetaKind, OpDecl, OpDeclId, OpFlags, OpKind, Signature, SignatureBuilder,
+    SortDecl, SortDeclId, SortKind, SortPat,
 };
 use dale_syn::Parsed;
-use dale_syn::ir::{
-    self, DefId, GenericArg, GenericParam, GenericParamKind, ItemKind, Res, SortRef, Span, TermKind,
-};
+use dale_syn::ir::{self, DefId, GenericParam, ItemKind, Res, SortRef, Span};
 use dale_util::symbol::Symbol;
 
 use crate::Diag;
@@ -169,7 +167,7 @@ struct OpLike<'ir> {
     name: ir::Ident,
     flags: OpFlags,
     bound_var: bool,
-    params: &'ir [GenericParam<'ir>],
+    params: &'ir [GenericParam],
     bind: Option<ir::BindSpec<'ir>>,
     args: &'ir [SortRef<'ir>],
     result: Option<&'ir SortRef<'ir>>,
@@ -236,40 +234,25 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
         }
     }
 
-    fn params(&mut self, params: &'ir [GenericParam<'ir>]) -> Option<Vec<GenParam>> {
-        let mut out = Vec::with_capacity(params.len());
-        for p in params {
-            let kind = match p.kind {
-                GenericParamKind::Sort => GenKind::Sort,
-                GenericParamKind::Const { sort, .. } => {
-                    GenKind::Const(self.sort_pat(sort, params)?)
-                }
-            };
-            out.push(GenParam {
-                name: p.name.name,
-                kind,
-            });
-        }
-        Some(out)
-    }
-
-    fn param_index(params: &[GenericParam<'_>], def: DefId) -> Option<(u32, bool)> {
-        params
-            .iter()
-            .position(|p| p.id == def)
-            .map(|i| (i as u32, matches!(params[i].kind, GenericParamKind::Sort)))
+    fn params(&mut self, params: &'ir [GenericParam]) -> Option<Vec<GenParam>> {
+        Some(
+            params
+                .iter()
+                .map(|p| GenParam { name: p.name.name })
+                .collect(),
+        )
     }
 
     /// A sort reference in a declaration with the generic parameters `params`.
-    fn sort_pat(&mut self, r: &SortRef<'ir>, params: &[GenericParam<'ir>]) -> Option<SortPat> {
+    fn sort_pat(&mut self, r: &SortRef<'ir>, params: &[GenericParam]) -> Option<SortPat> {
         let Res::Def(_, def) = r.path.res else {
             return self.err(r.span, "unresolved sort");
         };
-        if let Some((i, is_sort)) = Self::param_index(params, def) {
-            if !is_sort || !r.args.is_empty() {
-                return self.err(r.span, "a const parameter is not a sort");
+        if let Some(i) = params.iter().position(|p| p.id == def) {
+            if !r.args.is_empty() {
+                return self.err(r.span, "a generic parameter takes no generic arguments");
             }
-            return Some(SortPat::Param(i));
+            return Some(SortPat::Param(i as u32));
         }
         if self.meta.contains(&def) {
             return self.err(
@@ -280,21 +263,7 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
         let decl = self.sort(def)?;
         let mut args = Vec::with_capacity(r.args.len());
         for a in r.args {
-            match a {
-                GenericArg::Sort(s) => args.push(GenArgPat::Sort(self.sort_pat(s, params)?)),
-                GenericArg::Const(t, span) => {
-                    let TermKind::Path(p, _) = t.kind else {
-                        return self.err(*span, "only const parameters are supported here");
-                    };
-                    let Res::Def(_, d) = p.res else {
-                        return self.err(*span, "unresolved const argument");
-                    };
-                    match Self::param_index(params, d) {
-                        Some((i, false)) => args.push(GenArgPat::Const(i)),
-                        _ => return self.err(*span, "only const parameters are supported here"),
-                    }
-                }
-            }
+            args.push(self.sort_pat(a, params)?);
         }
         Some(SortPat::Inst { decl, args })
     }

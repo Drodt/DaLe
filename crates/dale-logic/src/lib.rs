@@ -53,7 +53,7 @@ pub use pattern::{
     SvDecl, SvId, SvKind,
 };
 pub use pattern::{GenTmpl, GoalTemplate, Replace, TmplId, TmplNode};
-pub use pool::{Checkpoint, FrozenPool, GenArg, OpData, SortData, Term, TermPool};
+pub use pool::{Checkpoint, FrozenPool, OpData, SortData, Term, TermPool};
 pub use pos::{PosInOccurrence, PosInTerm, SortCheck, SubtermWalk};
 pub use proof::{Application, Branch, Node, NodeRange, ProofError, ProofTree, Step};
 pub use sequent::{
@@ -61,6 +61,6 @@ pub use sequent::{
     SideEdit,
 };
 pub use sig::{
-    Binding, GenArgPat, GenKind, GenParam, MetaKind, MetaValue, OpDecl, OpFlags, OpKind, SigError,
-    Signature, SignatureBuilder, SortDecl, SortKind, SortPat, binds_arg,
+    Binding, GenParam, MetaKind, MetaValue, OpDecl, OpFlags, OpKind, SigError, Signature,
+    SignatureBuilder, SortDecl, SortKind, SortPat, binds_arg,
 };

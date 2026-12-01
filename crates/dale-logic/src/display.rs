@@ -6,7 +6,7 @@ use std::fmt::{self, Display, Formatter};
 use dale_util::symbol::{Interner, Symbol};
 
 use crate::ids::{OpIdx, SortIdx, TermIdx};
-use crate::pool::{GenArg, TermPool};
+use crate::pool::TermPool;
 use crate::sig::MetaValue;
 
 pub struct Show<'a, T> {
@@ -42,7 +42,7 @@ impl TermPool {
 fn write_gen_args(
     pool: &TermPool,
     names: &Interner<Symbol>,
-    args: &[GenArg],
+    args: &[SortIdx],
     f: &mut Formatter<'_>,
 ) -> fmt::Result {
     if args.is_empty() {
@@ -53,10 +53,7 @@ fn write_gen_args(
         if i > 0 {
             f.write_str(", ")?;
         }
-        match a {
-            GenArg::Sort(s) => write!(f, "{}", pool.show_sort(names, *s))?,
-            GenArg::Const(t) => write!(f, "{}", pool.show_term(names, *t))?,
-        }
+        write!(f, "{}", pool.show_sort(names, *a))?;
     }
     f.write_str(">")
 }

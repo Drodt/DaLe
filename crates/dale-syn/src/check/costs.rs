@@ -5,7 +5,7 @@
 //! a ruleset body is compared against its `\stage(...)` assertion.
 //!
 //! About branch pruning: an `if` whose condition is a *compile-time constant* (built from
-//! literals, `Cost::*` bands and `const`s) only counts the selected branch. A condition that is
+//! literals and `const`s) only counts the selected branch. A condition that is
 //! merely taclet-level (`branch_count > 1`, say) is only known per rule, not per declaration; for
 //! those the declaration-level stage is the join of both branches, i.e. an upper bound.
 
@@ -399,8 +399,6 @@ impl<'ir> Checker<'ir> {
                             .push(CheckErr::CostArity(e.id, b.params.len(), 0));
                         (CTy::Err, Stage::TACLET)
                     }
-                } else if cost::cost_const(name).is_some() {
-                    (CTy::Cost, Stage::TACLET)
                 } else {
                     (CTy::Err, Stage::TACLET)
                 }
@@ -462,9 +460,12 @@ impl<'ir> Checker<'ir> {
                 if is_binder(&name) {
                     return self.cost_binder_call(e, &name, b.stage, ret, args);
                 }
-                if args.len() != b.params.len() {
-                    self.errors
-                        .push(CheckErr::CostArity(e.id, b.params.len(), args.len()));
+                let n = b.params.len();
+                if args.len() < n || (args.len() > n && b.rest.is_none()) {
+                    self.errors.push(match b.rest {
+                        Some(_) => CheckErr::CostArityAtLeast(e.id, n, args.len()),
+                        None => CheckErr::CostArity(e.id, n, args.len()),
+                    });
                 }
                 let mut stage = b.stage;
                 for (idx, a) in args.iter().enumerate() {
@@ -474,7 +475,7 @@ impl<'ir> Checker<'ir> {
                     };
                     let (t, s) = self.cost_expr(ex);
                     stage = stage.join(s);
-                    match b.params.get(idx) {
+                    match b.params.get(idx).or(b.rest.as_ref()) {
                         Some(Ty::Any) => {
                             if t == CTy::Gen {
                                 self.errors.push(CheckErr::CostGeneratorMisuse(ex.id));
@@ -578,14 +579,7 @@ impl<'ir> Checker<'ir> {
         match e.kind {
             ExprKind::Int(i) => Some(Const::Int(i)),
             ExprKind::Path(p) => match p.res {
-                Res::Builtin(sym) => {
-                    let name = self.interner.get(sym);
-                    if cost::builtin(name).is_none() {
-                        cost::cost_const(name).map(Const::Int)
-                    } else {
-                        None
-                    }
-                }
+                Res::Builtin(_) => None,
                 Res::Def(DefKind::CostConst, id) => match self.map.get_def(id) {
                     Def::CostItem(CostItem {
                         kind: CostItemKind::Const { value, .. },

@@ -56,12 +56,12 @@ ProblemTerm: Term = {
         span: ctx.span(start, end),
         kind: TermKind::Call(p, args)
     },
-    <start: @L> <p:Path> "<" <g:Comma<GenericArg>> ">" "(" <args:Comma<ProblemTerm>> ")" <end: @R> => Term {
+    <start: @L> <p:Path> "<" <g:Comma<Sort>> ">" "(" <args:Comma<ProblemTerm>> ")" <end: @R> => Term {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: TermKind::ParametricCall(p, g, args)
     },
-    <start: @L> <p:Path> "<" <g:Comma<GenericArg>> ">" <end: @R> => Term {
+    <start: @L> <p:Path> "<" <g:Comma<Sort>> ">" <end: @R> => Term {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: TermKind::ParametricPath(p, g)
@@ -311,7 +311,7 @@ WhereToBind: BindSpec = <start: @L> "{" <sort:Sort> ":" <nums:Comma<Int>> "}" <e
 };
 
 Sort: Sort = {
-    <start: @L> <path:Path> "<" <args:Comma<GenericArg>> ">" <end: @R> => Sort {
+    <start: @L> <path:Path> "<" <args:Comma<Sort>> ">" <end: @R> => Sort {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: SortKind::Parametric(path, args)
@@ -346,28 +346,8 @@ SortModifiers: SortModifiers = {
     }
 }
 
-GenericParam: GenericParam = {
-    <start: @L> "const" <name:Ident> <cstart: @L> ":" <cend: @R> <sort:Sort> <end: @R> => GenericParam {
-        name,
-        id: ctx.id(),
-        colon_span: Some(ctx.span(cstart, cend)),
-        kind: GenericParamKind::Const {
-            sort,
-            span: ctx.span(start, end)
-        },
-    },
-    <name:Ident> => GenericParam {
-        name, 
-        id: ctx.id(),
-        colon_span: None,
-        kind: GenericParamKind::Sort,
-    }
-}
-
-GenericArg: GenericArg = {
-    <start: @L> "const" <t:Term> <end: @R> => GenericArg::Const(t, ctx.span(start, end)),
-    <Sort> => GenericArg::Sort(<>)
-}
+// Generic parameters and arguments are sorts: `Seq<E>`, `Seq<int>`.
+GenericParam: GenericParam = <name:Ident> => GenericParam { name, id: ctx.id() };
 
 Term: Term = {
     <start: @L> <p:Path> "(" <args:Comma<Term>> ")" <end: @R> => Term {

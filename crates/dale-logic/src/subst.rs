@@ -4,7 +4,7 @@ use dale_util::hash::FxMap;
 
 use crate::error::LogicError;
 use crate::ids::{SortIdx, TermIdx};
-use crate::pool::{GenArg, TermPool};
+use crate::pool::TermPool;
 use crate::sig::{MetaValue, binds_arg};
 
 type Cache = FxMap<(TermIdx, u32), TermIdx>;
@@ -13,7 +13,7 @@ impl TermPool {
     /// The bound variable `var<sort>(index)`; index 0 refers to the closest enclosing binder.
     pub fn mk_var(&mut self, sort: SortIdx, index: u64) -> Result<TermIdx, LogicError> {
         let decl = self.var_decl.ok_or(LogicError::NoBoundVarOp)?;
-        let op = self.mk_op(decl, &[GenArg::Sort(sort)], &[MetaValue::Nat(index)])?;
+        let op = self.mk_op(decl, &[sort], &[MetaValue::Nat(index)])?;
         self.mk(op, &[])
     }
 

@@ -45,7 +45,7 @@ use dale_syn::ir::{
 use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel};
-use crate::eval::{self, B, CExpr, Ev, Fold, Gen, Logic, Val};
+use crate::eval::{self, B, CExpr, Ev, Fold, Gen, Val};
 
 /// How the strategy treats a rule.
 #[derive(Clone, Debug)]
@@ -62,7 +62,6 @@ enum RuleCost {
 #[derive(Clone, Debug)]
 pub struct CompiledCosts {
     rules: Vec<RuleCost>,
-    logic: Logic,
     diags: Vec<Diag>,
 }
 
@@ -73,7 +72,6 @@ impl CompiledCosts {
         let rules = (0..th.rules.len()).map(|r| c.rule(r)).collect();
         CompiledCosts {
             rules,
-            logic: Logic::new(&th.sig, |s| th.name(s).to_owned()),
             diags: c.diags,
         }
     }
@@ -102,7 +100,7 @@ impl CostModel for CompiledCosts {
             RuleCost::Manual => Cost::TOP,
             RuleCost::Const(c) => *c,
             RuleCost::Expr { expr, slots } => {
-                let v = Ev::new(cx, &self.logic, *slots).eval(expr);
+                let v = Ev::new(cx, *slots).eval(expr);
                 eval::to_cost(v).unwrap_or(Cost::TOP)
             }
         }
@@ -396,8 +394,6 @@ impl<'t> Compiler<'t> {
                 let name = self.name(sym);
                 if catalogue::builtin(name).is_some() {
                     self.builtin(name, Vec::new())
-                } else if let Some(v) = catalogue::cost_const(name) {
-                    CExpr::Lit(Val::Cost(eval::finite(v)))
                 } else {
                     CExpr::Lit(Val::Err)
                 }

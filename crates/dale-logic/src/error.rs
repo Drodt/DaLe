@@ -7,16 +7,6 @@ pub enum LogicError {
         expected: usize,
         found: usize,
     },
-    /// The i-th generic argument is a sort where a constant is required, or vice versa.
-    GenericKind(usize),
-    /// The i-th generic argument is a constant term with free bound variables.
-    ConstNotClosed(usize),
-    /// The i-th generic argument is a constant of the wrong sort.
-    ConstSort {
-        index: usize,
-        expected: SortIdx,
-        found: SortIdx,
-    },
     MetaArity {
         expected: usize,
         found: usize,

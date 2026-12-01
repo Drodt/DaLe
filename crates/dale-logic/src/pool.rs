@@ -21,25 +21,14 @@ use std::sync::Arc;
 use crate::arena::Arena;
 use crate::error::LogicError;
 use crate::ids::{OpDeclId, OpIdx, SortDeclId, SortIdx, TermIdx};
-use crate::sig::{
-    GenArgPat, GenKind, GenParam, MetaValue, OpFlags, OpKind, Signature, SortPat, binds_arg,
-};
+use crate::sig::{GenParam, MetaValue, OpFlags, OpKind, Signature, SortPat, binds_arg};
 use crate::table::{Interner, mix};
-
-/// An argument of a generic declaration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GenArg {
-    Sort(SortIdx),
-    /// A closed term (for now of any sort accepted by the parameter).
-    // TODO: const generics are terms of sort `int` for now; revisit (literals only? other sorts?).
-    Const(TermIdx),
-}
 
 /// An instantiated sort, e.g. `Seq<int>`.
 #[derive(Clone, Debug)]
 pub struct SortData {
     decl: SortDeclId,
-    args: Box<[GenArg]>,
+    args: Box<[SortIdx]>,
     /// All proper ancestors except the top sort, sorted by index.
     ancestors: Box<[SortIdx]>,
 }
@@ -52,7 +41,7 @@ impl SortData {
     }
     /// The generic arguments of the declaration (empty for non-generic sorts).
     #[inline]
-    pub fn args(&self) -> &[GenArg] {
+    pub fn args(&self) -> &[SortIdx] {
         &self.args
     }
     /// All proper supersorts except the top sort, sorted by index.
@@ -66,7 +55,7 @@ impl SortData {
 #[derive(Clone, Debug)]
 pub struct OpData {
     decl: OpDeclId,
-    generics: Box<[GenArg]>,
+    generics: Box<[SortIdx]>,
     meta: Box<[MetaValue]>,
     arg_sorts: Box<[SortIdx]>,
     result: SortIdx,
@@ -82,7 +71,7 @@ impl OpData {
         self.decl
     }
     #[inline]
-    pub fn generics(&self) -> &[GenArg] {
+    pub fn generics(&self) -> &[SortIdx] {
         &self.generics
     }
     #[inline]
@@ -224,29 +213,36 @@ pub struct Checkpoint {
 // table scrambles the high bits into the low ones itself, so these only have to be cheap and
 // order-sensitive. They are not meant to be collision resistant against adversarial input.
 
-/// Folds one generic argument into `h`. The tag (1 = sort, 2 = constant) keeps `Sort(5)` and
-/// `Const(5)` apart.
-fn hash_gen(h: u64, a: &GenArg) -> u64 {
-    match a {
-        GenArg::Sort(s) => mix(mix(h, 1), s.as_u32() as u64),
-        GenArg::Const(t) => mix(mix(h, 2), t.as_u32() as u64),
-    }
+/// Folds one generic argument (a sort) into `h`.
+fn hash_gen(h: u64, a: &SortIdx) -> u64 {
+    mix(h, a.as_u32() as u64)
 }
 
 /// Key of an instantiated sort: the declaration and its generic arguments.
-fn hash_sort(decl: SortDeclId, args: &[GenArg]) -> u64 {
+fn hash_sort(decl: SortDeclId, args: &[SortIdx]) -> u64 {
     args.iter()
         .fold(mix(0x5017, decl.as_u32() as u64), hash_gen)
 }
 
 /// Key of an instantiated operator: the declaration, generic arguments and meta values. The meta
 /// values are part of the key because `var<int>(0)` and `var<int>(1)` are different operators.
-fn hash_op(decl: OpDeclId, generics: &[GenArg], meta: &[MetaValue]) -> u64 {
+fn hash_op(decl: OpDeclId, generics: &[SortIdx], meta: &[MetaValue]) -> u64 {
     let h = generics
         .iter()
         .fold(mix(0x0b, decl.as_u32() as u64), hash_gen);
     meta.iter()
         .fold(h, |h, MetaValue::Nat(n)| mix(mix(h, 3), *n))
+}
+
+/// Generic arguments are sorts; only their number is checked.
+fn check_generics(params: &[GenParam], args: &[SortIdx]) -> Result<(), LogicError> {
+    if params.len() != args.len() {
+        return Err(LogicError::GenericArity {
+            expected: params.len(),
+            found: args.len(),
+        });
+    }
+    Ok(())
 }
 
 /// Key of a term: its operator and the indices of its subterms, in order. Since subterms are
@@ -392,7 +388,7 @@ impl TermPool {
     // ---------------------------------------------------------------- sorts
 
     /// The sort `decl<args>`. Sorts are invariant in their arguments.
-    pub fn mk_sort(&mut self, decl: SortDeclId, args: &[GenArg]) -> Result<SortIdx, LogicError> {
+    pub fn mk_sort(&mut self, decl: SortDeclId, args: &[SortIdx]) -> Result<SortIdx, LogicError> {
         let h = hash_sort(decl, args);
         let found = self.sort_table.find(h, |i| {
             let d = self.sorts.get(i);
@@ -403,7 +399,7 @@ impl TermPool {
         }
         let sig = self.sig.clone();
         let d = sig.sort_decl(decl);
-        self.check_generics(&d.params, args)?;
+        check_generics(&d.params, args)?;
         let mut anc = Vec::new();
         if let Some(e) = &d.extends {
             let s = self.inst_sort(e, args)?;
@@ -431,58 +427,26 @@ impl TermPool {
     pub(crate) fn inst_sort(
         &mut self,
         pat: &SortPat,
-        generics: &[GenArg],
+        generics: &[SortIdx],
     ) -> Result<SortIdx, LogicError> {
         match pat {
-            SortPat::Param(i) => match generics.get(*i as usize) {
-                Some(GenArg::Sort(s)) => Ok(*s),
-                _ => Err(LogicError::GenericKind(*i as usize)),
-            },
+            SortPat::Param(i) => {
+                generics
+                    .get(*i as usize)
+                    .copied()
+                    .ok_or(LogicError::GenericArity {
+                        expected: *i as usize + 1,
+                        found: generics.len(),
+                    })
+            }
             SortPat::Inst { decl, args } => {
                 let mut v = Vec::with_capacity(args.len());
                 for a in args {
-                    v.push(match a {
-                        GenArgPat::Sort(p) => GenArg::Sort(self.inst_sort(p, generics)?),
-                        GenArgPat::Const(i) => match generics.get(*i as usize) {
-                            Some(c @ GenArg::Const(_)) => *c,
-                            _ => return Err(LogicError::GenericKind(*i as usize)),
-                        },
-                    });
+                    v.push(self.inst_sort(a, generics)?);
                 }
                 self.mk_sort(*decl, &v)
             }
         }
-    }
-
-    fn check_generics(&mut self, params: &[GenParam], args: &[GenArg]) -> Result<(), LogicError> {
-        if params.len() != args.len() {
-            return Err(LogicError::GenericArity {
-                expected: params.len(),
-                found: args.len(),
-            });
-        }
-        for (i, (p, a)) in params.iter().zip(args).enumerate() {
-            match (&p.kind, a) {
-                (GenKind::Sort, GenArg::Sort(_)) => {}
-                (GenKind::Const(pat), GenArg::Const(t)) => {
-                    let term = self.terms.get(t.as_u32());
-                    if term.loose != 0 {
-                        return Err(LogicError::ConstNotClosed(i));
-                    }
-                    let found = term.sort;
-                    let expected = self.inst_sort(pat, &args[..i])?;
-                    if !self.is_subsort(found, expected) {
-                        return Err(LogicError::ConstSort {
-                            index: i,
-                            expected,
-                            found,
-                        });
-                    }
-                }
-                _ => return Err(LogicError::GenericKind(i)),
-            }
-        }
-        Ok(())
     }
 
     // ------------------------------------------------------------ operators
@@ -491,7 +455,7 @@ impl TermPool {
     pub fn mk_op(
         &mut self,
         decl: OpDeclId,
-        generics: &[GenArg],
+        generics: &[SortIdx],
         meta: &[MetaValue],
     ) -> Result<OpIdx, LogicError> {
         let h = hash_op(decl, generics, meta);
@@ -504,7 +468,7 @@ impl TermPool {
         }
         let sig = self.sig.clone();
         let d = sig.op_decl(decl);
-        self.check_generics(&d.generics, generics)?;
+        check_generics(&d.generics, generics)?;
         if d.meta.len() != meta.len() {
             return Err(LogicError::MetaArity {
                 expected: d.meta.len(),
@@ -698,8 +662,9 @@ impl TermPool {
 
     /// Creates `decl(args)`, inferring the generic arguments from the sorts of `args`. Sort
     /// parameters get the most general sort of the arguments using them (e.g. `int` for
-    /// `ifThenElse(p, nat, int)`); const parameters are inferred from sort arguments like
-    /// `Array<E, N>`. Parameters that occur in no argument sort need [`mk_op`](Self::mk_op).
+    /// `ifThenElse(p, nat, int)`); parameters below a sort constructor are inferred exactly
+    /// (`E` from `Array<E>`). Parameters that occur in no argument sort need
+    /// [`mk_op`](Self::mk_op).
     pub fn mk_inferred(
         &mut self,
         decl: OpDeclId,
@@ -714,7 +679,7 @@ impl TermPool {
                 found: args.len(),
             });
         }
-        let mut b: Vec<Option<GenArg>> = vec![None; d.generics.len()];
+        let mut b: Vec<Option<SortIdx>> = vec![None; d.generics.len()];
         for (i, (p, a)) in d.args.iter().zip(args).enumerate() {
             if !self.unify(p, self.sort_of(*a), false, &mut b) {
                 return Err(LogicError::InferMismatch(i));
@@ -728,14 +693,14 @@ impl TermPool {
         self.mk(op, args)
     }
 
-    fn unify(&self, p: &SortPat, s: SortIdx, exact: bool, b: &mut [Option<GenArg>]) -> bool {
+    fn unify(&self, p: &SortPat, s: SortIdx, exact: bool, b: &mut [Option<SortIdx>]) -> bool {
         match p {
             SortPat::Param(i) => match b[*i as usize] {
                 None => {
-                    b[*i as usize] = Some(GenArg::Sort(s));
+                    b[*i as usize] = Some(s);
                     true
                 }
-                Some(GenArg::Sort(cur)) => {
+                Some(cur) => {
                     if cur == s {
                         true
                     } else if exact {
@@ -743,13 +708,12 @@ impl TermPool {
                     } else if self.is_subsort(s, cur) {
                         true
                     } else if self.is_subsort(cur, s) {
-                        b[*i as usize] = Some(GenArg::Sort(s));
+                        b[*i as usize] = Some(s);
                         true
                     } else {
                         false
                     }
                 }
-                Some(GenArg::Const(_)) => false,
             },
             SortPat::Inst { decl, args } => {
                 let sd = self.sorts.get(s.as_u32());
@@ -769,18 +733,8 @@ impl TermPool {
                     return false;
                 }
                 for (pa, sa) in args.iter().zip(sargs.iter()) {
-                    match (pa, sa) {
-                        (GenArgPat::Sort(p2), GenArg::Sort(s2)) => {
-                            if !self.unify(p2, *s2, true, b) {
-                                return false;
-                            }
-                        }
-                        (GenArgPat::Const(i), GenArg::Const(c)) => match b[*i as usize] {
-                            None => b[*i as usize] = Some(GenArg::Const(*c)),
-                            Some(GenArg::Const(cur)) if cur == *c => {}
-                            _ => return false,
-                        },
-                        _ => return false,
+                    if !self.unify(pa, *sa, true, b) {
+                        return false;
                     }
                 }
                 true

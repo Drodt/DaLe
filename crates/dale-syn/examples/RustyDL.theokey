@@ -15,15 +15,25 @@
   }
 
   \costs {
-    // Cost of the `replace_known_*` rules; the same as `Cost::NORMALIZE`.
+    // The cost bands of the rulesets below; smaller is preferred.
+    const CLOSE: Cost = -15000;
+    const REWRITE: Cost = -11000;
+    const DECOMPOSE: Cost = -7000;
+    // Cost of the `replace_known_*` rules.
     const REPLACE: Cost = -5000;
+
+    // The greatest number of formulas on one branch when the find formula is decomposed by the
+    // propositional rules (KeY's `maxDPath`).
+    fn max_d_path() -> Int {
+      count_max_d_path(not, and, or, imp, equiv)
+    }
 
     // Shared by `replace_known_left` and `replace_known_right`: only applicable if the
     // `\assumes` formula was matched and neither rewrites the formula to itself. Deeper
     // alternatives (in the beta-path sense) are preferred less (`scale(...)`).
     fn known_base(extra: Cost) -> Cost {
       if matched_assumes && different_assumes_and_find && different_replacewith_and_find {
-        REPLACE + scale(count_max_d_path, 10.0) + extra
+        REPLACE + scale(max_d_path(), 10.0) + extra
       } else {
         top
       }
@@ -32,7 +42,7 @@
 
   \rulesets {
     // Closes a goal.
-    closure { Cost::CLOSE }
+    closure { CLOSE }
 
     replace_known_left { known_base(0) }
 
@@ -48,10 +58,10 @@
     }
 
     // Simplification of constant subformulas.
-    concrete { Cost::REWRITE }
+    concrete { REWRITE }
 
     // Non-branching rules.
-    alpha { Cost::DECOMPOSE }
+    alpha { DECOMPOSE }
 
     // Branching rules, cuts: not applied automatically (infinite cost).
     beta { top }
@@ -487,7 +497,7 @@
     never;
     char;
 
-    Array<E, const N: int>;
+    Array<E>;
     Field<S>;
 
     SRef<S>;
@@ -523,11 +533,11 @@
     isize_MIN -> int;
     isize_MAX -> int;
 
-    len<E, const N: int>(Array<E, const N>) -> int;
-    arr_repeat<E, const N: int>(E) -> Array<E, const N>;
+    len<E>(Array<E>) -> int;
+    arr_repeat<E>(E) -> Array<E>;
     arr_outside<E> -> E;
-    arr_get<E, const N: int>(Array<E, const N>, int) -> E;
-    arr_set<E, const N: int>(Array<E, const N>, int, E) -> Array<E, const N>;
+    arr_get<E>(Array<E>, int) -> E;
+    arr_set<E>(Array<E>, int, E) -> Array<E>;
 
     refS<S>(S) -> SRef<S>;
     refM<S>(Place<S>) -> MRef<S>;

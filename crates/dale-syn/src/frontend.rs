@@ -761,11 +761,24 @@ mod tests {
         assert_eq!(Phase::Check, d.phase);
         assert_eq!("1", f.sources.snippet(d.span.unwrap()).trim());
 
-        let p = text("\\theory T { \\sorts {} \\rulesets { c \\stage(app) { Cost::REWRITE } } }")
+        let p = text("\\theory T { \\sorts {} \\rulesets { c \\stage(app) { -11000 } } }")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(1, p.warnings.len());
         assert_eq!(Severity::Warning, p.warnings[0].severity);
         assert!(p.warnings[0].span.is_some());
+    }
+
+    #[test]
+    fn costs_are_declared_by_the_theory() {
+        // there are no predefined cost bands such as `Cost::REWRITE`
+        let f = failure("\\theory T { \\sorts {} \\rulesets { c { Cost::REWRITE } } }");
+        let d = f.errors().next().unwrap();
+        assert_eq!(Phase::Resolve, d.phase);
+        let p = text(
+            "\\theory T { \\sorts {} \\costs { const REWRITE: Cost = -11000; } \
+             \\rulesets { c { REWRITE } } }",
+        );
+        p.unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// Files in a fresh temporary directory, removed on drop.

@@ -59,7 +59,10 @@ pub(crate) enum B {
     /// `contains(a, b)`: `b` is a subterm of `a` (or `a` itself).
     Contains,
     Eq,
+    /// `is_atom(t, ops...)`: `t` is a formula built by none of the connectives `ops` and not by
+    /// a quantifier.
     IsAtom,
+    /// `is_literal(t, not, ops...)`: an atom or its negation.
     IsLiteral,
     /// `has_op(t, op)`: the top operator of `t` is (an instance of) `op`.
     HasOp,
@@ -72,6 +75,7 @@ pub(crate) enum B {
     DirectlyBelow,
     NotBelowQuantifier,
     BelowBinder,
+    /// `count_max_d_path(not, and, or, imp, equiv)`.
     CountMaxDPath,
 }
 
@@ -343,103 +347,67 @@ pub(crate) fn binary(op: BinOp, a: Val, b: Val) -> Val {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The logic: which operators are the connectives
+// The connectives: given to the builtins that look at the formula structure
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Conn {
-    True,
-    False,
-    Not,
-    And,
-    Or,
-    Imp,
-    Equiv,
+/// The top operator of `t` is (an instance of) one of `ops`.
+fn op_in(pool: &TermPool, t: TermIdx, ops: &[OpDeclId]) -> bool {
+    ops.contains(&pool[pool.op_of(t)].decl())
 }
 
-/// The propositional connectives of the theory, found by name and arity (`true`, `false`, `not`,
-/// `and`, `or`, `imp`, `equiv`), for the builtins that look at the formula structure
-/// (`count_max_d_path`, `is_atom`, ...).
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Logic {
-    /// By operator declaration.
-    conns: Vec<Option<Conn>>,
+/// `is_atom(t, ops...)`: a formula whose top operator is none of the connectives `ops` and not a
+/// quantifier (a binder).
+fn is_atom(pool: &TermPool, t: TermIdx, ops: &[OpDeclId]) -> bool {
+    pool.is_formula(t) && !op_in(pool, t, ops) && pool[pool.op_of(t)].bind().is_none()
 }
 
-impl Logic {
-    pub(crate) fn new(
-        sig: &dale_logic::Signature,
-        name: impl Fn(dale_util::symbol::Symbol) -> String,
-    ) -> Self {
-        let mut conns = Vec::new();
-        for (id, d) in sig.op_decls() {
-            let c = match (name(d.name).as_str(), d.args.len()) {
-                ("true", 0) => Conn::True,
-                ("false", 0) => Conn::False,
-                ("not", 1) => Conn::Not,
-                ("and", 2) => Conn::And,
-                ("or", 2) => Conn::Or,
-                ("imp", 2) => Conn::Imp,
-                ("equiv", 2) => Conn::Equiv,
-                _ => continue,
-            };
-            if conns.len() <= id.index() {
-                conns.resize(id.index() + 1, None);
-            }
-            conns[id.index()] = Some(c);
+/// `is_literal(t, not, ops...)`: an atom or the negation `not` of one. `not` counts as a
+/// connective too.
+fn is_literal(pool: &TermPool, t: TermIdx, not: OpDeclId, ops: &[OpDeclId]) -> bool {
+    let atom = |t| !op_in(pool, t, &[not]) && is_atom(pool, t, ops);
+    atom(t) || (pool[pool.op_of(t)].decl() == not && matches!(pool.subs_of(t), [a] if atom(*a)))
+}
+
+/// The propositional connectives of `count_max_d_path(not, and, or, imp, equiv)`.
+#[derive(Clone, Copy, Debug)]
+struct Conns {
+    not: OpDeclId,
+    and: OpDeclId,
+    or: OpDeclId,
+    imp: OpDeclId,
+    equiv: OpDeclId,
+}
+
+/// KeY's `maxDPath`: the greatest number of formulas on one branch when `t` is decomposed by
+/// the propositional rules, as `(in the succedent, in the antecedent)`. Every formula that is not
+/// built by one of the connectives counts 1 (a connective applied to an unexpected number of
+/// arguments too). Both polarities in one pass keep it linear (KeY caches the values per term
+/// instead).
+fn max_d_path(pool: &TermPool, c: &Conns, t: TermIdx) -> (i64, i64) {
+    let f = |t| max_d_path(pool, c, t);
+    let op = pool[pool.op_of(t)].decl();
+    match *pool.subs_of(t) {
+        [a] if op == c.not => {
+            let (p, n) = f(a);
+            (n, p)
         }
-        Logic { conns }
-    }
-
-    fn conn(&self, pool: &TermPool, t: TermIdx) -> Option<Conn> {
-        let d = pool[pool.op_of(t)].decl().index();
-        self.conns.get(d).copied().flatten()
-    }
-
-    /// A formula that is not built by a connective or a quantifier (a binder of formula sort).
-    fn is_atom(&self, pool: &TermPool, t: TermIdx) -> bool {
-        if !pool.is_formula(t) || self.conn(pool, t).is_some() {
-            return false;
+        [a, b] if op == c.and => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap + bp, an.max(bn))
         }
-        pool[pool.op_of(t)].bind().is_none()
-    }
-
-    /// An atom or the negation of one.
-    fn is_literal(&self, pool: &TermPool, t: TermIdx) -> bool {
-        self.is_atom(pool, t)
-            || (self.conn(pool, t) == Some(Conn::Not) && self.is_atom(pool, pool.subs_of(t)[0]))
-    }
-
-    /// KeY's `maxDPath`: the greatest number of formulas on one branch when `t` is decomposed by
-    /// the propositional rules, as `(in the succedent, in the antecedent)`. Every formula that is
-    /// not a connective counts 1. Both polarities in one pass keep it linear (KeY caches the
-    /// values per term instead).
-    fn max_d_path(&self, pool: &TermPool, t: TermIdx) -> (i64, i64) {
-        let s = pool.subs_of(t);
-        let f = |t| self.max_d_path(pool, t);
-        match self.conn(pool, t) {
-            Some(Conn::And) => {
-                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
-                (ap + bp, an.max(bn))
-            }
-            Some(Conn::Or) => {
-                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
-                (ap.max(bp), an + bn)
-            }
-            Some(Conn::Not) => {
-                let (p, n) = f(s[0]);
-                (n, p)
-            }
-            Some(Conn::Imp) => {
-                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
-                (an.max(bp), ap + bn)
-            }
-            Some(Conn::Equiv) => {
-                let ((ap, an), (bp, bn)) = (f(s[0]), f(s[1]));
-                ((ap + bp).max(an + bn), (an + bp).max(ap + bn))
-            }
-            _ => (1, 1),
+        [a, b] if op == c.or => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap.max(bp), an + bn)
         }
+        [a, b] if op == c.imp => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (an.max(bp), ap + bn)
+        }
+        [a, b] if op == c.equiv => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            ((ap + bp).max(an + bn), (an + bp).max(ap + bn))
+        }
+        _ => (1, 1),
     }
 }
 
@@ -463,7 +431,6 @@ type Walk = (Option<TermIdx>, Option<(TermIdx, u16)>);
 /// Evaluates compiled expressions on one candidate.
 pub(crate) struct Ev<'a, 'c> {
     cx: &'a CostCtx<'c>,
-    logic: &'a Logic,
     at: At<'a>,
     /// The number of `\find` formulas at the start of `bindings.matched()`.
     nfind: usize,
@@ -473,7 +440,7 @@ pub(crate) struct Ev<'a, 'c> {
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
-    pub(crate) fn new(cx: &'a CostCtx<'c>, logic: &'a Logic, slots: u32) -> Self {
+    pub(crate) fn new(cx: &'a CostCtx<'c>, slots: u32) -> Self {
         let (at, nfind) = match cx.rule.find() {
             Find::Term(_) => (
                 cx.find
@@ -493,7 +460,6 @@ impl<'a, 'c> Ev<'a, 'c> {
         };
         Ev {
             cx,
-            logic,
             at,
             nfind,
             locals: SmallVec::from_elem(Val::Err, slots as usize),
@@ -729,8 +695,15 @@ impl<'a, 'c> Ev<'a, 'c> {
                 Some(Val::Bool(contains(pool, a, b)))
             })()),
             B::Eq => opt((|| Some(Val::Bool(term(0)? == term(1)?)))()),
-            B::IsAtom => opt(term(0).map(|t| Val::Bool(self.logic.is_atom(pool, t)))),
-            B::IsLiteral => opt(term(0).map(|t| Val::Bool(self.logic.is_literal(pool, t)))),
+            B::IsAtom => opt((|| {
+                Some(Val::Bool(is_atom(pool, term(0)?, &ops(&vs[1..])?)))
+            })()),
+            B::IsLiteral => opt((|| {
+                let Val::Op(not) = *vs.get(1)? else {
+                    return None;
+                };
+                Some(Val::Bool(is_literal(pool, term(0)?, not, &ops(&vs[2..])?)))
+            })()),
             B::HasOp => match (term(0), vs.get(1)) {
                 (Some(t), Some(Val::Op(op))) => Val::Bool(pool[pool.op_of(t)].decl() == *op),
                 _ => Val::Err,
@@ -760,9 +733,16 @@ impl<'a, 'c> Ev<'a, 'c> {
                 });
                 Val::Bool(if b == B::BelowBinder { below } else { !below })
             }
-            B::CountMaxDPath => match (self.formula(), self.side()) {
-                (Some(f), Some(s)) => {
-                    let (pos, neg) = self.logic.max_d_path(pool, f);
+            B::CountMaxDPath => match (self.formula(), self.side(), ops(&vs).as_deref()) {
+                (Some(f), Some(s), Some(&[not, and, or, imp, equiv])) => {
+                    let c = Conns {
+                        not,
+                        and,
+                        or,
+                        imp,
+                        equiv,
+                    };
+                    let (pos, neg) = max_d_path(pool, &c, f);
                     Val::Int(if s == Side::Succedent { pos } else { neg })
                 }
                 _ => Val::Err,
@@ -783,6 +763,16 @@ impl<'a, 'c> Ev<'a, 'c> {
             _ => true,
         }))
     }
+}
+
+/// The operators among `vs`, if all of them are operators.
+fn ops(vs: &[Val]) -> Option<SmallVec<[OpDeclId; 8]>> {
+    vs.iter()
+        .map(|v| match v {
+            Val::Op(o) => Some(*o),
+            _ => None,
+        })
+        .collect()
 }
 
 /// `b` occurs in `a`.

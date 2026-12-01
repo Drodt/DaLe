@@ -139,7 +139,7 @@ pub enum Def<'ir> {
     FnDecl(FunctionDecl<'ir>),
     PredDecl(PredicateDecl<'ir>),
     SchemaVar(SchemaVarDecl<'ir>),
-    GenParam(GenericParam<'ir>),
+    GenParam(GenericParam),
     /// A `const` or `fn` of a `\costs` block.
     CostItem(CostItem<'ir>),
     /// A parameter of a ruleset or of a cost function.
@@ -258,7 +258,7 @@ pub struct FunctionDecl<'ir> {
     pub id: DefId,
     pub modifiers: FunctionModifiers,
     pub name: Ident,
-    pub params: &'ir [GenericParam<'ir>],
+    pub params: &'ir [GenericParam],
     pub bind: Option<BindSpec<'ir>>,
     pub arg_sort_refs: &'ir [SortRef<'ir>],
     pub sort_ref: &'ir SortRef<'ir>,
@@ -286,7 +286,7 @@ pub struct OperatorDecl<'ir> {
     pub id: DefId,
     pub rigid: bool,
     pub name: Ident,
-    pub params: &'ir [GenericParam<'ir>],
+    pub params: &'ir [GenericParam],
     pub bind: Option<BindSpec<'ir>>,
     pub arg_sort_refs: &'ir [SortRef<'ir>],
     pub sort_ref: &'ir SortRef<'ir>,
@@ -298,7 +298,7 @@ pub struct SortDecl<'ir> {
     pub modifiers: SortModifiers,
     pub span: Span,
     pub name: Ident,
-    pub params: &'ir [GenericParam<'ir>],
+    pub params: &'ir [GenericParam],
     /// `\\extends S`: the one direct supersort besides the top sort.
     pub extends: Option<(Span, &'ir SortRef<'ir>)>,
 }
@@ -318,7 +318,7 @@ pub struct PredicateDecl<'ir> {
     pub id: DefId,
     pub rigid: bool,
     pub name: Ident,
-    pub params: &'ir [GenericParam<'ir>],
+    pub params: &'ir [GenericParam],
     pub bind: Option<BindSpec<'ir>>,
     pub arg_sort_refs: &'ir [SortRef<'ir>],
 }
@@ -328,27 +328,15 @@ pub struct SortRef<'ir> {
     pub id: IrId,
     pub span: Span,
     pub path: &'ir Path<'ir>,
-    pub args: &'ir [GenericArg<'ir>],
+    /// The generic arguments, which are sorts.
+    pub args: &'ir [SortRef<'ir>],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GenericArg<'ir> {
-    Sort(&'ir SortRef<'ir>),
-    Const(&'ir Term<'ir>, Span),
-}
-
+/// A generic parameter of a declaration; it stands for a sort.
 #[derive(Debug, Clone, Copy)]
-pub struct GenericParam<'ir> {
+pub struct GenericParam {
     pub id: DefId,
     pub name: Ident,
-    pub kind: GenericParamKind<'ir>,
-    pub colon_span: Option<Span>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum GenericParamKind<'ir> {
-    Sort,
-    Const { sort: &'ir SortRef<'ir>, span: Span },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -360,8 +348,8 @@ pub struct Term<'ir> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TermKind<'ir> {
-    Path(&'ir Path<'ir>, &'ir [GenericArg<'ir>]),
-    Call(&'ir Path<'ir>, &'ir [GenericArg<'ir>], &'ir [Term<'ir>]),
+    Path(&'ir Path<'ir>, &'ir [SortRef<'ir>]),
+    Call(&'ir Path<'ir>, &'ir [SortRef<'ir>], &'ir [Term<'ir>]),
     /// A number literal; only in problems, as a meta argument (`var(0)`).
     Num(u64),
 }
@@ -525,7 +513,7 @@ pub struct Binder<'ir> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Res {
     Def(DefKind, DefId),
-    /// A builtin of the cost language (a function, a constant `Cost::NAME`, or a guard).
+    /// A builtin of the cost language (a function or a guard).
     Builtin(Symbol),
     Err,
 }
@@ -543,7 +531,6 @@ pub enum DefKind {
     Fn,
     Rule,
     SortParam,
-    ConstParam,
     SchemaVar,
     RuleSet,
     CostConst,

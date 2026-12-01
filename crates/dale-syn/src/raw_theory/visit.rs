@@ -49,9 +49,7 @@ create_visitor_traits! {
   predicate_decl: PredicateDecl,
   sort: Sort,
   sort_kind: SortKind,
-  generic_arg: GenericArg,
   generic_param: GenericParam,
-  generic_param_kind: GenericParamKind,
   term: Term,
   term_kind: TermKind,
   rule: Rule,
@@ -236,17 +234,8 @@ pub fn visit_sort_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a SortKind) {
         SortKind::Parametric(ident, generic_args) => {
             v.visit_path(ident);
             for a in generic_args {
-                v.visit_generic_arg(a);
+                v.visit_sort(a);
             }
-        }
-    }
-}
-
-pub fn visit_generic_arg<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericArg) {
-    match &x {
-        GenericArg::Sort(sort) => v.visit_sort(sort),
-        GenericArg::Const(term, ..) => {
-            v.visit_term(term);
         }
     }
 }
@@ -254,14 +243,6 @@ pub fn visit_generic_arg<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericArg
 pub fn visit_generic_param<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericParam) {
     v.visit_id(&x.id);
     v.visit_ident(&x.name);
-    v.visit_generic_param_kind(&x.kind);
-}
-
-pub fn visit_generic_param_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericParamKind) {
-    match &x {
-        GenericParamKind::Sort => {}
-        GenericParamKind::Const { sort, .. } => v.visit_sort(sort),
-    }
 }
 
 pub fn visit_term<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Term) {
@@ -281,13 +262,13 @@ pub fn visit_term_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TermKind) {
         TermKind::ParametricPath(path, args) => {
             v.visit_path(path);
             for a in args {
-                v.visit_generic_arg(a);
+                v.visit_sort(a);
             }
         }
         TermKind::ParametricCall(path, args, terms) => {
             v.visit_path(path);
             for a in args {
-                v.visit_generic_arg(a);
+                v.visit_sort(a);
             }
             for t in terms {
                 v.visit_term(t);

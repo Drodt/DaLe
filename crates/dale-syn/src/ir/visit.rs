@@ -65,9 +65,7 @@ create_visitor_traits! {
   sort_decl: SortDecl<'ir>,
   predicate_decl: PredicateDecl<'ir>,
   sort_ref: SortRef<'ir>,
-  generic_arg: GenericArg<'ir>,
-  generic_param: GenericParam<'ir>,
-  generic_param_kind: GenericParamKind<'ir>,
+  generic_param: GenericParam,
   term: Term<'ir>,
   term_kind: TermKind<'ir>,
   rule: Rule<'ir>,
@@ -259,27 +257,13 @@ pub fn visit_sort_ref<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a SortRef) {
     v.visit_id(&x.id);
     v.visit_path(x.path);
     for a in x.args {
-        v.visit_generic_arg(a);
+        v.visit_sort_ref(a);
     }
 }
 
-pub fn visit_generic_arg<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericArg<'a>) {
-    match x {
-        GenericArg::Sort(sort_ref) => v.visit_sort_ref(sort_ref),
-        GenericArg::Const(term, ..) => v.visit_term(term),
-    }
-}
-
-pub fn visit_generic_param<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericParam<'a>) {
+pub fn visit_generic_param<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericParam) {
     v.visit_def_id(&x.id);
     v.visit_ident(&x.name);
-    v.visit_generic_param_kind(&x.kind);
-}
-
-pub fn visit_generic_param_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a GenericParamKind<'a>) {
-    if let GenericParamKind::Const { sort, .. } = x {
-        v.visit_sort_ref(sort)
-    }
 }
 
 pub fn visit_term<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Term<'a>) {
@@ -292,13 +276,13 @@ pub fn visit_term_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TermKind<'a>
         TermKind::Path(path, generic_args) => {
             v.visit_path(path);
             for a in *generic_args {
-                v.visit_generic_arg(a);
+                v.visit_sort_ref(a);
             }
         }
         TermKind::Call(path, generic_args, terms) => {
             v.visit_path(path);
             for a in *generic_args {
-                v.visit_generic_arg(a);
+                v.visit_sort_ref(a);
             }
             for t in *terms {
                 v.visit_term(t);

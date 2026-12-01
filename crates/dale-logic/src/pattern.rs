@@ -17,7 +17,6 @@ use std::sync::Arc;
 use dale_util::symbol::Symbol;
 
 use crate::ids::{OpDeclId, SortIdx, TermIdx};
-use crate::pool::GenArg;
 use crate::sequent::Side;
 use crate::sig::{MetaValue, Signature};
 
@@ -57,7 +56,7 @@ pub struct SvDecl {
 /// A generic argument of an operator pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenPat {
-    Exact(GenArg),
+    Exact(SortIdx),
     /// Binds generic slot `i` on first use, must be equal on later ones.
     Slot(u32),
 }
@@ -114,7 +113,7 @@ pub struct TmplId(pub u32);
 /// A generic argument of an operator in a template.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenTmpl {
-    Exact(GenArg),
+    Exact(SortIdx),
     /// The generic argument bound to this slot by the patterns.
     Slot(u32),
     /// Inferred from the arguments (as [`TermPool::mk_inferred`](crate::TermPool::mk_inferred)).

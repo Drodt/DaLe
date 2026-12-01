@@ -10,32 +10,21 @@ use dale_util::symbol::Symbol;
 
 use crate::ids::{OpDeclId, SortDeclId};
 
-/// The kind of a generic parameter.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GenKind {
-    /// Instantiated with a sort.
-    Sort,
-    /// `const N: int`: instantiated with a closed term of the given sort.
-    // TODO: the sort of a const parameter is only checked when instantiating; also decide whether
-    // constants should be restricted to literals instead of arbitrary closed terms.
-    Const(SortPat),
-}
-
+/// A generic parameter of a declaration. Generic parameters are instantiated with sorts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenParam {
     pub name: Symbol,
-    pub kind: GenKind,
 }
 
 /// A sort in a declaration, which may mention the generic parameters of the declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SortPat {
-    /// The i-th generic parameter, which must be a sort parameter.
+    /// The i-th generic parameter.
     Param(u32),
     /// A declared sort applied to arguments (none for a non-generic sort).
     Inst {
         decl: SortDeclId,
-        args: Vec<GenArgPat>,
+        args: Vec<SortPat>,
     },
 }
 
@@ -47,14 +36,6 @@ impl SortPat {
             args: Vec::new(),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GenArgPat {
-    Sort(SortPat),
-    /// The i-th generic parameter, which must be a const parameter.
-    // TODO: allow literal terms here, e.g. `Array<E, 3>` in a declaration.
-    Const(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,9 +262,8 @@ impl SignatureBuilder {
                 *slot.0 = Some(id);
             }
         }
-        self.check_params(decl.name, &decl.params)?;
         if let Some(e) = &decl.extends {
-            self.check_pat(decl.name, e, &decl.params, decl.params.len())?;
+            self.check_pat(decl.name, e, decl.params.len())?;
         }
         self.sorts.push(decl);
         Ok(id)
@@ -292,9 +272,8 @@ impl SignatureBuilder {
     /// Declares an operator.
     pub fn add_op(&mut self, decl: OpDecl) -> Result<OpDeclId, SigError> {
         let n = decl.generics.len();
-        self.check_params(decl.name, &decl.generics)?;
         for a in decl.args.iter().chain([&decl.result]) {
-            self.check_pat(decl.name, a, &decl.generics, n)?;
+            self.check_pat(decl.name, a, n)?;
         }
         if let Some(b) = &decl.bind {
             let ordered = b.args.windows(2).all(|w| w[0] < w[1]);
@@ -305,11 +284,10 @@ impl SignatureBuilder {
             if b.args.is_empty() || !ordered || !in_range {
                 return Err(SigError::BindingOutOfRange(decl.name));
             }
-            self.check_pat(decl.name, &b.var_sort, &decl.generics, n)?;
+            self.check_pat(decl.name, &b.var_sort, n)?;
         }
         if decl.kind == OpKind::BoundVar {
             let ok = decl.generics.len() == 1
-                && decl.generics[0].kind == GenKind::Sort
                 && decl.meta == [MetaKind::Nat]
                 && decl.args.is_empty()
                 && decl.result == SortPat::Param(0)
@@ -339,50 +317,19 @@ impl SignatureBuilder {
         })
     }
 
-    /// Const parameters may name the sort of the constant, using the parameters before them.
-    fn check_params(&self, name: Symbol, params: &[GenParam]) -> Result<(), SigError> {
-        for (i, p) in params.iter().enumerate() {
-            if let GenKind::Const(s) = &p.kind {
-                self.check_pat(name, s, params, i)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Checks a sort pattern; only the first `visible` parameters may be used.
-    fn check_pat(
-        &self,
-        name: Symbol,
-        pat: &SortPat,
-        params: &[GenParam],
-        visible: usize,
-    ) -> Result<(), SigError> {
+    /// Checks a sort pattern of a declaration with `params` generic parameters.
+    fn check_pat(&self, name: Symbol, pat: &SortPat, params: usize) -> Result<(), SigError> {
         let bad = || SigError::BadSortPattern(name);
         match pat {
-            SortPat::Param(i) => match params.get(*i as usize) {
-                Some(p) if (*i as usize) < visible && p.kind == GenKind::Sort => Ok(()),
-                _ => Err(bad()),
-            },
+            SortPat::Param(i) if (*i as usize) < params => Ok(()),
+            SortPat::Param(_) => Err(bad()),
             SortPat::Inst { decl, args } => {
                 let d = self.sorts.get(decl.index()).ok_or_else(bad)?;
                 if d.params.len() != args.len() {
                     return Err(bad());
                 }
-                for (p, a) in d.params.iter().zip(args) {
-                    match (&p.kind, a) {
-                        (GenKind::Sort, GenArgPat::Sort(s)) => {
-                            self.check_pat(name, s, params, visible)?
-                        }
-                        (GenKind::Const(_), GenArgPat::Const(i)) => match params.get(*i as usize) {
-                            Some(q)
-                                if (*i as usize) < visible
-                                    && matches!(q.kind, GenKind::Const(_)) => {}
-                            _ => return Err(bad()),
-                        },
-                        _ => return Err(bad()),
-                    }
-                }
-                Ok(())
+                args.iter()
+                    .try_for_each(|a| self.check_pat(name, a, params))
             }
         }
     }

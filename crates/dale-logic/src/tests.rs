@@ -11,7 +11,6 @@ struct Fx {
     int: SortDeclId,
     nat: SortDeclId,
     seq: SortDeclId,
-    array: SortDeclId,
     and: OpDeclId,
     all: OpDeclId,
     ite: OpDeclId,
@@ -56,28 +55,7 @@ fn fx() -> Fx {
         &mut n,
         "Seq",
         SortKind::Normal,
-        vec![GenParam {
-            name: e,
-            kind: GenKind::Sort,
-        }],
-        None,
-    );
-    let nn = n.intern("N");
-    let array = s(
-        &mut b,
-        &mut n,
-        "Array",
-        SortKind::Normal,
-        vec![
-            GenParam {
-                name: e,
-                kind: GenKind::Sort,
-            },
-            GenParam {
-                name: nn,
-                kind: GenKind::Const(SortPat::simple(int)),
-            },
-        ],
+        vec![GenParam { name: e }],
         None,
     );
     let f = SortPat::simple(form);
@@ -109,7 +87,6 @@ fn fx() -> Fx {
     );
     let sg = |nm: &mut Interner<Symbol>| GenParam {
         name: nm.intern("S"),
-        kind: GenKind::Sort,
     };
     let mut d = OpDecl::new(n.intern("all"), vec![f.clone()], f.clone());
     d.generics = vec![sg(&mut n)];
@@ -130,7 +107,7 @@ fn fx() -> Fx {
         vec![SortPat::Param(0)],
         SortPat::Inst {
             decl: seq,
-            args: vec![GenArgPat::Sort(SortPat::Param(0))],
+            args: vec![SortPat::Param(0)],
         },
     );
     d.generics = vec![sg(&mut n)];
@@ -148,7 +125,6 @@ fn fx() -> Fx {
         int,
         nat,
         seq,
-        array,
         and,
         all,
         ite,
@@ -173,7 +149,7 @@ impl Fx {
         self.pool.mk_inferred(self.and, &[], &[a, b]).unwrap()
     }
     fn all(&mut self, s: SortIdx, body: TermIdx) -> Result<TermIdx, LogicError> {
-        let op = self.pool.mk_op(self.all, &[GenArg::Sort(s)], &[])?;
+        let op = self.pool.mk_op(self.all, &[s], &[])?;
         self.pool.mk(op, &[body])
     }
     fn var(&mut self, s: SortIdx, i: u64) -> TermIdx {
@@ -261,11 +237,11 @@ fn subsorts() {
 fn parametric_sorts_are_invariant() {
     let mut f = fx();
     let (int, nat) = (f.sort(f.int), f.sort(f.nat));
-    let si = f.pool.mk_sort(f.seq, &[GenArg::Sort(int)]).unwrap();
-    let sn = f.pool.mk_sort(f.seq, &[GenArg::Sort(nat)]).unwrap();
+    let si = f.pool.mk_sort(f.seq, &[int]).unwrap();
+    let sn = f.pool.mk_sort(f.seq, &[nat]).unwrap();
     assert_ne!(si, sn);
     assert!(!f.pool.is_subsort(sn, si));
-    assert_eq!(f.pool.mk_sort(f.seq, &[GenArg::Sort(int)]).unwrap(), si);
+    assert_eq!(f.pool.mk_sort(f.seq, &[int]).unwrap(), si);
     assert_eq!(f.pool.show_sort(&f.names, si).to_string(), "Seq<int>");
     assert!(matches!(
         f.pool.mk_sort(f.seq, &[]),
@@ -309,35 +285,30 @@ fn inference() {
 }
 
 #[test]
-fn const_generics() {
+fn generic_arity() {
     let mut f = fx();
     let int = f.sort(f.int);
-    let three = f.c(f.three);
-    let a = f
-        .pool
-        .mk_sort(f.array, &[GenArg::Sort(int), GenArg::Const(three)])
-        .unwrap();
     assert_eq!(
-        f.pool.show_sort(&f.names, a).to_string(),
-        "Array<int, three>"
+        f.pool.mk_sort(f.seq, &[]),
+        Err(LogicError::GenericArity {
+            expected: 1,
+            found: 0
+        })
     );
-    let v = f.var(int, 0);
-    assert!(matches!(
-        f.pool
-            .mk_sort(f.array, &[GenArg::Sort(int), GenArg::Const(v)]),
-        Err(LogicError::ConstNotClosed(1))
-    ));
-    let p = f.c(f.p);
-    assert!(matches!(
-        f.pool
-            .mk_sort(f.array, &[GenArg::Sort(int), GenArg::Const(p)]),
-        Err(LogicError::ConstSort { index: 1, .. })
-    ));
-    assert!(matches!(
-        f.pool
-            .mk_sort(f.array, &[GenArg::Const(three), GenArg::Const(three)]),
-        Err(LogicError::GenericKind(0))
-    ));
+    assert_eq!(
+        f.pool.mk_sort(f.seq, &[int, int]),
+        Err(LogicError::GenericArity {
+            expected: 1,
+            found: 2
+        })
+    );
+    assert_eq!(
+        f.pool.mk_op(f.all, &[], &[]),
+        Err(LogicError::GenericArity {
+            expected: 1,
+            found: 0
+        })
+    );
 }
 
 #[test]
@@ -434,7 +405,7 @@ fn rollback() {
     let (sorts, ops, terms) = (f.pool.num_sorts(), f.pool.num_ops(), f.pool.num_terms());
     let a = f.and(p, p);
     let int = f.sort(f.int);
-    f.pool.mk_sort(f.seq, &[GenArg::Sort(int)]).unwrap();
+    f.pool.mk_sort(f.seq, &[int]).unwrap();
     let _ = a;
     f.pool.rollback(cp).unwrap();
     assert_eq!(
@@ -873,7 +844,7 @@ mod matching {
         let int = f.sort(f.int);
         let _ = match_term(&f.pool, &rule, &s, t, &mut b, &mut |b| {
             hits += 1;
-            assert_eq!(b.slot(0), Some(GenArg::Sort(int)));
+            assert_eq!(b.slot(0), Some(int));
             ControlFlow::Continue(())
         });
         assert_eq!(hits, 1);
@@ -2305,7 +2276,7 @@ mod no_find {
         let three = f.c(f.three);
         let mut b = Bindings::new(&rule);
         b.set(&f.pool, &rule, t, three).unwrap();
-        assert_eq!(b.slot(0), Some(GenArg::Sort(f.sort(f.int))));
+        assert_eq!(b.slot(0), Some(f.sort(f.int)));
         // the same again is fine
         b.set(&f.pool, &rule, t, three).unwrap();
         let p = f.c(f.p);

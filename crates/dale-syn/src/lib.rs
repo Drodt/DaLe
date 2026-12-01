@@ -217,7 +217,9 @@ mod tests {
             },
             k => panic!("{k:?}"),
         }
-        parse_expr("if a && !b { top } else { Cost::REWRITE + scale(count_max_d_path, 10.0) }");
+        parse_expr(
+            "if a && !b { top } else { REWRITE + scale(count_max_d_path(not, and, or, imp, equiv), 10.0) }",
+        );
         parse_expr("let x = find_depth; x + 1");
         parse_expr("sum(t in sub_terms(find): if is_literal(t) { 1 } else { 0 })");
     }
@@ -232,12 +234,12 @@ mod tests {
               fn base(extra: Cost, t: Term<Any>) -> Cost { BASE + extra }
             }
             \rulesets {
-              plain { Cost::CLOSE }
+              plain { BASE }
               param(t: Term<Any>, k: Int) \stage(app) {
                 guard no_duplicate_app;
                 if k < 3 { base(0, t) } else { top }
               }
-              extend plain { Cost::CLOSE }
+              extend plain { BASE }
               override other { 0 }
             }
             \rules {
@@ -297,7 +299,13 @@ mod tests {
             r#"
             \theory P {{
               \sorts {{ \top Any; \formula Formula; }}
-              \operators {{ \rigid imp(Formula, Formula) -> Formula; }}
+              \operators {{
+                \rigid not(Formula) -> Formula;
+                \rigid and(Formula, Formula) -> Formula;
+                \rigid or(Formula, Formula) -> Formula;
+                \rigid imp(Formula, Formula) -> Formula;
+                \rigid equiv(Formula, Formula) -> Formula;
+              }}
               \costs {{ {costs} }}
               \rulesets {{ {rulesets} }}
               \rules {{
@@ -321,18 +329,22 @@ mod tests {
         let errs = check_src(&prop_theory(
             r#"
               const BASE: Cost = -5000;
-              fn f(extra: Cost) -> Cost { BASE + scale(count_max_d_path, 10.0) + extra }
+              const REWRITE: Cost = -11000;
+              fn d_path() -> Int { count_max_d_path(not, and, or, imp, equiv) }
+              fn f(extra: Cost) -> Cost { BASE + scale(d_path(), 10.0) + extra }
+              fn lit(t: Term<Formula>) -> Bool { is_literal(t, not, and, or, imp, equiv) }
             "#,
             r#"
               a \stage(formula) { f(0) }
               p(t: Term<Formula>, k: Int) \stage(app) {
                 guard no_duplicate_app;
-                if k < 3 && is_literal(t) { Cost::REWRITE } else { top }
+                if k < 3 && lit(t) { REWRITE } else { top }
               }
               below { if directly_below_op_at_idx(imp, 1) { 100 } else { 0 } }
-              total { sum(t in sub_terms(find): if is_literal(t) { 1 } else { 0 }) }
+              total { sum(t in sub_terms(find): if lit(t) { 1 } else { 0 }) }
+              atoms { sum(t in sub_terms(find): if is_atom(t) || is_atom(t, and, or) { 1 } else { 0 }) }
             "#,
-            "a, p(b, 3), below, total",
+            "a, p(b, 3), below, total, atoms",
         ));
         assert!(errs.is_empty(), "{errs:?}");
     }
@@ -342,7 +354,7 @@ mod tests {
         // Body needs `formula` but only `app` is asserted: error.
         let errs = check_src(&prop_theory(
             "",
-            r#"g \stage(app) { Cost::DEFER + count_max_d_path }"#,
+            r#"g \stage(app) { 500 + count_max_d_path(not, and, or, imp, equiv) }"#,
             "g",
         ));
         assert!(
@@ -352,7 +364,7 @@ mod tests {
         assert!(!errs[0].is_warning());
 
         // Body needs only `taclet` but `app` is asserted: warning.
-        let errs = check_src(&prop_theory("", r#"c \stage(app) { Cost::REWRITE }"#, "c"));
+        let errs = check_src(&prop_theory("", r#"c \stage(app) { -11000 }"#, "c"));
         assert!(
             matches!(errs[..], [CheckErr::StageAssertionStronger(..)]),
             "{errs:?}"
@@ -376,7 +388,7 @@ mod tests {
         // The condition is a compile-time constant, so the `formula` branch is never taken.
         let errs = check_src(&prop_theory(
             "const K: Int = 2;",
-            r#"d \stage(taclet) { if K < 3 { 0 } else { count_max_d_path } }"#,
+            r#"d \stage(taclet) { if K < 3 { 0 } else { count_max_d_path(not, and, or, imp, equiv) } }"#,
             "d",
         ));
         assert!(errs.is_empty(), "{errs:?}");
@@ -384,7 +396,7 @@ mod tests {
         // A non-constant condition counts both branches.
         let errs = check_src(&prop_theory(
             "",
-            r#"d \stage(taclet) { if branch_count < 3 { 0 } else { count_max_d_path } }"#,
+            r#"d \stage(taclet) { if branch_count < 3 { 0 } else { count_max_d_path(not, and, or, imp, equiv) } }"#,
             "d",
         ));
         assert!(
@@ -396,7 +408,7 @@ mod tests {
     #[test]
     fn ruleset_arguments_are_checked() {
         let costs = "";
-        let rulesets = r#"p(t: Term<Formula>, k: Int) { if is_literal(t) { k } else { 0 } }"#;
+        let rulesets = r#"p(t: Term<Formula>, k: Int) { if is_literal(t, not) { k } else { 0 } }"#;
 
         // Too few arguments.
         let errs = check_src(&prop_theory(costs, rulesets, "p(b)"));
@@ -469,6 +481,31 @@ mod tests {
             matches!(errs[..], [CheckErr::CostArity(_, 1, 2)]),
             "{errs:?}"
         );
+        // The builtins that look at the formula structure take the connectives.
+        let errs = bad("", "a { count_max_d_path }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostArity(_, 5, 0)]),
+            "{errs:?}"
+        );
+        let errs = bad("", "a { count_max_d_path(not, and) }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostArity(_, 5, 2)]),
+            "{errs:?}"
+        );
+        let errs = bad("", "a { if is_literal(find) { 0 } else { 1 } }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostArityAtLeast(_, 2, 1)]),
+            "{errs:?}"
+        );
+        // The connectives are operators.
+        let errs = bad("", "a { if is_atom(find, and, 1) { 0 } else { 1 } }");
+        assert!(
+            matches!(
+                errs[..],
+                [CheckErr::CostTypeMismatch(_, cost::Ty::Op, cost::Ty::Int)]
+            ),
+            "{errs:?}"
+        );
         // Only the binder builtins take a binder, and they take nothing else.
         let errs = bad("", "a { sum(1) }");
         assert!(
@@ -488,7 +525,10 @@ mod tests {
             "{errs:?}"
         );
         // A constant must not read the application.
-        let errs = bad("const C: Cost = count_max_d_path;", "");
+        let errs = bad(
+            "const C: Cost = count_max_d_path(not, and, or, imp, equiv);",
+            "",
+        );
         assert!(
             matches!(errs[..], [CheckErr::CostConstNotConstant(..)]),
             "{errs:?}"

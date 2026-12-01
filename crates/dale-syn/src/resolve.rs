@@ -610,14 +610,7 @@ impl<'a, 'ast> Visit<'ast> for DefCollector<'a> {
     }
 
     fn visit_generic_param(&mut self, x: &'ast raw::GenericParam) {
-        self.create_def(
-            x.id,
-            Some(x.name.node),
-            match x.kind {
-                raw::GenericParamKind::Sort => DefKind::SortParam,
-                raw::GenericParamKind::Const { .. } => DefKind::ConstParam,
-            },
-        );
+        self.create_def(x.id, Some(x.name.node), DefKind::SortParam);
     }
 
     fn visit_rule(&mut self, x: &'ast raw::Rule) {
@@ -727,9 +720,8 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
     /// Resolves a path in a cost expression.
     ///
     /// Lookup order, first hit wins:
-    /// 1. `Cost::NAME` is a predefined cost band;
-    /// 2. locals, parameters, constants and functions (`CostNS`);
-    /// 3. for a callee: builtins, then operators; otherwise operators (and schema variables of
+    /// 1. locals, parameters, constants and functions (`CostNS`);
+    /// 2. for a callee: builtins, then operators; otherwise operators (and schema variables of
     ///    the enclosing rule), then builtins. So `has_op(t, all)` finds the operator `all`,
     ///    while `all(x in ...: ...)` is the builtin.
     fn resolve_expr_path(&mut self, id: NodeId, path: &raw::Path, is_callee: bool) {
@@ -741,13 +733,6 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
 
     fn lookup_expr_path(&mut self, path: &raw::Path, is_callee: bool) -> Res {
         let interner = self.cx.interner;
-        if path.segments.len() == 2 {
-            let first = path.segments[0].ident.node;
-            let second = path.segments[1].ident.node;
-            if interner.get(first) == "Cost" && cost::cost_const(interner.get(second)).is_some() {
-                return Res::Builtin(second);
-            }
-        }
         if path.segments.len() != 1 {
             self.resolver.errors.push(ResolveErr::NotFound(
                 path.segments.last().unwrap().ident.node,
@@ -1173,14 +1158,13 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
 
     fn visit_generic_param(&mut self, x: &'ast raw::GenericParam) {
         visit_generic_param(self, x);
-        let (ns, kind) = match &x.kind {
-            raw::GenericParamKind::Sort => (Namespace::SortNS, DefKind::SortParam),
-            raw::GenericParamKind::Const { .. } => (Namespace::OpNS, DefKind::ConstParam),
-        };
         self.add_res(
-            ns,
+            Namespace::SortNS,
             x.name,
-            Res::Def(kind, self.resolver.node_id_to_def_id[&x.id].to_def_id()),
+            Res::Def(
+                DefKind::SortParam,
+                self.resolver.node_id_to_def_id[&x.id].to_def_id(),
+            ),
         );
     }
 

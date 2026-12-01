@@ -12,9 +12,9 @@ mod costs;
 use crate::{
     cost::{Stage, Ty},
     ir::{
-        self, CostItem, Def, DefId, DefKind, FunctionDecl, GenericArg, GenericParam,
-        GenericParamKind, IrId, ItemKind, Map, OperatorDecl, PredicateDecl, Res, RuleSetDecl,
-        RuleSetRef, SchemaVarDecl, SortDecl, SortModifiers, SortRef, Term, TermKind,
+        self, CostItem, Def, DefId, DefKind, FunctionDecl, IrId, ItemKind, Map, OperatorDecl,
+        PredicateDecl, Res, RuleSetDecl, RuleSetRef, SchemaVarDecl, SortDecl, SortModifiers,
+        SortRef, Term, TermKind,
         visit::{
             Visit, visit_function_decl, visit_operator_decl, visit_predicate_decl, visit_sort_decl,
             visit_term,
@@ -26,7 +26,8 @@ use crate::{
 pub struct Sort<'ir> {
     pub def_id: DefId,
     pub modifiers: SortModifiers,
-    pub args: &'ir [GenArg<'ir>],
+    /// The generic arguments.
+    pub args: &'ir [Sort<'ir>],
     pub extends: Option<&'ir Sort<'ir>>,
     /// A sort this checker cannot determine: a generic parameter whose argument was omitted (it
     /// is inferred when the term is built), or the sort of a number literal. It is compatible
@@ -49,7 +50,7 @@ impl<'ir> Sort<'ir> {
 impl<'ir> Sort<'ir> {
     pub fn new(
         def_id: DefId,
-        args: &'ir [GenArg<'ir>],
+        args: &'ir [Sort<'ir>],
         modifiers: SortModifiers,
         extends: Option<&'ir Sort<'ir>>,
     ) -> Self {
@@ -69,10 +70,7 @@ impl<'ir> Sort<'ir> {
         }
         self.def_id == s.def_id
             && self.args.len() == s.args.len()
-            && self.args.iter().zip(s.args).all(|(a, b)| match (a, b) {
-                (GenArg::Sort(a), GenArg::Sort(b)) => a.same(b),
-                (a, b) => a == b,
-            })
+            && self.args.iter().zip(s.args).all(|(a, b)| a.same(b))
     }
 
     /// An [unknown](Self::unknown) sort; `def_id` is only for messages.
@@ -93,12 +91,6 @@ impl<'ir> Sort<'ir> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GenArg<'ir> {
-    Sort(Sort<'ir>),
-    Term(Term<'ir>),
-}
-
 /// Checks the sorts of all terms and the types and stages of all cost expressions. The result
 /// contains warnings as well; see [`CheckErr::is_warning`].
 pub fn check_ir<'ir>(
@@ -115,8 +107,6 @@ pub fn check_ir<'ir>(
 pub enum CheckErr {
     IncorrentNumberOfGenArgs(IrId, DefId),
     IncorrentNumberOfArgs(IrId, DefId),
-    ArgKindMismatch(IrId, DefId, usize),
-    ConstArgNotSubsort(IrId, DefId, usize),
     CallArgNotSubsort(IrId, DefId, usize),
     MultipleFormulaSorts(DefId, DefId),
     MissingFormulaSort(DefId),
@@ -133,6 +123,8 @@ pub enum CheckErr {
     CostTermSortMismatch(IrId),
     /// (call, expected, found)
     CostArity(IrId, usize, usize),
+    /// (call, least expected, found): a builtin that takes further arguments.
+    CostArityAtLeast(IrId, usize, usize),
     CostNotCallable(IrId),
     /// A cost function used without a call.
     CostNotAValue(IrId),
@@ -160,10 +152,6 @@ impl CheckErr {
                 "Incorrect number of generic arguments.".to_string()
             }
             CheckErr::IncorrentNumberOfArgs(..) => "Incorrect number of arguments.".to_string(),
-            CheckErr::ArgKindMismatch(..) => "Generic arguement mismatch".to_string(),
-            CheckErr::ConstArgNotSubsort(..) => {
-                "Const generic argument is not subsort of parameter sort".to_string()
-            }
             CheckErr::CallArgNotSubsort(..) => "Call argument is not subsort".to_string(),
             CheckErr::MultipleFormulaSorts(..) => "Multiple formula sort definitions".to_string(),
             CheckErr::MissingFormulaSort(..) => "Missing formula sort".to_string(),
@@ -181,6 +169,9 @@ impl CheckErr {
             }
             CheckErr::CostArity(_, expected, found) => {
                 format!("Expected {expected} arguments, found {found}")
+            }
+            CheckErr::CostArityAtLeast(_, expected, found) => {
+                format!("Expected at least {expected} arguments, found {found}")
             }
             CheckErr::CostNotCallable(..) => "Not a function".to_string(),
             CheckErr::CostNotAValue(..) => "Cost function used without a call".to_string(),
@@ -222,14 +213,13 @@ impl CheckErr {
         match self {
             CheckErr::IncorrentNumberOfGenArgs(ir_id, ..) => Some(*ir_id),
             CheckErr::IncorrentNumberOfArgs(ir_id, ..) => Some(*ir_id),
-            CheckErr::ArgKindMismatch(ir_id, ..) => Some(*ir_id),
-            CheckErr::ConstArgNotSubsort(ir_id, ..) => Some(*ir_id),
             CheckErr::CallArgNotSubsort(ir_id, ..) => Some(*ir_id),
             CheckErr::UnknownCostType(i)
             | CheckErr::CostTypeArgNotAllowed(i)
             | CheckErr::CostTypeMismatch(i, ..)
             | CheckErr::CostTermSortMismatch(i)
             | CheckErr::CostArity(i, ..)
+            | CheckErr::CostArityAtLeast(i, ..)
             | CheckErr::CostNotCallable(i)
             | CheckErr::CostNotAValue(i)
             | CheckErr::CostBinderMisuse(i)
@@ -261,7 +251,7 @@ struct Checker<'ir> {
     map: &'ir Map<'ir>,
     arena: &'ir DroplessArena,
     ir_id_to_sort: FxMap<IrId, Sort<'ir>>,
-    def_id_args_to_sort: FxMap<(DefId, &'ir [GenArg<'ir>]), Sort<'ir>>,
+    def_id_args_to_sort: FxMap<(DefId, &'ir [Sort<'ir>]), Sort<'ir>>,
     formula_sort: Option<SortDecl<'ir>>,
     errors: Vec<CheckErr>,
     interner: &'ir Interner<Symbol>,
@@ -312,11 +302,7 @@ impl<'ir> Checker<'ir> {
             panic!("{t:?}")
         };
         let (params, sort_ref, arg_sort_refs) = match self.map.get_def(def_id) {
-            Def::SchemaVar(SchemaVarDecl { sort, .. })
-            | Def::GenParam(GenericParam {
-                kind: GenericParamKind::Const { sort, .. },
-                ..
-            }) => (None, Some(sort), None),
+            Def::SchemaVar(SchemaVarDecl { sort, .. }) => (None, Some(sort), None),
             Def::FnDecl(FunctionDecl {
                 params,
                 sort_ref,
@@ -341,8 +327,9 @@ impl<'ir> Checker<'ir> {
         // arguments are inferred later, their parameters have an unknown sort here
         let mut subst = Vec::new();
         if let Some(params) = params {
-            if !args.is_empty() {
-                self.check_generic_args(t.id, def_id, args, params);
+            if !args.is_empty() && args.len() != params.len() {
+                self.errors
+                    .push(CheckErr::IncorrentNumberOfGenArgs(t.id, def_id));
             }
             if args.len() == params.len() {
                 subst.extend(params.iter().map(|p| p.id).zip(args.iter().copied()));
@@ -418,32 +405,6 @@ impl<'ir> Checker<'ir> {
         }
     }
 
-    fn check_generic_args(
-        &mut self,
-        ir_id: IrId,
-        def_id: DefId,
-        args: &'ir [GenArg<'ir>],
-        params: &'ir [GenericParam<'ir>],
-    ) {
-        for (idx, (a, p)) in args.iter().zip(params.iter()).enumerate() {
-            match (a, p.kind) {
-                (GenArg::Sort(_), GenericParamKind::Sort) => {}
-                (GenArg::Sort(_), GenericParamKind::Const { .. })
-                | (GenArg::Term(_), GenericParamKind::Sort) => self
-                    .errors
-                    .push(CheckErr::ArgKindMismatch(ir_id, def_id, idx)),
-                (GenArg::Term(term), GenericParamKind::Const { sort: sr, .. }) => {
-                    let ts = self.term_sort(term);
-                    let sort = self.ref_to_sort(sr);
-                    if !ts.sub_sort(&sort) {
-                        self.errors
-                            .push(CheckErr::ConstArgNotSubsort(ir_id, def_id, idx));
-                    }
-                }
-            }
-        }
-    }
-
     fn ref_to_sort(&mut self, r: &'ir SortRef<'ir>) -> Sort<'ir> {
         self.ref_to_sort_in(r, &[])
     }
@@ -451,17 +412,13 @@ impl<'ir> Checker<'ir> {
     /// The sort `r` names, with the generic parameters in `subst` replaced by their arguments.
     /// Other generic parameters (an omitted argument, or a parameter of the declaration that is
     /// being checked) are [unknown](Sort::unknown).
-    fn ref_to_sort_in(
-        &mut self,
-        r: &'ir SortRef<'ir>,
-        subst: &[(DefId, GenArg<'ir>)],
-    ) -> Sort<'ir> {
+    fn ref_to_sort_in(&mut self, r: &'ir SortRef<'ir>, subst: &[(DefId, Sort<'ir>)]) -> Sort<'ir> {
         let def_id = match r.path.res {
             Res::Def(DefKind::Sort, def_id) => def_id,
             Res::Def(DefKind::SortParam, p) => {
                 return match subst.iter().find(|(q, _)| *q == p) {
-                    Some((_, GenArg::Sort(s))) => *s,
-                    _ => Sort::unknown(p),
+                    Some((_, s)) => *s,
+                    None => Sort::unknown(p),
                 };
             }
             _ => panic!("Encountered error"),
@@ -494,23 +451,20 @@ impl<'ir> Checker<'ir> {
         };
         let result = Sort::new(def_id, args, decl.modifiers, extends);
         self.def_id_args_to_sort.insert((def_id, args), result);
-        self.check_generic_args(r.id, def_id, args, decl.params);
         result
     }
 
-    fn convert_args(&mut self, args: &'ir [GenericArg<'ir>]) -> &'ir [GenArg<'ir>] {
+    fn convert_args(&mut self, args: &'ir [SortRef<'ir>]) -> &'ir [Sort<'ir>] {
         self.convert_args_in(args, &[])
     }
 
     fn convert_args_in(
         &mut self,
-        args: &'ir [GenericArg<'ir>],
-        subst: &[(DefId, GenArg<'ir>)],
-    ) -> &'ir [GenArg<'ir>] {
-        self.arena.alloc_from_iter(args.iter().map(|a| match a {
-            GenericArg::Sort(sort_ref) => GenArg::Sort(self.ref_to_sort_in(sort_ref, subst)),
-            GenericArg::Const(term, _) => GenArg::Term(**term),
-        }))
+        args: &'ir [SortRef<'ir>],
+        subst: &[(DefId, Sort<'ir>)],
+    ) -> &'ir [Sort<'ir>] {
+        self.arena
+            .alloc_from_iter(args.iter().map(|a| self.ref_to_sort_in(a, subst)))
     }
 }
 

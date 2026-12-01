@@ -8,8 +8,8 @@ use dale_strategy::Cost;
 mod theory;
 pub use theory::*;
 
-/// Stand-in ruleset costs: the values of `Cost::CLOSE`, `Cost::REWRITE` and `Cost::DECOMPOSE`
-/// that `RustyDL.theokey` uses, and a finite cost for `beta` (the theory says `top`, so that
+/// Stand-in ruleset costs: the values of `CLOSE`, `REWRITE` and `DECOMPOSE` that
+/// `RustyDL.theokey` declares, and a finite cost for `beta` (the theory says `top`, so that
 /// branching rules are interactive only; without them few tautologies close).
 pub const TABLE: [(&str, Cost); 4] = [
     ("closure", Cost(-15000)),

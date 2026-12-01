@@ -116,7 +116,8 @@ fn constant(expr: &str) -> Option<Cost> {
 
 #[test]
 fn constants_and_arithmetic_fold() {
-    assert_eq!(constant("Cost::CLOSE + 3 * 2 - 1"), Some(Cost(-14995)));
+    // `CLOSE` and `DECOMPOSE` are constants of the theory `Prop`
+    assert_eq!(constant("CLOSE + 3 * 2 - 1"), Some(Cost(-14995)));
     assert_eq!(constant("-(2 + 3)"), Some(Cost(-5)));
     assert_eq!(
         constant("if 1 < 2 && !(3 >= 4) { 7 } else { 8 }"),
@@ -126,7 +127,7 @@ fn constants_and_arithmetic_fold() {
         constant("if 1 == 1 || 0 > 1 { 1 } else { 2 }"),
         Some(Cost(1))
     );
-    assert_eq!(constant("Cost::DEFER * 2"), Some(Cost(1000)));
+    assert_eq!(constant("DECOMPOSE * 2"), Some(Cost(-14000)));
     // `top` absorbs: the rule is not automatic
     assert_eq!(constant("top + -5"), None);
     assert_eq!(constant("top"), None);
@@ -170,7 +171,7 @@ fn rulesets_add_up_and_extend_or_override() {
     );
     assert_eq!(const_cost(&th), Some(Cost(15)));
     // `extend` adds to the ruleset, `override` replaces all before it; the theory `Prop` (used)
-    // declares `alpha` as `Cost::DECOMPOSE`
+    // declares `alpha` as `DECOMPOSE` (-7000)
     let rules = "\\rules { probeRule { \\find(==> p0) \\replacewith(==> p1) \\rulesets(alpha) } }";
     let cost = |sets: &str| {
         let th = load(&format!("\\rulesets {{ {sets} }}\n{rules}"), "==> p0");
@@ -244,7 +245,7 @@ fn count_max_d_path() {
     let c = |seq: &str| {
         costs_of(&probe_theory(
             "",
-            "probe { count_max_d_path }",
+            "probe { count_max_d_path(not, and, or, imp, equiv) }",
             "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
             "probe",
             seq,
@@ -279,12 +280,47 @@ fn count_max_d_path() {
     // the same for every position in the formula
     let all = costs_of(&probe_theory(
         "",
-        "probe { count_max_d_path }",
+        "probe { count_max_d_path(not, and, or, imp, equiv) }",
         "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
         "probe",
         "==> and(p0, p1)",
     ));
     assert!(all.iter().all(|s| s.ends_with("= 2")), "{all:?}");
+    // the connectives are what the theory says they are: here `and` and `or` swap their roles,
+    // and `imp` is no connective (a binary `equiv` stands in for it), so it counts 1
+    let swapped = |seq: &str| {
+        costs_of(&probe_theory(
+            "",
+            "probe { count_max_d_path(not, or, and, equiv, equiv) }",
+            "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+            "probe",
+            seq,
+        ))
+        .into_iter()
+        .filter(|s| s.contains("[]"))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        swapped("==> and(p0, or(p1, p2))"),
+        ["S0[] and(p0, or(p1, p2)) = 2"]
+    );
+    assert_eq!(
+        swapped("==> or(p0, or(p1, p2))"),
+        ["S0[] or(p0, or(p1, p2)) = 3"]
+    );
+    assert_eq!(
+        swapped("==> imp(p0, and(p1, p2))"),
+        ["S0[] imp(p0, and(p1, p2)) = 1"]
+    );
+    // a theory function can name the connectives once (`max_d_path` of `Prop`)
+    let all = costs_of(&probe_theory(
+        "",
+        "probe { max_d_path() }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        "==> or(p0, or(p1, p2))",
+    ));
+    assert!(all.iter().all(|s| s.ends_with("= 1")), "{all:?}");
 }
 
 #[test]
@@ -354,8 +390,8 @@ fn term_builtins_and_schema_variable_arguments() {
     let got = costs_of(&probe_theory(
         "",
         "probe(t: Term<Formula>) { \
-           (if is_atom(t) { 1 } else { 0 }) \
-         + (if is_literal(t) { 10 } else { 0 }) \
+           (if is_atom(t, not, and, or, imp, equiv) { 1 } else { 0 }) \
+         + (if is_literal(t, not, and, or, imp, equiv) { 10 } else { 0 }) \
          + (if has_op(t, not) { 100 } else { 0 }) \
          + (if contains(sub(find, 1), sub(t, 0)) { 1000 } else { 0 }) \
          + (if eq(inst(t), sub(find, 0)) { 10000 } else { 0 }) \
@@ -384,7 +420,7 @@ fn term_builtins_and_schema_variable_arguments() {
 #[test]
 fn sums_and_quantified_conditions() {
     let got = on_subterms(
-        "sum(x in sub_terms(find): if is_atom(x) { 1 } else { 10 })",
+        "sum(x in sub_terms(find): if is_atom(x, not, and) { 1 } else { 10 })",
         "==> and(p0, not(p1))",
     );
     assert_eq!(
