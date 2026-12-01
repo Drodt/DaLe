@@ -45,7 +45,7 @@ use dale_syn::ir::{
 use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel};
-use crate::eval::{self, B, CExpr, Ev, Fold, Gen, Val};
+use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, Val};
 
 /// How the strategy treats a rule.
 #[derive(Clone, Debug)]
@@ -488,18 +488,41 @@ impl<'t> Compiler<'t> {
             return CExpr::Lit(Val::Err);
         };
         let gname = self.name(gsym);
-        let garg = match gargs {
-            [CallArg::Expr(e)] => self.expr(e),
-            [] => CExpr::Lit(Val::Err),
-            _ => return CExpr::Lit(Val::Err),
-        };
-        let generator = match gname {
-            "sub_terms" => Gen::SubTerms,
-            "super_terms" if matches!(garg, CExpr::Call(B::Find, _)) => Gen::SuperTerms,
-            "super_terms" => {
-                return CExpr::Unsupported("`super_terms` of a term other than `find`".into());
+        let (garg, generator) = if gname == "cut_positions" {
+            let (rule, _) = self.rule.expect("costs are compiled per rule");
+            if matches!(rule.find(), Find::None) {
+                return CExpr::Lit(Val::Err);
             }
-            n => return CExpr::Unsupported(format!("`{n}`")),
+            let ops: Option<Vec<_>> = gargs
+                .iter()
+                .map(|a| match a {
+                    CallArg::Expr(e) => match self.expr(e).as_lit() {
+                        Some(Val::Op(o)) => Some(o),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            let Some(c) = ops.as_deref().and_then(CutConns::from_ops) else {
+                return CExpr::Unsupported("`cut_positions` of non-constant connectives".into());
+            };
+            // The generator reads the find formula, not an argument.
+            (CExpr::Lit(Val::Bool(true)), Gen::CutPositions(c))
+        } else {
+            let garg = match gargs {
+                [CallArg::Expr(e)] => self.expr(e),
+                [] => CExpr::Lit(Val::Err),
+                _ => return CExpr::Lit(Val::Err),
+            };
+            let generator = match gname {
+                "sub_terms" => Gen::SubTerms,
+                "super_terms" if matches!(garg, CExpr::Call(B::Find, _)) => Gen::SuperTerms,
+                "super_terms" => {
+                    return CExpr::Unsupported("`super_terms` of a term other than `find`".into());
+                }
+                n => return CExpr::Unsupported(format!("`{n}`")),
+            };
+            (garg, generator)
         };
         let slot = self.slot();
         let body = self.with_params(&[bd.def], vec![CExpr::Local(slot)], |c| c.expr(bd.body));
@@ -538,6 +561,9 @@ impl<'t> Compiler<'t> {
                         | B::NotBelowQuantifier
                         | B::BelowBinder
                         | B::CountMaxDPath
+                        | B::CountPosDPath
+                        | B::PurePosDPath
+                        | B::AllowedCutPosition
                 )
             {
                 lit(Val::Err)
@@ -597,6 +623,10 @@ impl<'t> Compiler<'t> {
             "below_binder" if seq_find => lit(Val::Bool(false)),
             "below_binder" => call(B::BelowBinder, args),
             "count_max_d_path" => call(B::CountMaxDPath, args),
+            "count_pos_d_path" => call(B::CountPosDPath, args),
+            "pure_pos_d_path" => call(B::PurePosDPath, args),
+            "allowed_cut_position" if seq_find => lit(Val::Bool(true)),
+            "allowed_cut_position" => call(B::AllowedCutPosition, args),
             "contains" => call(B::Contains, args),
             "eq" => call(B::Eq, args),
             "is_atom" => call(B::IsAtom, args),

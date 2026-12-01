@@ -39,8 +39,13 @@ impl CostModel for All {
 
 /// Every match of `probeRule` in the problem, as `"<find> = <cost>"`, sorted.
 fn costs_of(th: &Theory) -> Vec<String> {
+    rule_costs(th, "probeRule")
+}
+
+/// Every match of the rule `name` in the problem, as `"<find> = <cost>"`, sorted.
+fn rule_costs(th: &Theory, name: &str) -> Vec<String> {
     let model = CompiledCosts::new(th);
-    let rule = th.rule_named("probeRule").expect("probeRule");
+    let rule = th.rule_named(name).expect(name);
     let seq: Sequent = th.problem.clone().expect("a problem");
     let all = All(rule);
     let index = RuleIndex::build_filtered(&th.pool, &th.rules, |r| r == rule);
@@ -323,6 +328,123 @@ fn count_max_d_path() {
     assert!(all.iter().all(|s| s.ends_with("= 1")), "{all:?}");
 }
 
+/// The value of `expr` for the find at the top of each formula of `seq`.
+fn on_formulas(expr: &str, seq: &str) -> Vec<String> {
+    on_subterms(expr, seq)
+        .into_iter()
+        .filter(|s| s.contains("[]"))
+        .collect()
+}
+
+#[test]
+fn count_pos_d_path() {
+    let c = |seq: &str| on_formulas("count_pos_d_path(not, and, or, imp, equiv)", seq);
+    // an atom is a positive literal in the antecedent only
+    assert_eq!(c("p0 ==> p1"), ["A0[] p0 = 1", "S0[] p1 = 0"]);
+    assert_eq!(
+        c("not(p0) ==> not(p1)"),
+        ["A0[] not(p0) = 0", "S0[] not(p1) = 1"]
+    );
+    assert_eq!(
+        c("and(p0, or(p1, p2)) ==> and(p0, or(p1, p2))"),
+        [
+            "A0[] and(p0, or(p1, p2)) = 2",
+            "S0[] and(p0, or(p1, p2)) = 0"
+        ]
+    );
+    // `imp(not(p0), p1)` in the succedent: `p0` and `p1` both end up in the succedent
+    assert_eq!(
+        c("imp(p0, p1) ==> imp(not(p0), p1)"),
+        ["A0[] imp(p0, p1) = 1", "S0[] imp(not(p0), p1) = 0"]
+    );
+    assert_eq!(c("equiv(p0, not(p1)) ==>"), ["A0[] equiv(p0, not(p1)) = 2"]);
+}
+
+#[test]
+fn pure_pos_d_path() {
+    let c = |seq: &str| {
+        on_formulas(
+            "if pure_pos_d_path(not, and, or, imp, equiv) { 1 } else { 0 }",
+            seq,
+        )
+    };
+    assert_eq!(c("p0 ==> p1"), ["A0[] p0 = 1", "S0[] p1 = 0"]);
+    assert_eq!(
+        c("not(p0) ==> not(p1)"),
+        ["A0[] not(p0) = 0", "S0[] not(p1) = 1"]
+    );
+    // `or` in the antecedent: every branch has to be positive
+    assert_eq!(
+        c("or(p0, p1), or(p0, not(p1)) ==>"),
+        ["A0[] or(p0, p1) = 1", "A1[] or(p0, not(p1)) = 0"]
+    );
+    // in the succedent (KeY's `positive` polarity) `and` needs both, `or` one
+    assert_eq!(
+        c("==> and(p0, not(p1)), and(not(p0), not(p1)), or(p0, not(p1))"),
+        [
+            "S0[] and(p0, not(p1)) = 0",
+            "S1[] and(not(p0), not(p1)) = 1",
+            "S2[] or(p0, not(p1)) = 1"
+        ]
+    );
+    // the branch `==> p0` of `imp(p0, p1) ==>` is not positive
+    assert_eq!(
+        c("imp(p0, p1), imp(not(p0), p1) ==>"),
+        ["A0[] imp(p0, p1) = 0", "A1[] imp(not(p0), p1) = 1"]
+    );
+}
+
+#[test]
+fn cut_positions() {
+    // the formula and everything below the branching connectives (and `not`)
+    let c = |seq: &str| on_formulas("sum(t in cut_positions(not, and, or, imp): 1)", seq);
+    assert_eq!(
+        c("or(p0, and(p1, p2)) ==> or(p0, and(p1, p2))"),
+        [
+            "A0[] or(p0, and(p1, p2)) = 3",
+            "S0[] or(p0, and(p1, p2)) = 1"
+        ]
+    );
+    assert_eq!(
+        c("imp(not(p0), p1) ==> and(not(or(p0, p1)), p2)"),
+        [
+            "A0[] imp(not(p0), p1) = 4",
+            "S0[] and(not(or(p0, p1)), p2) = 6"
+        ]
+    );
+    // the generator ranges over the whole find formula wherever the find is
+    let all = on_subterms(
+        "sum(t in cut_positions(not, and, or, imp): if is_atom(t, not, and, or, imp) { 1 } else { 0 })",
+        "or(p0, and(p1, p2)) ==>",
+    );
+    assert!(all.iter().all(|s| s.ends_with("= 1")), "{all:?}");
+}
+
+#[test]
+fn allowed_cut_position() {
+    let got = on_subterms(
+        "if allowed_cut_position(not, and, or, imp) { 1 } else { 0 }",
+        "or(p0, and(p1, p2)) ==> imp(p0, p1), and(not(p0), p1)",
+    );
+    assert_eq!(
+        got,
+        [
+            "A0[0] p0 = 1",
+            "A0[1, 0] p1 = 0",
+            "A0[1, 1] p2 = 0",
+            "A0[1] and(p1, p2) = 1",
+            "A0[] or(p0, and(p1, p2)) = 1",
+            "S0[0] p0 = 0",
+            "S0[1] p1 = 0",
+            "S0[] imp(p0, p1) = 1",
+            "S1[0, 0] p0 = 1",
+            "S1[0] not(p0) = 1",
+            "S1[1] p1 = 1",
+            "S1[] and(not(p0), p1) = 1",
+        ]
+    );
+}
+
 #[test]
 fn assumes_builtins() {
     let got = costs_of(&probe_theory(
@@ -515,8 +637,10 @@ fn the_costs_of_rusty_dl() {
     assert_eq!(m.const_cost(r("closeFalse")), Some(Cost(-15000)));
     assert_eq!(m.const_cost(r("true_left")), Some(Cost(-11000)));
     assert_eq!(m.const_cost(r("notLeft")), Some(Cost(-7000)));
-    for n in ["impLeft", "andRight", "closeAntec"] {
-        assert!(!m.is_automatic(r(n)), "{n}");
+    assert!(!m.is_automatic(r("closeAntec")));
+    assert!(!m.is_automatic(r("cut")));
+    for n in ["impLeft", "andRight", "cut_direct"] {
+        assert!(m.is_automatic(r(n)) && m.const_cost(r(n)).is_none(), "{n}");
     }
     for n in ["replace_known_left", "replace_known_right"] {
         assert!(m.is_automatic(r(n)) && m.const_cost(r(n)).is_none(), "{n}");
@@ -558,5 +682,51 @@ fn replace_known_costs() {
     assert_eq!(
         got,
         ["A0[] p0 = top", "S0[1] p0 = -4990", "S1[0] p0 = -4980",]
+    );
+}
+
+#[test]
+fn beta_costs() {
+    // An atom where splitting branches anyway: `cut_direct` on it instead.
+    let th = load("", "or(p0, and(p1, p2)) ==> and(p0, p1)");
+    assert_eq!(rule_costs(&th, "orLeft"), ["or(p0, and(p1, p2)) = top"]);
+    assert_eq!(rule_costs(&th, "andRight"), ["and(p0, p1) = top"]);
+    // No such atom: 20 + (-200 for a pure positive branch) - 3 * pos_d_path + 10 * max_d_path
+    let th = load(
+        "",
+        "or(and(p0, p1), and(p1, p2)) ==> and(or(p0, p1), or(p1, p2))",
+    );
+    // both branches `p0, p1 ==>` and `p1, p2 ==>` are positive: 20 - 200 - 6 + 20
+    assert_eq!(
+        rule_costs(&th, "orLeft"),
+        ["or(and(p0, p1), and(p1, p2)) = -166"]
+    );
+    // `==> or(p0, p1)`, `==> or(p1, p2)`: no positive literal: 20 + 20
+    assert_eq!(
+        rule_costs(&th, "andRight"),
+        ["and(or(p0, p1), or(p1, p2)) = 40"]
+    );
+}
+
+#[test]
+fn cut_direct_costs() {
+    // Only atoms (not `true` / `false`) below the branching connectives, not at the top level.
+    let th = load("", "or(p0, and(p1, true)) ==> p2, and(not(p0), or(p1, p2))");
+    assert_eq!(
+        rule_costs(&th, "cut_direct"),
+        [
+            "A0[0] p0 = 100",
+            "A0[1, 0] p1 = top",
+            "A0[1, 1] true = top",
+            "A0[1] and(p1, true) = top",
+            "A0[] or(p0, and(p1, true)) = top",
+            "S0[] p2 = top",
+            "S1[0, 0] p0 = 100",
+            "S1[0] not(p0) = top",
+            "S1[1, 0] p1 = top",
+            "S1[1, 1] p2 = top",
+            "S1[1] or(p1, p2) = top",
+            "S1[] and(not(p0), or(p1, p2)) = top",
+        ]
     );
 }

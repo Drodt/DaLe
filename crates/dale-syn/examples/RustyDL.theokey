@@ -21,11 +21,30 @@
     const DECOMPOSE: Cost = -7000;
     // Cost of the `replace_known_*` rules.
     const REPLACE: Cost = -5000;
+    // Minor local preferences, and the base of the branching rules.
+    const PREFER: Cost = -500;
+    const DEFAULT: Cost = 0;
 
     // The greatest number of formulas on one branch when the find formula is decomposed by the
     // propositional rules (KeY's `maxDPath`).
     fn max_d_path() -> Int {
       count_max_d_path(not, and, or, imp, equiv)
+    }
+
+    // The greatest number of positive literals on one such branch (KeY's `maxPosPath`).
+    fn pos_d_path() -> Int {
+      count_pos_d_path(not, and, or, imp, equiv)
+    }
+
+    // One such branch consists of positive literals only (KeY's `purePosPath`).
+    fn pure_pos_path() -> Bool {
+      pure_pos_d_path(not, and, or, imp, equiv)
+    }
+
+    // A formula worth a `cut_direct`: an atom other than `true`/`false`. Without quantifiers or
+    // programs this is all of KeY's `cutAllowed`.
+    fn cut_allowed(t: Term<Formula>) -> Bool {
+      is_atom(t, true, false, not, and, or, imp, equiv)
     }
 
     // Shared by `replace_known_left` and `replace_known_right`: only applicable if the
@@ -58,15 +77,38 @@
     }
 
     // Simplification of constant subformulas.
-    concrete { REWRITE }
+    concrete { REWRITE + scale(find_depth, 10.0) }
 
     // Non-branching rules.
     alpha { DECOMPOSE }
 
-    // Branching rules, cuts: not applied automatically (infinite cost).
-    beta { top }
+    // Branching rules. If the formula has an atom where splitting it would branch anyway,
+    // `cut_direct` on that atom is used instead. Otherwise prefer formulas with a branch of
+    // positive literals only, with many positive literals, and with few formulas per branch.
+    beta {
+      if any(t in cut_positions(not, and, or, imp): cut_allowed(t)) {
+        top
+      } else {
+        DEFAULT + 20
+          + (if pure_pos_path() { PREFER + 300 } else { 0 })
+          + scale(pos_d_path(), -3.0)
+          + scale(max_d_path(), 10.0)
+      }
+    }
+
+    // The cut formula of `cut` is not determined by matching: never automatic.
     cut { top }
-    cut_direct { top }
+
+    // Cut on an atom nested in a formula, where splitting the formula would branch anyway
+    // (the find formula itself is split by `beta`). There are no quantifiers here, so the cut
+    // formula is never below one; theories adding quantifiers / updates override this.
+    cut_direct {
+      if !find_at_top_level && allowed_cut_position(not, and, or, imp) && cut_allowed(find) {
+        DEFAULT + 100
+      } else {
+        top
+      }
+    }
   }
 
   \rules {

@@ -77,6 +77,12 @@ pub(crate) enum B {
     BelowBinder,
     /// `count_max_d_path(not, and, or, imp, equiv)`.
     CountMaxDPath,
+    /// `count_pos_d_path(not, and, or, imp, equiv)`.
+    CountPosDPath,
+    /// `pure_pos_d_path(not, and, or, imp, equiv)`.
+    PurePosDPath,
+    /// `allowed_cut_position(not, and, or, imp)`.
+    AllowedCutPosition,
 }
 
 /// The generators of `sum`, `any` and `all`.
@@ -86,6 +92,9 @@ pub(crate) enum Gen {
     SubTerms,
     /// `super_terms(find)`: the terms above the find term, from its parent up to the formula.
     SuperTerms,
+    /// `cut_positions(not, and, or, imp)`: the subformulas of the find formula reachable through
+    /// the branching connectives only (see [`cut_positions`]), the formula itself first.
+    CutPositions(CutConns),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +420,128 @@ fn max_d_path(pool: &TermPool, c: &Conns, t: TermIdx) -> (i64, i64) {
     }
 }
 
+/// A formula whose polarity does not matter for the d-path builtins (KeY's `alwaysReplace`):
+/// one built by a binder (quantifier, modality).
+fn is_binder(pool: &TermPool, t: TermIdx) -> bool {
+    pool[pool.op_of(t)].bind().is_some()
+}
+
+/// KeY's `maxPosPath`: the greatest number of positive literals (as a formula of the antecedent)
+/// on one branch, as `(in the succedent, in the antecedent)` like [`max_d_path`]. A formula built
+/// by a binder counts 1 in both polarities.
+fn pos_d_path(pool: &TermPool, c: &Conns, t: TermIdx) -> (i64, i64) {
+    let f = |t| pos_d_path(pool, c, t);
+    let op = pool[pool.op_of(t)].decl();
+    match *pool.subs_of(t) {
+        [a] if op == c.not => {
+            let (p, n) = f(a);
+            (n, p)
+        }
+        [a, b] if op == c.and => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap + bp, an.max(bn))
+        }
+        [a, b] if op == c.or => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap.max(bp), an + bn)
+        }
+        [a, b] if op == c.imp => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (an.max(bp), ap + bn)
+        }
+        [a, b] if op == c.equiv => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            ((ap + bp).max(an + bn), (an + bp).max(ap + bn))
+        }
+        _ if is_binder(pool, t) => (1, 1),
+        _ => (0, 1),
+    }
+}
+
+/// KeY's `purePosPath`: `t` has a d-path of positive literals only (as a formula of the
+/// antecedent), as `(in the succedent, in the antecedent)` like [`max_d_path`]. A formula built
+/// by a binder counts as such a path in both polarities.
+fn pure_pos_d_path(pool: &TermPool, c: &Conns, t: TermIdx) -> (bool, bool) {
+    let f = |t| pure_pos_d_path(pool, c, t);
+    let op = pool[pool.op_of(t)].decl();
+    match *pool.subs_of(t) {
+        [a] if op == c.not => {
+            let (p, n) = f(a);
+            (n, p)
+        }
+        [a, b] if op == c.and => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap && bp, an || bn)
+        }
+        [a, b] if op == c.or => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (ap || bp, an && bn)
+        }
+        [a, b] if op == c.imp => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            (an || bp, ap && bn)
+        }
+        [a, b] if op == c.equiv => {
+            let ((ap, an), (bp, bn)) = (f(a), f(b));
+            ((ap && bp) || (an && bn), (an && bp) || (ap && bn))
+        }
+        _ if is_binder(pool, t) => (true, true),
+        _ => (false, true),
+    }
+}
+
+/// The connectives of `allowed_cut_position(not, and, or, imp)` and `cut_positions(..)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CutConns {
+    pub(crate) not: OpDeclId,
+    pub(crate) and: OpDeclId,
+    pub(crate) or: OpDeclId,
+    pub(crate) imp: OpDeclId,
+}
+
+impl CutConns {
+    pub(crate) fn from_ops(ops: &[OpDeclId]) -> Option<Self> {
+        match *ops {
+            [not, and, or, imp] => Some(CutConns { not, and, or, imp }),
+            _ => None,
+        }
+    }
+
+    /// How the cut positions continue below `t` (a formula of the antecedent iff `negated`): the
+    /// arguments to descend into, each with its polarity. Only the branching connectives (`and`
+    /// in the succedent, `or` and `imp` in the antecedent) and `not` are descended through.
+    fn below(&self, pool: &TermPool, t: TermIdx, negated: bool) -> SmallVec<[(TermIdx, bool); 2]> {
+        let op = pool[pool.op_of(t)].decl();
+        match *pool.subs_of(t) {
+            [a] if op == self.not => smallvec::smallvec![(a, !negated)],
+            [a, b] if op == (if negated { self.or } else { self.and }) => {
+                smallvec::smallvec![(a, negated), (b, negated)]
+            }
+            [a, b] if negated && op == self.imp => smallvec::smallvec![(a, !negated), (b, negated)],
+            _ => SmallVec::new(),
+        }
+    }
+}
+
+/// KeY's `AllowedCutPositionsGenerator`: the subformulas of `formula` (a formula of the
+/// antecedent iff `antec`) reachable through the branching connectives only, `formula` first.
+/// Cutting on one of them splits the goal like the `beta` rules would.
+fn cut_positions(
+    pool: &TermPool,
+    c: &CutConns,
+    formula: TermIdx,
+    antec: bool,
+) -> SmallVec<[TermIdx; 8]> {
+    let mut out = SmallVec::new();
+    let mut stack: SmallVec<[(TermIdx, bool); 8]> = smallvec::smallvec![(formula, antec)];
+    while let Some((t, negated)) = stack.pop() {
+        out.push(t);
+        // Reversed, so the first argument is visited first.
+        stack.extend(c.below(pool, t, negated).into_iter().rev());
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // Evaluation
 // ---------------------------------------------------------------------------------------------
@@ -608,6 +739,10 @@ impl<'a, 'c> Ev<'a, 'c> {
                 }
                 self.ancestors().iter().rev().map(|&(t, _)| t).collect()
             }
+            Gen::CutPositions(c) => match (self.formula(), self.side()) {
+                (Some(f), Some(s)) => cut_positions(self.pool(), &c, f, s == Side::Antecedent),
+                _ => return Val::Err,
+            },
         };
         let mut sum = Cost::ZERO;
         for t in items {
@@ -733,20 +868,52 @@ impl<'a, 'c> Ev<'a, 'c> {
                 });
                 Val::Bool(if b == B::BelowBinder { below } else { !below })
             }
-            B::CountMaxDPath => match (self.formula(), self.side(), ops(&vs).as_deref()) {
-                (Some(f), Some(s), Some(&[not, and, or, imp, equiv])) => {
-                    let c = Conns {
-                        not,
-                        and,
-                        or,
-                        imp,
-                        equiv,
-                    };
-                    let (pos, neg) = max_d_path(pool, &c, f);
-                    Val::Int(if s == Side::Succedent { pos } else { neg })
+            B::CountMaxDPath | B::CountPosDPath | B::PurePosDPath => {
+                match (self.formula(), self.side(), ops(&vs).as_deref()) {
+                    (Some(f), Some(s), Some(&[not, and, or, imp, equiv])) => {
+                        let c = Conns {
+                            not,
+                            and,
+                            or,
+                            imp,
+                            equiv,
+                        };
+                        let succ = s == Side::Succedent;
+                        let pick = |(pos, neg)| if succ { pos } else { neg };
+                        match b {
+                            B::CountMaxDPath => Val::Int(pick(max_d_path(pool, &c, f))),
+                            B::CountPosDPath => Val::Int(pick(pos_d_path(pool, &c, f))),
+                            _ => {
+                                let (pos, neg) = pure_pos_d_path(pool, &c, f);
+                                Val::Bool(if succ { pos } else { neg })
+                            }
+                        }
+                    }
+                    _ => Val::Err,
                 }
-                _ => Val::Err,
-            },
+            }
+            B::AllowedCutPosition => {
+                let (Some(c), Some(s)) = (
+                    ops(&vs).as_deref().and_then(CutConns::from_ops),
+                    self.side(),
+                ) else {
+                    return Val::Err;
+                };
+                // KeY's `AllowedCutPositionFeature`: the find is reachable through the branching
+                // connectives only, or below a binder (where the rule decides).
+                let mut negated = s == Side::Antecedent;
+                for (t, i) in self.ancestors() {
+                    let next = c.below(pool, t, negated);
+                    if next.is_empty() {
+                        return Val::Bool(is_binder(pool, t));
+                    }
+                    let Some(&(_, n)) = next.get(i as usize) else {
+                        return Val::Err;
+                    };
+                    negated = n;
+                }
+                Val::Bool(true)
+            }
         }
     }
 

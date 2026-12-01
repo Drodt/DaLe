@@ -172,6 +172,10 @@ const fn variadic(
 /// order, since the logic does not fix them.
 const CONNS: &[Ty] = &[Op, Op, Op, Op, Op];
 
+/// The connectives `not`, `and`, `or`, `imp` that the cut position builtins
+/// (`allowed_cut_position`, `cut_positions`) descend through, in this order.
+const CUT_CONNS: &[Ty] = &[Op, Op, Op, Op];
+
 use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 
 /// The builtin catalogue (without everything that deals with programs).
@@ -179,8 +183,11 @@ use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 /// Builtins that depend on the logic take the operators they look at as arguments: `is_atom(t,
 /// ops...)` (`t` is a formula built by none of the connectives `ops` and not by a quantifier),
 /// `is_literal(t, not, ops...)` (an atom or the negation `not` of one) and
-/// `count_max_d_path(not, and, or, imp, equiv)`. A theory usually wraps them in `fn`s of its
-/// `\costs`.
+/// `count_max_d_path(not, and, or, imp, equiv)` (likewise `count_pos_d_path`, `pure_pos_d_path`).
+/// `allowed_cut_position(not, and, or, imp)` and the generator `cut_positions(not, and, or, imp)`
+/// describe the subformulas of the find formula reachable through the branching (beta)
+/// connectives only, i.e. the positions where `cut_direct` splits the same way as `beta`. A
+/// theory usually wraps them in `fn`s of its `\costs`.
 pub static BUILTINS: &[Builtin] = &[
     // The application: find, instantiations, matched \assumes
     b("find", &[], Term, Stage::APP),
@@ -223,7 +230,8 @@ pub static BUILTINS: &[Builtin] = &[
     b("prefix_restriction", &[Any], Bool, Stage::FORMULA),
     b("count_max_d_path", CONNS, Int, Stage::FORMULA),
     b("count_pos_d_path", CONNS, Int, Stage::FORMULA),
-    b("pure_pos_d_path", CONNS, Int, Stage::FORMULA),
+    b("pure_pos_d_path", CONNS, Bool, Stage::FORMULA),
+    b("allowed_cut_position", CUT_CONNS, Bool, Stage::FORMULA),
     // The sequent
     b("count_occurrences", &[Term], Int, Stage::SEQUENT),
     // The proof history
@@ -233,6 +241,7 @@ pub static BUILTINS: &[Builtin] = &[
     // Generators, only usable as `x in generator: body`
     b("sub_terms", &[Term], Gen, Stage::APP),
     b("super_terms", &[Term], Gen, Stage::FORMULA),
+    b("cut_positions", CUT_CONNS, Gen, Stage::FORMULA),
     b("sequent_formulas", &[], Gen, Stage::SEQUENT),
     b("antec_formulas", &[], Gen, Stage::SEQUENT),
     b("succ_formulas", &[], Gen, Stage::SEQUENT),
