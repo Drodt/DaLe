@@ -11,8 +11,11 @@
 //! With [`Config::incremental`] off, the candidates are computed from scratch on every goal (step
 //! 2), which must give the same proof; [`Config::check_agendas`] compares the two on every goal.
 //!
+//! With [`Config::threads`] above 1, several workers search in parallel (step 4), each with its
+//! own pool and goals, handing goals over on request (see the `parallel` module). The proof is
+//! the one of the sequential prover, node for node, for any number of workers.
+//!
 //! Still to come, in the order of the design:
-//! * TODO (step 4): parallel workers with work sharing (see the `prover` module);
 //! * TODO (step 5): costs that depend on the sequent or the proof history, recomputed when such
 //!   a candidate is chosen (see the `agenda` module);
 //! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
@@ -30,7 +33,7 @@
 //!    and term position of the `\find`, then the formulas of the `\assumes`.
 //!
 //! Everything the choice reads belongs to the goal itself, so the proof does not depend on the
-//! order in which goals are worked on. That is what parallel search (later) relies on.
+//! order in which goals are worked on. That is what parallel search relies on.
 //!
 //! TODO: profile the effect of the age term carefully (on by default, as in KeY); see
 //! [`Config::age_weight`].
@@ -59,6 +62,7 @@ mod compiled;
 mod cost;
 mod eval;
 mod hash;
+mod parallel;
 mod prover;
 mod rebuild;
 

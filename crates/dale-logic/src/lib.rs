@@ -55,7 +55,7 @@ pub use pattern::{
 pub use pattern::{GenTmpl, GoalTemplate, Replace, TmplId, TmplNode};
 pub use pool::{Checkpoint, FrozenPool, OpData, SortData, Term, TermPool};
 pub use pos::{PosInOccurrence, PosInTerm, SortCheck, SubtermWalk};
-pub use proof::{Application, Branch, Node, NodeRange, ProofError, ProofTree, Step};
+pub use proof::{Application, Branch, NewIds, Node, NodeRange, ProofError, ProofTree, Step};
 pub use sequent::{
     Edited, NewFormulas, SemiChange, Semisequent, Sequent, SequentChange, SequentError, Side,
     SideEdit,

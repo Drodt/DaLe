@@ -19,12 +19,14 @@
 //! created the node (see [`TermPool::fork`](crate::TermPool::fork)). Every node therefore refers
 //! to a [`ViewId`], a pool snapshot registered with the tree. For parallel proof search each worker
 //! builds its own *fragment* (a small `ProofTree` for one goal, with its own pool), and the
-//! fragments are [grafted](ProofTree::graft) into the main tree in a deterministic order after
-//! the parallel phase; node ids of the result do not depend on thread scheduling.
+//! fragments are put together after the parallel phase: [grafted](ProofTree::graft) one by one
+//! into the main tree, or [joined](ProofTree::join) at once, which numbers the nodes as a
+//! sequential depth-first search would, so that the ids do not depend on how the work was split.
 //!
 //! This module does not compute rule applications: [`ProofTree::apply`] takes the already
 //! computed [`Application`] and the resulting [`Branch`]es.
 
+use dale_util::hash::FxMap;
 use dale_util::symbol::Symbol;
 
 use crate::ids::{NodeId, StepId, ViewId};
@@ -171,6 +173,9 @@ pub enum ProofError {
 }
 
 const NO_GOAL: u32 = u32::MAX;
+
+/// For each fragment given to [`ProofTree::join`], the new id of each of its nodes.
+pub type NewIds = Vec<Vec<Option<NodeId>>>;
 
 #[derive(Debug)]
 pub struct ProofTree {
@@ -385,6 +390,134 @@ impl ProofTree {
 }
 
 impl ProofTree {
+    /// Puts a proof together from fragments, as [`graft`](Self::graft) does, but numbers the
+    /// nodes and steps in the order in which a sequential depth-first search, first child
+    /// first, creates them. The result, its ids and the order of its
+    /// [`open_goals`](Self::open_goals) do not depend on where the proof was cut into
+    /// fragments: it is the tree that the [`apply`](Self::apply) calls of such a search give.
+    ///
+    /// `frags[0]` is the root's fragment. `links[i]` lists, for fragment `i`, its open goals
+    /// that another fragment continues, as `(goal, j)`: fragment `j` was started with that
+    /// goal's sequent. A fragment that no link reaches is left out. All views of the fragments
+    /// must have been set; they are appended in fragment order. Nodes and steps are moved, not
+    /// copied.
+    ///
+    /// Returns the tree and, per fragment, the new id of each of its nodes (`None` for nodes
+    /// left out; a linked fragment's root gets its goal's id).
+    pub fn join(
+        frags: Vec<ProofTree>,
+        links: &[Vec<(NodeId, usize)>],
+    ) -> Result<(ProofTree, NewIds), ProofError> {
+        let mut link: Vec<FxMap<u32, usize>> = vec![FxMap::default(); frags.len()];
+        for (i, ls) in links.iter().enumerate() {
+            for &(g, j) in ls {
+                let f = &frags[i];
+                if g.index() >= f.nodes.len() {
+                    return Err(ProofError::UnknownNode(g));
+                }
+                if !f.is_open_goal(g) {
+                    return Err(ProofError::NotAnOpenGoal(g));
+                }
+                if frags[j].nodes[0].sequent != f.nodes[g.index()].sequent {
+                    return Err(ProofError::GraftMismatch(g));
+                }
+                link[i].insert(g.as_u32(), j);
+            }
+        }
+        for f in &frags {
+            if let Some(i) = f.views.iter().position(Option::is_none) {
+                return Err(ProofError::ViewMissing(ViewId::from_u32(i as u32)));
+            }
+        }
+        struct Parts {
+            nodes: Vec<Option<Node>>,
+            steps: Vec<Option<Step>>,
+            step_of: Vec<Option<StepId>>,
+            view_base: u32,
+        }
+        let (n_nodes, n_steps) = frags
+            .iter()
+            .fold((0, 0), |(n, s), f| (n + f.nodes.len(), s + f.steps.len()));
+        let mut views = Vec::new();
+        let mut parts: Vec<Parts> = frags
+            .into_iter()
+            .map(|f| {
+                let view_base = views.len() as u32;
+                views.extend(f.views);
+                Parts {
+                    nodes: f.nodes.into_iter().map(Some).collect(),
+                    steps: f.steps.into_iter().map(Some).collect(),
+                    step_of: f.step_of,
+                    view_base,
+                }
+            })
+            .collect();
+        let mut ids: NewIds = parts.iter().map(|p| vec![None; p.nodes.len()]).collect();
+        let mut t = ProofTree {
+            nodes: Vec::with_capacity(n_nodes),
+            steps: Vec::with_capacity(n_steps),
+            step_of: Vec::with_capacity(n_nodes),
+            open_children: Vec::with_capacity(n_nodes),
+            goal_pos: Vec::with_capacity(n_nodes),
+            goals: Vec::new(),
+            views,
+        };
+        let Some(p0) = parts.first_mut() else {
+            return Err(ProofError::UnknownNode(NodeId::from_u32(0)));
+        };
+        let mut root = p0.nodes[0].take().expect("a root");
+        root.view = ViewId::from_u32(p0.view_base + root.view.as_u32());
+        t.push_node(root);
+        ids[0][0] = Some(t.root());
+        // (fragment, node in it, its id in `t`, the depth in `t` of the fragment's root)
+        let mut todo = vec![(0usize, 0u32, t.root(), 0u32)];
+        while let Some((mut f, mut l, id, mut d0)) = todo.pop() {
+            // an open goal of fragment `f` may be continued by another fragment
+            while parts[f].step_of[l as usize].is_none() {
+                let Some(&j) = link[f].get(&l) else { break };
+                (f, l, d0) = (j, 0, t.nodes[id.index()].depth);
+                ids[j][0] = Some(id);
+            }
+            let p = &mut parts[f];
+            let Some(s) = p.step_of[l as usize] else {
+                continue;
+            };
+            let Step { app, children, .. } = p.steps[s.index()].take().expect("a step once");
+            // what `apply` does, with the fragment's nodes
+            t.remove_goal(id);
+            let step = StepId::from_u32(t.steps.len() as u32);
+            let start = t.nodes.len() as u32;
+            for (i, k) in children.into_iter().enumerate() {
+                let mut x = p.nodes[k.index()].take().expect("a node once");
+                x.parent = Some(id);
+                x.created_by = Some((step, i as u32));
+                x.depth += d0;
+                x.view = ViewId::from_u32(p.view_base + x.view.as_u32());
+                ids[f][k.index()] = Some(NodeId::from_u32(t.nodes.len() as u32));
+                t.push_node(x);
+            }
+            t.steps.push(Step {
+                node: id,
+                app,
+                children: NodeRange {
+                    start,
+                    len: children.len,
+                },
+            });
+            t.step_of[id.index()] = Some(step);
+            t.open_children[id.index()] = children.len;
+            if children.len == 0 {
+                t.child_closed(id);
+            }
+            todo.extend(
+                (0..children.len)
+                    .rev()
+                    .map(|i| (f, children.start + i, NodeId::from_u32(start + i), d0)),
+            );
+        }
+        Ok((t, ids))
+    }
+
     /// Replaces the open goal `goal` by the work done in `frag`, a tree that was started with
     /// `goal`'s sequent as its root (typically by a worker with a [forked](crate::TermPool::fork)
     /// pool). The fragment's steps and nodes are appended, in the order they have in the

@@ -1667,6 +1667,119 @@ mod fragments {
         assert_eq!(a.num_steps(), b.num_steps());
     }
 
+    /// What a made-up search does at the node with this path from the root: `None` leaves it
+    /// open, `Some(k)` applies rule `100 + k` with `k` children (none at depth 6).
+    fn plan(path: &[u32]) -> Option<u32> {
+        let h = path.iter().fold(17u64, |h, &k| {
+            (h ^ (k as u64 + 1)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let h = (h ^ h >> 33).wrapping_mul(0xff51_afd7_ed55_8ccd);
+        let h = h ^ h >> 33;
+        if path.is_empty() {
+            Some(3)
+        } else if path.len() >= 6 {
+            Some(0)
+        } else if h % 11 == 0 {
+            None
+        } else {
+            Some([0, 1, 1, 1, 2, 2, 2, 3][(h >> 8) as usize % 8])
+        }
+    }
+
+    /// Runs the made-up search depth-first, first child first, on node `n` of fragment `fi`;
+    /// starts a new fragment at every goal where `cut` says so.
+    fn grow(
+        frags: &mut Vec<ProofTree>,
+        links: &mut Vec<Vec<(NodeId, usize)>>,
+        fi: usize,
+        n: NodeId,
+        path: &mut Vec<u32>,
+        cut: &dyn Fn(&[u32]) -> bool,
+    ) {
+        if !path.is_empty() && cut(path) {
+            let j = frags.len();
+            frags.push(ProofTree::new(Sequent::new()));
+            links.push(Vec::new());
+            links[fi].push((n, j));
+            let r = frags[j].root();
+            // the new fragment goes on with the same goal (cut only once there)
+            return grow(frags, links, j, r, path, &|_| false);
+        }
+        let Some(k) = plan(path) else { return };
+        let branches = (0..k).map(|_| Branch::new(Sequent::new())).collect();
+        let step = frags[fi]
+            .apply(n, app(100 + k), ViewId::ZERO, branches)
+            .unwrap();
+        let kids: Vec<_> = frags[fi].step(step).children().into_iter().collect();
+        for (i, c) in kids.into_iter().enumerate() {
+            path.push(i as u32);
+            grow(frags, links, fi, c, path, cut);
+            path.pop();
+        }
+    }
+
+    fn made_up(
+        f: &mut Fx,
+        cut: &dyn Fn(&[u32]) -> bool,
+    ) -> (Vec<ProofTree>, Vec<Vec<(NodeId, usize)>>) {
+        let (mut frags, mut links) = (vec![ProofTree::new(Sequent::new())], vec![Vec::new()]);
+        let r = frags[0].root();
+        grow(&mut frags, &mut links, 0, r, &mut Vec::new(), cut);
+        for t in &mut frags {
+            t.set_view(ViewId::ZERO, f.pool.fork().freeze()).unwrap();
+        }
+        (frags, links)
+    }
+
+    fn full_shape(t: &ProofTree) -> (Vec<String>, Vec<NodeId>) {
+        let mut v: Vec<String> = (0..t.num_nodes() as u32)
+            .map(NodeId::from_u32)
+            .map(|n| {
+                let x = t.node(n);
+                format!("{:?} {:?} {}", x.parent(), x.created_by(), x.depth())
+            })
+            .collect();
+        v.extend((0..t.num_steps() as u32).map(|s| {
+            let s = t.step(StepId::from_u32(s));
+            format!("{:?} {} {:?}", s.node(), s.application().rule, s.children())
+        }));
+        (v, t.open_goals().to_vec())
+    }
+
+    #[test]
+    fn join_numbers_like_a_sequential_search() {
+        let mut f = fx();
+        let (mut whole, _) = made_up(&mut f, &|_| false);
+        let want = whole.pop().unwrap();
+        assert!(want.num_steps() > 50 && !want.open_goals().is_empty());
+        for m in [2u32, 3, 5] {
+            // cut wherever the last step of the path is a multiple of m
+            let cut = move |p: &[u32]| p.iter().map(|&k| k + 1).sum::<u32>() % m == 0;
+            let (frags, links) = made_up(&mut f, &cut);
+            assert!(frags.len() > 5, "{} fragments", frags.len());
+            let sizes: Vec<usize> = frags.iter().map(|t| t.num_nodes()).collect();
+            let (got, ids) = ProofTree::join(frags, &links).unwrap();
+            assert_eq!(full_shape(&got), full_shape(&want), "cut by {m}");
+            // every node has a new id, each a different one (a fragment's root is its goal)
+            let mut all: Vec<NodeId> = ids
+                .iter()
+                .zip(&sizes)
+                .enumerate()
+                .flat_map(|(i, (ids, &n))| {
+                    assert_eq!(ids.len(), n);
+                    ids.iter().skip((i > 0) as usize).map(|x| x.unwrap())
+                })
+                .collect();
+            all.sort();
+            all.dedup();
+            assert_eq!(all.len(), got.num_nodes());
+            assert!(
+                got.view_of(NodeId::from_u32(got.num_nodes() as u32 - 1))
+                    .is_some()
+            );
+        }
+    }
+
     #[test]
     fn graft_errors_and_open_fragments() {
         let mut f = fx();

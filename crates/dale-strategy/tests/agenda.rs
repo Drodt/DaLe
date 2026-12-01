@@ -79,7 +79,7 @@ fn trace(out: &Outcome) -> Trace {
 /// Proves `seq` (with the declarations `extra`) from scratch and with checked incremental
 /// agendas, under the costs that `costs` makes for the theory, and compares the proofs. Both
 /// proofs are searched in one loaded theory, whose pool is rolled back in between.
-fn same_proof_with<C: CostModel>(
+fn same_proof_with<C: CostModel + Sync>(
     extra: &str,
     seq: &str,
     costs: impl FnOnce(&Theory) -> C,

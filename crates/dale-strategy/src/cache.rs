@@ -82,6 +82,13 @@ impl MatchCache {
         self.scratch[r as usize] = Some(b);
     }
 
+    /// Forgets the matches of all terms, keeping the buffers: for a worker that switches to a
+    /// pool in which the same indices may denote other terms.
+    pub fn forget_terms(&mut self) {
+        self.entries.clear();
+        self.matches.clear();
+    }
+
     /// A Bloom filter of the formulas that the keyed matches ([`TermMatch::keyed`]) at `t` or
     /// below need for their `\assumes`: if a formula `f` is one of them, `req(t)` has
     /// [`req_bit`]`(f)`. Fills the entries of `t` and its subterms as needed.

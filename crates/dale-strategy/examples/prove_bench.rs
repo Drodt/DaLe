@@ -10,22 +10,22 @@
 //!   are exponential: a stress test with about 1.8 million steps.
 //!
 //! `prove_bench [--rounds N] [--warmup N] [--only NAME] [--scratch] [--compiled | --native]
-//! [--cost-stats] [--emit DIR]`:
+//! [--cost-stats] [--threads N] [--emit DIR]`:
 //! `--scratch` computes the candidates of every goal from scratch (step 2) instead of keeping
 //! agendas; `--compiled` uses the theory's own costs ([`CompiledCosts`]) with `beta` overridden
 //! to 0 instead of the table (which also makes `replace_known_*` automatic); `--native` uses the
 //! same costs written by hand in Rust ([`NativeCosts`]), the baseline for the compiled ones;
-//! `--cost-stats` also counts the cost computations of one extra round and times them (minus
-//! the cost of reading the clock, measured beforehand); `--emit` writes
-//! every problem as a DaLe `.theokey` file and as a KeY `.key` file (the same formula), and
-//! exits.
+//! `--threads` searches with N workers (step 4; the default is 1); `--cost-stats` also counts
+//! the cost computations of one extra round and times them (minus the cost of reading the clock,
+//! measured beforehand); `--emit` writes every problem as a DaLe `.theokey` file and as a KeY
+//! `.key` file (the same formula), and exits.
 
 #[path = "../../dale-logic/tests/workload/mod.rs"]
 #[allow(unused_imports)]
 mod workload;
 
-use std::cell::Cell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use dale_logic::{OpDeclId, PosInTerm, Replace, Side, TermIdx, TermPool, instance_is};
@@ -258,10 +258,10 @@ impl CostModel for NativeCosts {
 /// Counts and times the cost computations of another model.
 struct Timed<'a, C> {
     inner: &'a C,
-    calls: Cell<u64>,
-    nanos: Cell<u64>,
+    calls: AtomicU64,
+    nanos: AtomicU64,
     /// calls of rules whose cost does not depend on the candidate
-    const_calls: Cell<u64>,
+    const_calls: AtomicU64,
     is_const: Vec<bool>,
 }
 
@@ -273,10 +273,10 @@ impl<C: CostModel> CostModel for Timed<'_, C> {
         let t0 = Instant::now();
         let c = self.inner.cost(cx);
         let e = t0.elapsed().as_nanos() as u64;
-        self.calls.set(self.calls.get() + 1);
-        self.nanos.set(self.nanos.get() + e);
+        self.calls.fetch_add(1, Relaxed);
+        self.nanos.fetch_add(e, Relaxed);
         if self.is_const[cx.rule_id as usize] {
-            self.const_calls.set(self.const_calls.get() + 1);
+            self.const_calls.fetch_add(1, Relaxed);
         }
         c
     }
@@ -296,7 +296,7 @@ fn clock_overhead() -> f64 {
 }
 
 /// One search with `costs` wrapped in [`Timed`]; prints the counts.
-fn cost_stats<C: CostModel>(
+fn cost_stats<C: CostModel + Sync>(
     th: &mut Theory,
     costs: &C,
     is_const: Vec<bool>,
@@ -305,22 +305,22 @@ fn cost_stats<C: CostModel>(
 ) {
     let timed = Timed {
         inner: costs,
-        calls: Cell::new(0),
-        nanos: Cell::new(0),
-        const_calls: Cell::new(0),
+        calls: AtomicU64::new(0),
+        nanos: AtomicU64::new(0),
+        const_calls: AtomicU64::new(0),
         is_const,
     };
     let seq = th.problem.clone().unwrap();
     let t0 = Instant::now();
     let out = prove_theory(th, &timed, seq, cfg);
     let total = t0.elapsed().as_nanos() as f64;
-    let calls = timed.calls.get() as f64;
-    let net = (timed.nanos.get() as f64 - calls * overhead).max(0.0);
+    let calls = timed.calls.load(Relaxed) as f64;
+    let net = (timed.nanos.load(Relaxed) as f64 - calls * overhead).max(0.0);
     println!(
         "         cost: {:>9} computations ({:.2} per step, {} of rules with a constant cost), {:>7.1} ns each net of the clock, {:.1}% of the (clocked) search",
-        timed.calls.get(),
+        timed.calls.load(Relaxed),
         calls / out.steps.max(1) as f64,
-        timed.const_calls.get(),
+        timed.const_calls.load(Relaxed),
         net / calls.max(1.0),
         100.0 * net / (total - calls * overhead).max(1.0)
     );
@@ -354,13 +354,15 @@ fn main() {
     if stats {
         println!("reading the clock twice: {overhead:.1} ns");
     }
+    let threads: usize = flag("--threads").map_or(1, |s| s.parse().unwrap());
     let cfg = Config {
         max_steps: 10_000_000,
         incremental: !scratch,
+        threads,
         ..Config::default()
     };
     println!(
-        "DaLe best-first prover ({}), {rounds} rounds after {warmup} warm-up rounds",
+        "DaLe best-first prover ({}, {threads} thread(s)), {rounds} rounds after {warmup} warm-up rounds",
         if scratch {
             "step 2: candidates computed from scratch on every goal"
         } else {
