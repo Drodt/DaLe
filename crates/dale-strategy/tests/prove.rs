@@ -7,16 +7,6 @@ use common::*;
 use dale_logic::NodeId;
 use dale_strategy::*;
 
-/// Stand-in ruleset costs: the values of `Cost::CLOSE`, `Cost::REWRITE` and `Cost::DECOMPOSE`
-/// that `RustyDL.theokey` uses, and a finite cost for `beta` (the theory says `top`, so that
-/// branching rules are interactive only; without them few tautologies close).
-const TABLE: [(&str, Cost); 4] = [
-    ("closure", Cost(-15000)),
-    ("concrete", Cost(-11000)),
-    ("alpha", Cost(-7000)),
-    ("beta", Cost(0)),
-];
-
 fn search(seq: &str, cfg: &Config) -> Outcome {
     let (mut th, s) = prop_goal(seq);
     let costs = RulesetCosts::from_table(&th, &TABLE);
@@ -120,25 +110,32 @@ fn random_formulas_agree_with_truth_tables() {
         ("alpha", Cost(0)),
         ("beta", Cost(-7000)),
     ];
-    for (age_weight, table) in [(1, &TABLE), (0, &TABLE), (1, &beta_first)] {
-        let mut r = Rng(0x9E37_79B9_7F4A_7C15);
-        let (mut taut, mut non) = (0, 0);
-        for _ in 0..200 {
-            let f = random_formula(&mut r, 4);
-            let (mut th, s) = prop_goal(&format!("==> {}", f.text()));
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let (mut taut, mut non) = (0, 0);
+    for _ in 0..200 {
+        let f = random_formula(&mut r, 4);
+        // one theory for the three searches, rolled back after each
+        let (mut th, s) = prop_goal(&format!("==> {}", f.text()));
+        for (age_weight, table) in [(1, &TABLE), (0, &TABLE), (1, &beta_first)] {
             let costs = RulesetCosts::from_table(&th, table);
             let cfg = Config {
                 age_weight,
                 ..Config::default()
             };
-            let out = prove_theory(&mut th, &costs, s, &cfg);
+            let cp = th.pool.checkpoint();
+            let out = prove_theory(&mut th, &costs, s.clone(), &cfg);
+            th.pool.rollback(cp).unwrap();
             assert!(!out.out_of_steps, "did not terminate: {}", f.text());
-            assert_eq!(out.closed, f.is_tautology(), "{}", f.text());
-            if out.closed { taut += 1 } else { non += 1 }
+            assert_eq!(out.closed, f.is_tautology(), "{} ({table:?})", f.text());
         }
-        // the corpus has both kinds
-        assert!(taut > 10 && non > 10, "{taut} tautologies, {non} others");
+        if f.is_tautology() {
+            taut += 1
+        } else {
+            non += 1
+        }
     }
+    // the corpus has both kinds
+    assert!(taut > 10 && non > 10, "{taut} tautologies, {non} others");
 }
 
 #[test]

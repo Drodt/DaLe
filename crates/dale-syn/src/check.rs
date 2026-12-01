@@ -1,4 +1,6 @@
-use std::{collections::HashMap, iter};
+use std::iter;
+
+use dale_util::hash::FxMap;
 
 use dale_util::{
     arena::DroplessArena,
@@ -258,19 +260,19 @@ impl CheckErr {
 struct Checker<'ir> {
     map: &'ir Map<'ir>,
     arena: &'ir DroplessArena,
-    ir_id_to_sort: HashMap<IrId, Sort<'ir>>,
-    def_id_args_to_sort: HashMap<(DefId, &'ir [GenArg<'ir>]), Sort<'ir>>,
+    ir_id_to_sort: FxMap<IrId, Sort<'ir>>,
+    def_id_args_to_sort: FxMap<(DefId, &'ir [GenArg<'ir>]), Sort<'ir>>,
     formula_sort: Option<SortDecl<'ir>>,
     errors: Vec<CheckErr>,
     interner: &'ir Interner<Symbol>,
     /// All ruleset declarations, to check the arguments of `\rulesets(...)` references.
-    rule_sets: HashMap<DefId, RuleSetDecl<'ir>>,
+    rule_sets: FxMap<DefId, RuleSetDecl<'ir>>,
     cost: costs::CostState<'ir>,
 }
 
 impl<'ir> Checker<'ir> {
     fn new(map: &'ir Map<'ir>, arena: &'ir DroplessArena, interner: &'ir Interner<Symbol>) -> Self {
-        let mut rule_sets = HashMap::new();
+        let mut rule_sets = FxMap::default();
         for item in map.items.values() {
             if let ItemKind::RuleSets(decls) = item.kind {
                 for d in decls {

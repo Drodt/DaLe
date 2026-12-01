@@ -17,7 +17,7 @@
 //! All sorts (arguments, binders, generic instantiations) are checked by the [`TermPool`]; every
 //! formula of the sequent must be closed.
 
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 
 use dale_logic::{
     GenArg, MetaValue, OpDeclId, OpKind, Sequent, Signature, SortDeclId, SortIdx, TermIdx, TermPool,
@@ -37,8 +37,8 @@ pub(crate) fn lower_problem(
     parsed: &Parsed,
     sig: &Signature,
     pool: &mut TermPool,
-    sorts: &HashMap<DefId, SortDeclId>,
-    ops: &HashMap<DefId, OpDeclId>,
+    sorts: &FxMap<DefId, SortDeclId>,
+    ops: &FxMap<DefId, OpDeclId>,
 ) -> R<Option<Sequent>> {
     let Some(seq) = parsed.map.problem() else {
         return Ok(None);
@@ -69,8 +69,8 @@ pub(crate) fn lower_problem(
 struct ProblemLower<'a> {
     sig: &'a Signature,
     pool: &'a mut TermPool,
-    sorts: &'a HashMap<DefId, SortDeclId>,
-    ops: &'a HashMap<DefId, OpDeclId>,
+    sorts: &'a FxMap<DefId, SortDeclId>,
+    ops: &'a FxMap<DefId, OpDeclId>,
     /// The variable sorts of the enclosing binders, innermost last.
     binders: Vec<SortIdx>,
 }

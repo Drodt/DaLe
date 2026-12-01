@@ -1,8 +1,6 @@
 //! Tests of the cost compiler and evaluator: one or more per builtin, on a probe ruleset and a
 //! probe rule added to the propositional part of `RustyDL.theokey`.
 
-use std::path::PathBuf;
-
 use dale_logic::{PosInOccurrence, RuleIndex, Sequent};
 use dale_theory::Theory;
 
@@ -10,15 +8,10 @@ use super::*;
 use crate::candidate::Env;
 use crate::rebuild::all_candidates;
 
-/// `RustyDL.theokey`, a theory `Atoms` with the predicates `p0`..`p3` and `extra`, and the
-/// problem `seq`.
-fn load(extra: &str, seq: &str) -> Theory {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dale-syn/examples");
-    let text = format!(
-        "\\module RustyDL;\n\\theory Atoms {{\n  \\use RustyDL::Prop::*;\n  \\predicates {{ p0; p1; p2; p3; }}\n{extra}\n}}\n\\problem {{\n  \\use RustyDL::Prop::*;\n  \\use Atoms::*;\n  {seq}\n}}\n",
-    );
-    Theory::load_text(dir.join("CostTest.theokey"), text).unwrap_or_else(|e| panic!("{e}"))
-}
+#[path = "../../dale-theory/tests/common/mod.rs"]
+mod common;
+
+use common::prop_problem_with as load;
 
 /// A theory with the `\costs` items `costs`, the ruleset `probe` (header and body as given, e.g.
 /// `probe { 1 }`) and the rule `probeRule` (`rule` is its body without `\rulesets`, which is

@@ -66,8 +66,8 @@ use std::sync::Arc;
 
 use dale_logic::{
     AssumesRef, Bindings, Find, NewFormulas, PatNode, PosInOccurrence, PosInTerm, Rule, RuleId,
-    Sequent, Side, TermIdx, match_assumes, match_no_find, match_no_find_at, match_sequent_at,
-    match_sequent_find_at,
+    Sequent, Side, SubtermWalk, TermIdx, match_assumes, match_no_find, match_no_find_at,
+    match_sequent_at, match_sequent_find_at,
 };
 use smallvec::SmallVec;
 
@@ -202,7 +202,7 @@ pub struct Agenda {
 pub(crate) struct Bufs {
     out: Vec<RuleId>,
     refs: Vec<AssumesRef>,
-    todo: Vec<(TermIdx, PosInTerm)>,
+    walk: SubtermWalk,
     /// Identities of the candidates found through a focused match in this change: a match that
     /// uses two new formulas is found for each of them.
     seen: FxSet<Identity>,
@@ -597,7 +597,7 @@ impl Agenda {
                 is_new[k][i] = true;
             }
         }
-        let mut todo = std::mem::take(&mut bx.bufs.todo);
+        let mut walk = std::mem::take(&mut bx.bufs.walk);
         for fside in [Side::Antecedent, Side::Succedent] {
             for &fi in &new[side_ix(fside)] {
                 let f = seq.semisequent(fside).as_slice()[fi];
@@ -611,10 +611,9 @@ impl Agenda {
                         }
                         let place = self.place(gside, gi);
                         let birth = self.birth(gside, gi);
-                        todo.push((g, PosInTerm::top()));
-                        while let Some((t, path)) = todo.pop() {
+                        walk.walk(env.pool, g, |t, path| {
                             if bx.cache.req(env.pool, env.rules, env.index, t) & bit == 0 {
-                                continue;
+                                return false;
                             }
                             let (range, _) = bx.cache.get_range(env.pool, env.rules, env.index, t);
                             for k in range {
@@ -644,15 +643,13 @@ impl Agenda {
                                     break;
                                 }
                             }
-                            for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
-                                todo.push((s, path.down(k as u16)));
-                            }
-                        }
+                            true
+                        });
                     }
                 }
             }
         }
-        bx.bufs.todo = todo;
+        bx.bufs.walk = walk;
         bx.bufs.is_new = is_new;
     }
 
@@ -740,13 +737,9 @@ impl Agenda {
         let env = bx.env;
         let place = self.place(side, i);
         let birth = self.birth(side, i);
-        let mut todo = std::mem::take(&mut bx.bufs.todo);
-        todo.push((f, PosInTerm::top()));
-        while let Some((t, path)) = todo.pop() {
+        let mut walk = std::mem::take(&mut bx.bufs.walk);
+        walk.walk(env.pool, f, |t, path| {
             let (range, any) = bx.cache.get_range(env.pool, env.rules, env.index, t);
-            if !any {
-                continue;
-            }
             for k in range {
                 let tm = bx.cache.matches(k);
                 // a keyed match is not kept; it is completed here if its `\assumes` formulas are
@@ -787,11 +780,9 @@ impl Agenda {
                     }
                 }
             }
-            for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
-                todo.push((s, path.down(k as u16)));
-            }
-        }
-        bx.bufs.todo = todo;
+            any
+        });
+        bx.bufs.walk = walk;
     }
 
     fn no_finds<C: CostModel>(

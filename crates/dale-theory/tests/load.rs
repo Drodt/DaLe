@@ -102,12 +102,15 @@ fn apply_first(
             });
         }
         Find::Term(_) => {
-            for (i, (side, f)) in seq.iter().enumerate() {
-                let index = if side == Side::Antecedent {
-                    i
-                } else {
-                    i - seq.antecedent().as_slice().len()
-                };
+            let tops = [Side::Antecedent, Side::Succedent]
+                .into_iter()
+                .flat_map(|side| {
+                    seq.semisequent(side)
+                        .iter()
+                        .enumerate()
+                        .map(move |(i, &f)| (side, i, f))
+                });
+            for (side, index, f) in tops {
                 let pos = PosInOccurrence::top_level(side, index);
                 let _ = match_term(&th.pool, rule, seq, f, &mut b, &mut |m| {
                     hit = Some((Some(pos.clone()), m.clone()));
@@ -135,20 +138,9 @@ fn apply_first(
         a.branches
             .iter()
             .map(|b| {
-                let show = |s: &Semisequent| {
-                    s.as_slice()
-                        .iter()
-                        .map(|t| th.pool.show_term(names, *t).to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
                 (
                     b.label.map(|l| th.name(l).to_owned()),
-                    format!(
-                        "{} ==> {}",
-                        show(b.sequent.antecedent()),
-                        show(b.sequent.succedent())
-                    ),
+                    th.pool.show_sequent(names, &b.sequent).to_string(),
                 )
             })
             .collect(),

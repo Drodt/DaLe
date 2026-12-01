@@ -181,6 +181,28 @@ impl Fx {
     }
 }
 
+fn rb(f: &mut Fx, name: &str) -> RuleBuilder {
+    RuleBuilder::new(f.pool.signature().clone(), f.names.intern(name))
+}
+
+/// An application of `rule` that records nothing else, for proof trees built by hand.
+fn app(rule: u32) -> Application {
+    Application {
+        rule,
+        find: Box::new([]),
+        assumes: Box::new([]),
+        inst: Instantiation {
+            svs: Box::new([]),
+            slots: Box::new([]),
+        },
+    }
+}
+
+/// The sequent `ante ==> succ`.
+fn sequent(f: &Fx, ante: &[TermIdx], succ: &[TermIdx]) -> Sequent {
+    Sequent::from_formulas(&f.pool, ante, succ).unwrap()
+}
+
 #[test]
 fn sharing_and_display() {
     let mut f = fx();
@@ -781,10 +803,6 @@ mod matching {
 
     use super::*;
 
-    fn rb(f: &mut Fx, name: &str) -> RuleBuilder {
-        RuleBuilder::new(f.pool.signature().clone(), f.names.intern(name))
-    }
-
     /// All matches of `rule` at `t`, as the terms bound to `svs`.
     fn matches(f: &Fx, rule: &Rule, seq: &Sequent, t: TermIdx, svs: &[SvId]) -> Vec<Vec<TermIdx>> {
         let mut b = Bindings::new(rule);
@@ -951,10 +969,7 @@ mod matching {
         let l1 = f.pool.mk_inferred(f.le, &[], &[three, z]).unwrap();
         let l2 = f.pool.mk_inferred(f.le, &[], &[three, neg]).unwrap();
         let l3 = f.pool.mk_inferred(f.le, &[], &[z, neg]).unwrap();
-        let seq = Sequent::new()
-            .add_all(&f.pool, Side::Antecedent, &[l1, l2, l3])
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[l1, l2, l3], &[]);
         // at `three`: two assumes candidates, enumerated in sequent order
         assert_eq!(
             matches(&f, &rule, &seq, three, &[a, b]),
@@ -984,10 +999,7 @@ mod matching {
         let rule = r.finish().unwrap();
         let p = f.c(f.p);
         let pp = f.and(p, p);
-        let seq = Sequent::new()
-            .add(&f.pool, Side::Antecedent, pp)
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[pp], &[]);
         let mut bnd = Bindings::new(&rule);
         let mut n = 0;
         let _ = match_sequent(&f.pool, &rule, &seq, &mut bnd, &mut |_| {
@@ -1147,13 +1159,7 @@ mod matching {
         let p = f.c(f.p);
         let pp = f.and(p, p);
         // pp, p ==> p, pp
-        let seq = Sequent::new()
-            .add_all(&f.pool, Side::Antecedent, &[pp, p])
-            .unwrap()
-            .sequent
-            .add_all(&f.pool, Side::Succedent, &[p, pp])
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[pp, p], &[p, pp]);
         let at = |rule: &Rule, focus: Option<(Side, usize)>| {
             let mut b = Bindings::new(rule);
             let mut found = Vec::new();
@@ -1192,32 +1198,13 @@ mod matching {
 mod proof_tree {
     use super::*;
 
-    fn app(rule: u32) -> Application {
-        Application {
-            rule,
-            find: Box::new([]),
-            assumes: Box::new([]),
-            inst: Instantiation {
-                svs: Box::new([]),
-                slots: Box::new([]),
-            },
-        }
-    }
-
-    fn seq(f: &mut Fx, ante: &[TermIdx]) -> Sequent {
-        Sequent::new()
-            .add_all(&f.pool, Side::Antecedent, ante)
-            .unwrap()
-            .sequent
-    }
-
     #[test]
     fn grows_branches_and_closes() {
         let mut f = fx();
         let p = f.c(f.p);
         let pp = f.and(p, p);
-        let root = seq(&mut f, &[pp]);
-        let left = seq(&mut f, &[p]);
+        let root = sequent(&f, &[pp], &[]);
+        let left = sequent(&f, &[p], &[]);
         let mut t = ProofTree::new(root.clone());
         let r = t.root();
         assert_eq!(t.open_goals(), &[r]);
@@ -1301,7 +1288,7 @@ mod proof_tree {
         );
         // goals are swap-removed: the bookkeeping stays consistent
         let p = f.c(f.p);
-        let s = seq(&mut f, &[p]);
+        let s = sequent(&f, &[p], &[]);
         let mut t = ProofTree::new(s.clone());
         let step = t
             .apply(
@@ -1571,18 +1558,6 @@ mod forking {
 mod fragments {
     use super::*;
 
-    fn app(rule: u32) -> Application {
-        Application {
-            rule,
-            find: Box::new([]),
-            assumes: Box::new([]),
-            inst: Instantiation {
-                svs: Box::new([]),
-                slots: Box::new([]),
-            },
-        }
-    }
-
     /// What a worker does with its goal: `k + 2` rule applications that each add a new formula
     /// `and(prev, prev)` (new in the worker's own pool), then a closing one.
     fn work(
@@ -1725,10 +1700,7 @@ mod fragments {
     fn graft_errors_and_open_fragments() {
         let mut f = fx();
         let p = f.c(f.p);
-        let s = Sequent::new()
-            .add(&f.pool, Side::Antecedent, p)
-            .unwrap()
-            .sequent;
+        let s = sequent(&f, &[p], &[]);
         let mut tree = ProofTree::new(s.clone());
         let r = tree.root();
         // a fragment whose view was never set
@@ -1790,10 +1762,6 @@ mod applying {
 
     use super::*;
 
-    fn rb(f: &mut Fx, name: &str) -> RuleBuilder {
-        RuleBuilder::new(f.pool.signature().clone(), f.names.intern(name))
-    }
-
     /// The first complete match of a term-find rule at `pos` (a position in `seq`).
     fn first_match(f: &Fx, rule: &Rule, seq: &Sequent, pos: &PosInOccurrence) -> Option<Bindings> {
         let t = pos.sub_term(&f.pool, seq).unwrap();
@@ -1808,10 +1776,6 @@ mod applying {
 
     fn pos(side: Side, index: usize, path: &[u16]) -> PosInOccurrence {
         PosInOccurrence::new(side, index, PosInTerm::from_path(path))
-    }
-
-    fn seq1(f: &Fx, side: Side, fs: &[TermIdx]) -> Sequent {
-        Sequent::new().add_all(&f.pool, side, fs).unwrap().sequent
     }
 
     #[test]
@@ -1830,7 +1794,7 @@ mod applying {
         let q = f.pool.mk_inferred(f.le, &[], &[three, zero]).unwrap();
         let (qq, qp) = (f.and(q, q), f.and(q, p));
         let top = f.and(qq, p);
-        let seq = seq1(&f, Side::Succedent, &[top]);
+        let seq = sequent(&f, &[], &[top]);
         let at = pos(Side::Succedent, 0, &[0]);
         let b = first_match(&f, &rule, &seq, &at).expect("matches");
         let applied = apply_rule(
@@ -1877,7 +1841,7 @@ mod applying {
         let uses_outer = f.pool.mk_inferred(f.le, &[], &[v1, three]).unwrap();
         let inner = f.all(int, uses_outer).unwrap();
         let outer = f.all(int, inner).unwrap(); // closed: v1 is bound by the outer quantifier
-        let seq = seq1(&f, Side::Antecedent, &[outer]);
+        let seq = sequent(&f, &[outer], &[]);
         // at the inner quantifier (position [0]) the rule fires: le(v1, three) becomes le(v0, three)
         let at = pos(Side::Antecedent, 0, &[0]);
         let b = first_match(&f, &rule, &seq, &at).expect("matches");
@@ -2090,13 +2054,7 @@ mod applying {
         let close = r.finish().unwrap();
 
         let pq = f.and(p, q);
-        let seq = Sequent::new()
-            .add(&f.pool, Side::Antecedent, p)
-            .unwrap()
-            .sequent
-            .add(&f.pool, Side::Succedent, pq)
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[p], &[pq]);
         let mut b = Bindings::new(&and_right);
         let mut m = None;
         let _ = match_sequent(&f.pool, &and_right, &seq, &mut b, &mut |x| {
@@ -2183,13 +2141,7 @@ mod applying {
         let rule = r.finish().unwrap();
         let hyp = f.pool.mk_inferred(f.le, &[], &[three, negone]).unwrap();
         let goal = f.pool.mk_inferred(f.le, &[], &[three, zero]).unwrap();
-        let seq = Sequent::new()
-            .add(&f.pool, Side::Antecedent, hyp)
-            .unwrap()
-            .sequent
-            .add(&f.pool, Side::Succedent, goal)
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[hyp], &[goal]);
         let at = pos(Side::Succedent, 0, &[0]); // the `three` in le(three, zero)
         let m = first_match(&f, &rule, &seq, &at).expect("matches");
         assert_eq!(m.matched(), &[(Side::Antecedent, 0)]);
@@ -2246,10 +2198,6 @@ mod no_find {
 
     use super::*;
 
-    fn rb(f: &mut Fx, name: &str) -> RuleBuilder {
-        RuleBuilder::new(f.pool.signature().clone(), f.names.intern(name))
-    }
-
     /// `cut { \schemaVar c: Formula; \add(c ==>); \add(==> c) }`
     fn cut(f: &mut Fx) -> (Rule, SvId) {
         let mut r = rb(f, "cut");
@@ -2293,10 +2241,7 @@ mod no_find {
         let p = f.c(f.p);
         let (three, zero) = (f.c(f.three), f.c(f.zero));
         let q = f.pool.mk_inferred(f.le, &[], &[three, zero]).unwrap();
-        let seq = Sequent::new()
-            .add(&f.pool, Side::Succedent, p)
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[], &[p]);
         let mut b = Bindings::new(&rule);
         // without the cut formula the rule matches (once), but cannot be applied
         assert_eq!(all_matches(&f, &rule, &seq, &mut b), vec![vec![]]);
@@ -2447,10 +2392,7 @@ mod no_find {
         assert!(out.is_empty());
 
         // matching the lemma at the formula the index named, and applying it
-        let seq = Sequent::new()
-            .add_all(&f.pool, Side::Antecedent, &[p, le])
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[p, le], &[]);
         assert_eq!(
             at(&f, &rules[1], &seq, 0, 1),
             vec![vec![(Side::Antecedent, 1)]]
@@ -2491,10 +2433,7 @@ mod no_find {
         let (three, zero, p) = (f.c(f.three), f.c(f.zero), f.c(f.p));
         let le = f.pool.mk_inferred(f.le, &[], &[three, zero]).unwrap();
         let q = f.and(p, le);
-        let seq = Sequent::new()
-            .add_all(&f.pool, Side::Antecedent, &[p, le, q])
-            .unwrap()
-            .sequent;
+        let seq = sequent(&f, &[p, le, q], &[]);
         let mut b = Bindings::new(&pair);
         let all = all_matches(&f, &pair, &seq, &mut b);
         assert_eq!(all.len(), 9);

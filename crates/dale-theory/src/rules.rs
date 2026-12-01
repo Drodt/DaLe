@@ -18,7 +18,7 @@
 //!
 //! Not supported yet (the rule is skipped with a message): meta arguments in rules, sort parameters in schema variable sorts, a term in `\assumes` or `\add`.
 
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 use std::sync::Arc;
 
 use dale_logic::Side;
@@ -53,8 +53,8 @@ pub(crate) fn lower_rules(
     parsed: &Parsed,
     sig: &Arc<Signature>,
     pool: &mut TermPool,
-    sorts: &HashMap<DefId, SortDeclId>,
-    ops: &HashMap<DefId, OpDeclId>,
+    sorts: &FxMap<DefId, SortDeclId>,
+    ops: &FxMap<DefId, OpDeclId>,
 ) -> (Vec<Rule>, Vec<RuleInfo>, Vec<Diag>) {
     let mut rules = Vec::new();
     let mut info = Vec::new();
@@ -70,7 +70,7 @@ pub(crate) fn lower_rules(
                 sorts,
                 ops,
                 b: RuleBuilder::new(sig.clone(), r.name.name),
-                svs: HashMap::new(),
+                svs: FxMap::default(),
                 slots: 0,
             };
             match l.rule(r) {
@@ -110,10 +110,10 @@ fn fail<T>(span: Span, msg: impl Into<String>) -> Res2<T> {
 struct RuleLower<'a> {
     sig: &'a Arc<Signature>,
     pool: &'a mut TermPool,
-    sorts: &'a HashMap<DefId, SortDeclId>,
-    ops: &'a HashMap<DefId, OpDeclId>,
+    sorts: &'a FxMap<DefId, SortDeclId>,
+    ops: &'a FxMap<DefId, OpDeclId>,
     b: RuleBuilder,
-    svs: HashMap<DefId, SvId>,
+    svs: FxMap<DefId, SvId>,
     slots: u32,
 }
 

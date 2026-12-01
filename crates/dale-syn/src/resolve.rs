@@ -1,4 +1,6 @@
-use std::{collections::HashMap, fmt::Display, ops};
+use std::{fmt::Display, ops};
+
+use dale_util::hash::FxMap;
 
 use dale_index::Idx;
 use dale_util::symbol::Symbol;
@@ -85,7 +87,7 @@ fn collect_use_leaves(
 /// which order the theories have to be processed.
 struct ModulePass<'a, 'r> {
     resolver: &'r mut Resolver,
-    modules: HashMap<DefId, ModuleData>,
+    modules: FxMap<DefId, ModuleData>,
     theories: Vec<TheoryInfo<'a>>,
 }
 
@@ -93,19 +95,19 @@ impl<'a, 'r> ModulePass<'a, 'r> {
     fn new(resolver: &'r mut Resolver) -> Self {
         Self {
             resolver,
-            modules: HashMap::new(),
+            modules: FxMap::default(),
             theories: Vec::new(),
         }
     }
 
-    fn run(mut self, file: &'a File) -> (Vec<&'a raw::Theory>, HashMap<NodeId, DefId>) {
+    fn run(mut self, file: &'a File) -> (Vec<&'a raw::Theory>, FxMap<NodeId, DefId>) {
         let root = self.resolver.def_id(file.id);
         let mut scope = Vec::new();
         self.collect(&file.items, root, &mut scope);
 
         // `\use` targets and the dependency edges between theories.
-        let mut targets = HashMap::new();
-        let mut edges: HashMap<DefId, Vec<(DefId, Span)>> = HashMap::new();
+        let mut targets = FxMap::default();
+        let mut edges: FxMap<DefId, Vec<(DefId, Span)>> = FxMap::default();
         for i in 0..self.theories.len() {
             let th: &'a raw::Theory = self.theories[i].theory;
             let (def, scope, items) = (
@@ -143,7 +145,7 @@ impl<'a, 'r> ModulePass<'a, 'r> {
         }
 
         // Dependencies first (depth-first); cyclic edges are reported and dropped.
-        let index: HashMap<DefId, usize> = self
+        let index: FxMap<DefId, usize> = self
             .theories
             .iter()
             .enumerate()
@@ -163,8 +165,8 @@ impl<'a, 'r> ModulePass<'a, 'r> {
     fn dfs(
         &mut self,
         i: usize,
-        index: &HashMap<DefId, usize>,
-        edges: &HashMap<DefId, Vec<(DefId, Span)>>,
+        index: &FxMap<DefId, usize>,
+        edges: &FxMap<DefId, Vec<(DefId, Span)>>,
         state: &mut Vec<u8>,
         order: &mut Vec<usize>,
     ) {
@@ -473,17 +475,17 @@ impl<T> PerNS<Option<T>> {
 }
 
 pub struct Resolver {
-    node_id_to_def_id: HashMap<NodeId, LocalDefId>,
+    node_id_to_def_id: FxMap<NodeId, LocalDefId>,
     next_def_id: LocalDefId,
-    resolved: HashMap<NodeId, Res>,
-    import_res_map: HashMap<NodeId, PerNS<Option<Res>>>,
+    resolved: FxMap<NodeId, Res>,
+    import_res_map: FxMap<NodeId, PerNS<Option<Res>>>,
     pub errors: Vec<ResolveErr>,
 }
 
 impl Resolver {
     pub fn new() -> Self {
         Self {
-            node_id_to_def_id: HashMap::new(),
+            node_id_to_def_id: FxMap::default(),
             next_def_id: LocalDefId::new(0),
             resolved: Default::default(),
             import_res_map: Default::default(),
@@ -665,10 +667,10 @@ pub struct ScopeBuilder<'a, 'cx> {
     resolver: &'a mut Resolver,
     in_operator_context: bool,
     expected_ns: Namespace,
-    theory_data: HashMap<DefId, TheoryData>,
+    theory_data: FxMap<DefId, TheoryData>,
     active_id: Option<NodeId>,
     /// The theory each `\\use` leaf (by node id) imports from, found by the module pass.
-    use_targets: HashMap<NodeId, DefId>,
+    use_targets: FxMap<NodeId, DefId>,
 }
 
 impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
@@ -681,7 +683,7 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
             expected_ns: Namespace::TheoryNS,
             theory_data: Default::default(),
             active_id: None,
-            use_targets: HashMap::new(),
+            use_targets: FxMap::default(),
         }
     }
 
@@ -786,7 +788,7 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
         td: &TheoryData,
         id: NodeId,
         scopes: &mut PerNS<Vec<Scope>>,
-        import_res_map: &mut HashMap<NodeId, PerNS<Option<Res>>>,
+        import_res_map: &mut FxMap<NodeId, PerNS<Option<Res>>>,
     ) {
         let nss = [
             Namespace::OpNS,

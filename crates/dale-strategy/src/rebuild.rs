@@ -6,7 +6,7 @@
 use std::ops::ControlFlow;
 
 use dale_logic::{
-    Bindings, Find, PosInOccurrence, PosInTerm, RuleId, Sequent, Side, TermIdx, match_no_find,
+    Bindings, Find, PosInOccurrence, RuleId, Sequent, Side, SubtermWalk, match_no_find,
     match_sequent_at, match_term,
 };
 
@@ -24,6 +24,7 @@ pub(crate) fn all_candidates<C: CostModel>(
     let mut ag: Vec<Candidate> = Vec::new();
     let mut bs: Vec<Option<Bindings>> = vec![None; env.rules.len()];
     let mut out = Vec::new();
+    let mut walk = SubtermWalk::default();
     let add =
         |ag: &mut Vec<Candidate>, rule: RuleId, find: Option<PosInOccurrence>, b: &Bindings| {
             let r = &env.rules[rule as usize];
@@ -79,8 +80,7 @@ pub(crate) fn all_candidates<C: CostModel>(
                 bs[r as usize] = Some(b);
             }
             // term finds at every subterm
-            let mut todo: Vec<(TermIdx, PosInTerm)> = vec![(f, PosInTerm::top())];
-            while let Some((t, path)) = todo.pop() {
+            walk.walk(env.pool, f, |t, path| {
                 env.index.candidates(env.pool, t, &mut out);
                 for &r in &out {
                     let rule = &env.rules[r as usize];
@@ -92,10 +92,8 @@ pub(crate) fn all_candidates<C: CostModel>(
                     });
                     bs[r as usize] = Some(b);
                 }
-                for (k, &s) in env.pool.subs_of(t).iter().enumerate().rev() {
-                    todo.push((s, path.down(k as u16)));
-                }
-            }
+                true
+            });
         }
     }
     // rules without find: those with `\assumes` (the plain ones, like `cut`, have free schema

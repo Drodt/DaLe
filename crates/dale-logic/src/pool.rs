@@ -14,7 +14,7 @@
 //!
 //! [`rollback`]: TermPool::rollback
 
-use std::collections::HashSet;
+use dale_util::hash::FxSet;
 use std::ops::Index;
 use std::sync::Arc;
 
@@ -579,7 +579,7 @@ impl TermPool {
         }
         // Only new terms need the binder check: an existing one has passed it.
         if let Some((mask, var_sort)) = bind {
-            let mut seen = HashSet::new();
+            let mut seen = FxSet::default();
             for (i, &a) in args.iter().enumerate() {
                 if binds_arg(mask, i) {
                     self.check_bound(a, 0, var_sort, &mut seen)?;
@@ -668,7 +668,7 @@ impl TermPool {
         t: TermIdx,
         depth: u32,
         var_sort: SortIdx,
-        seen: &mut HashSet<(TermIdx, u32)>,
+        seen: &mut FxSet<(TermIdx, u32)>,
     ) -> Result<(), LogicError> {
         let term = self.terms.get(t.as_u32());
         if term.loose <= depth || !seen.insert((t, depth)) {

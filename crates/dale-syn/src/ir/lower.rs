@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 
 use dale_util::arena::DroplessArena;
 use smallvec::{SmallVec, smallvec};
@@ -19,7 +19,7 @@ pub fn lower<'ir>(file: raw::File, cx: Ctx<'ir>, resolver: Resolver) -> (Map<'ir
             file,
             items: lcx.items,
             defs: lcx.defs,
-            sorts: HashMap::default(),
+            sorts: FxMap::default(),
         },
         lcx.errors,
     )
@@ -30,9 +30,9 @@ struct LowerCtx<'ir> {
     resolver: Resolver,
     arena: &'ir DroplessArena,
     current_ir_id: IrId,
-    node_id_to_ir_id: HashMap<NodeId, IrId>,
-    items: HashMap<ItemId, &'ir Item<'ir>>,
-    defs: HashMap<DefId, Def<'ir>>,
+    node_id_to_ir_id: FxMap<NodeId, IrId>,
+    items: FxMap<ItemId, &'ir Item<'ir>>,
+    defs: FxMap<DefId, Def<'ir>>,
     errors: Vec<Span>,
 }
 
@@ -43,9 +43,9 @@ impl<'ir> LowerCtx<'ir> {
             resolver,
             arena: cx.ir_arena,
             current_ir_id: IrId::ZERO,
-            node_id_to_ir_id: HashMap::default(),
-            items: HashMap::default(),
-            defs: HashMap::default(),
+            node_id_to_ir_id: FxMap::default(),
+            items: FxMap::default(),
+            defs: FxMap::default(),
             errors: Default::default(),
         }
     }

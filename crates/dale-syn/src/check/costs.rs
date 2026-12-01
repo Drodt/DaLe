@@ -9,7 +9,7 @@
 //! merely taclet-level (`branch_count > 1`, say) is only known per rule, not per declaration; for
 //! those the declaration-level stage is the join of both branches, i.e. an upper bound.
 
-use std::collections::HashSet;
+use dale_util::hash::{FxMap, FxSet};
 
 use crate::{
     check::{CheckErr, Checker, Sort},
@@ -106,10 +106,10 @@ enum Const {
 /// State of the cost checker, part of [`Checker`].
 #[derive(Default)]
 pub(super) struct CostState<'ir> {
-    locals: std::collections::HashMap<DefId, CTy<'ir>>,
-    ty_cache: std::collections::HashMap<crate::ir::IrId, CTy<'ir>>,
-    fn_stages: std::collections::HashMap<DefId, Stage>,
-    fn_active: HashSet<DefId>,
+    locals: FxMap<DefId, CTy<'ir>>,
+    ty_cache: FxMap<crate::ir::IrId, CTy<'ir>>,
+    fn_stages: FxMap<DefId, Stage>,
+    fn_active: FxSet<DefId>,
 }
 
 impl<'ir> Checker<'ir> {

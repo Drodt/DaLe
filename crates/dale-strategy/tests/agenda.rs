@@ -6,13 +6,7 @@ mod common;
 use common::*;
 use dale_logic::{PosInOccurrence, RuleId, StepId};
 use dale_strategy::*;
-
-const TABLE: [(&str, Cost); 4] = [
-    ("closure", Cost(-15000)),
-    ("concrete", Cost(-11000)),
-    ("alpha", Cost(-7000)),
-    ("beta", Cost(0)),
-];
+use dale_theory::Theory;
 
 /// Also the `replace_known_*` rules: term finds with an `\assumes` that the find fixes.
 const WITH_KNOWN: [(&str, Cost); 6] = [
@@ -82,35 +76,40 @@ fn trace(out: &Outcome) -> Trace {
     (steps, t.num_nodes())
 }
 
-fn run(extra: &str, seq: &str, table: &[(&str, Cost)], cfg: &Config) -> Outcome {
+/// Proves `seq` (with the declarations `extra`) from scratch and with checked incremental
+/// agendas, under the costs that `costs` makes for the theory, and compares the proofs. Both
+/// proofs are searched in one loaded theory, whose pool is rolled back in between.
+fn same_proof_with<C: CostModel>(
+    extra: &str,
+    seq: &str,
+    costs: impl FnOnce(&Theory) -> C,
+    age_weight: i64,
+) -> Outcome {
     let mut th = prop_problem_with(extra, seq);
     let s = th.problem.clone().unwrap();
-    let costs = RulesetCosts::from_table(&th, table);
-    prove_theory(&mut th, &costs, s, cfg)
-}
-
-/// Proves `seq` with checked incremental agendas and from scratch, and compares the proofs.
-fn same_proof(extra: &str, seq: &str, table: &[(&str, Cost)], age_weight: i64) -> Outcome {
+    let costs = costs(&th);
     let base = Config {
         max_steps: 3_000,
         age_weight,
         ..Config::default()
     };
-    let inc = run(
-        extra,
-        seq,
-        table,
+    let cp = th.pool.checkpoint();
+    let scratch = prove_theory(
+        &mut th,
+        &costs,
+        s.clone(),
         &Config {
-            check_agendas: true,
+            incremental: false,
             ..base.clone()
         },
     );
-    let scratch = run(
-        extra,
-        seq,
-        table,
+    th.pool.rollback(cp).unwrap();
+    let inc = prove_theory(
+        &mut th,
+        &costs,
+        s,
         &Config {
-            incremental: false,
+            check_agendas: true,
             ..base
         },
     );
@@ -118,6 +117,16 @@ fn same_proof(extra: &str, seq: &str, table: &[(&str, Cost)], age_weight: i64) -
     assert_eq!(inc.closed, scratch.closed);
     assert_eq!(inc.stuck, scratch.stuck);
     inc
+}
+
+/// [`same_proof_with`] the costs of a table.
+fn same_proof(extra: &str, seq: &str, table: &[(&str, Cost)], age_weight: i64) -> Outcome {
+    same_proof_with(
+        extra,
+        seq,
+        |th| RulesetCosts::from_table(th, table),
+        age_weight,
+    )
 }
 
 fn random_sequent(r: &mut Rng) -> String {
@@ -190,36 +199,11 @@ fn labels_run_out() {
 #[test]
 fn random_sequents_compiled_costs() {
     let extra = "\\rulesets { override beta { 0 } }";
-    let go = |seq: &str, cfg: &Config| {
-        let mut th = prop_problem_with(extra, seq);
-        let s = th.problem.clone().unwrap();
-        let costs = CompiledCosts::new(&th);
-        prove_theory(&mut th, &costs, s, cfg)
-    };
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let mut closed = 0;
     for _ in 0..120 {
         let seq = random_sequent(&mut r);
-        let base = Config {
-            max_steps: 3_000,
-            ..Config::default()
-        };
-        let inc = go(
-            &seq,
-            &Config {
-                check_agendas: true,
-                ..base.clone()
-            },
-        );
-        let scratch = go(
-            &seq,
-            &Config {
-                incremental: false,
-                ..base
-            },
-        );
-        assert_eq!(trace(&inc), trace(&scratch), "{seq}");
-        closed += inc.closed as u32;
+        closed += same_proof_with(extra, &seq, CompiledCosts::new, 1).closed as u32;
     }
     assert!(closed > 10 && closed < 110, "{closed} of 120 closed");
 }

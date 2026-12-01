@@ -13,7 +13,7 @@
 //!
 //! All theories of the file end up in one signature, in the order of the file.
 
-use std::collections::{HashMap, HashSet};
+use dale_util::hash::{FxMap, FxSet};
 
 use dale_logic::{
     Binding, GenArgPat, GenKind, GenParam, MetaKind, OpDecl, OpDeclId, OpFlags, OpKind, Signature,
@@ -29,8 +29,8 @@ use crate::Diag;
 
 pub(crate) struct Lowered {
     pub sig: Signature,
-    pub sorts: HashMap<DefId, SortDeclId>,
-    pub ops: HashMap<DefId, OpDeclId>,
+    pub sorts: FxMap<DefId, SortDeclId>,
+    pub ops: FxMap<DefId, OpDeclId>,
 }
 
 /// The declarations of all theories, in file order.
@@ -46,11 +46,11 @@ pub(crate) fn items(parsed: &Parsed) -> Vec<&'static ir::Item<'static>> {
 pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
     let mut l = SigLower {
         b: SignatureBuilder::new(),
-        decls: HashMap::new(),
+        decls: FxMap::default(),
         order: Vec::new(),
-        sorts: HashMap::new(),
-        meta: HashSet::new(),
-        visiting: HashSet::new(),
+        sorts: FxMap::default(),
+        meta: FxSet::default(),
+        visiting: FxSet::default(),
         diags: Vec::new(),
         name: |s| parsed.interner.get(s).to_owned(),
     };
@@ -69,7 +69,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
     for id in l.order.clone() {
         l.sort(id);
     }
-    let mut ops = HashMap::new();
+    let mut ops = FxMap::default();
     let mut bound_var: Option<ir::Ident> = None;
     for item in &items {
         let decls: Vec<OpLike> = match item.kind {
@@ -177,11 +177,11 @@ struct OpLike<'ir> {
 
 struct SigLower<'ir, N: Fn(Symbol) -> String> {
     b: SignatureBuilder,
-    decls: HashMap<DefId, ir::SortDecl<'ir>>,
+    decls: FxMap<DefId, ir::SortDecl<'ir>>,
     order: Vec<DefId>,
-    sorts: HashMap<DefId, SortDeclId>,
-    meta: HashSet<DefId>,
-    visiting: HashSet<DefId>,
+    sorts: FxMap<DefId, SortDeclId>,
+    meta: FxSet<DefId>,
+    visiting: FxSet<DefId>,
     diags: Vec<Diag>,
     name: N,
 }

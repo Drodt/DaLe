@@ -19,7 +19,7 @@
 //! Symbols: the IR and `dale-logic` use the same [`Symbol`] type, and the front end's interner
 //! ([`Theory::names`]) is the one to print terms with.
 
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -95,9 +95,9 @@ pub struct Theory {
     pub skipped: Vec<Diag>,
     /// The sequent of the `\problem`, built in [`pool`](Self::pool).
     pub problem: Option<Sequent>,
-    pub(crate) sorts: HashMap<DefId, SortDeclId>,
-    pub(crate) ops: HashMap<DefId, OpDeclId>,
-    pub(crate) op_names: HashMap<Symbol, Vec<OpDeclId>>,
+    pub(crate) sorts: FxMap<DefId, SortDeclId>,
+    pub(crate) ops: FxMap<DefId, OpDeclId>,
+    pub(crate) op_names: FxMap<Symbol, Vec<OpDeclId>>,
 }
 
 impl Theory {
@@ -126,7 +126,7 @@ impl Theory {
         };
         let sig = Arc::new(lowered.sig);
         let mut pool = TermPool::new(sig.clone());
-        let mut op_names: HashMap<Symbol, Vec<OpDeclId>> = HashMap::new();
+        let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
         for (id, d) in sig.op_decls() {
             op_names.entry(d.name).or_default().push(id);
         }

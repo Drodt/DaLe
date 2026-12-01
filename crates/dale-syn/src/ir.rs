@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 
 use dale_index::Idx;
 use dale_macros::newtype_index;
@@ -104,9 +104,9 @@ pub struct Ident {
 #[derive(Debug, Clone)]
 pub struct Map<'ir> {
     pub file: File<'ir>,
-    pub items: HashMap<ItemId, &'ir Item<'ir>>,
-    pub defs: HashMap<DefId, Def<'ir>>,
-    pub sorts: HashMap<IrId, Sort<'ir>>,
+    pub items: FxMap<ItemId, &'ir Item<'ir>>,
+    pub defs: FxMap<DefId, Def<'ir>>,
+    pub sorts: FxMap<IrId, Sort<'ir>>,
 }
 
 impl<'ir> Map<'ir> {

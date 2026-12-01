@@ -1,13 +1,13 @@
 //! Operations on de Bruijn variables: building variables, lifting and instantiating binders.
 
-use std::collections::HashMap;
+use dale_util::hash::FxMap;
 
 use crate::error::LogicError;
 use crate::ids::{SortIdx, TermIdx};
 use crate::pool::{GenArg, TermPool};
 use crate::sig::{MetaValue, binds_arg};
 
-type Cache = HashMap<(TermIdx, u32), TermIdx>;
+type Cache = FxMap<(TermIdx, u32), TermIdx>;
 
 impl TermPool {
     /// The bound variable `var<sort>(index)`; index 0 refers to the closest enclosing binder.
@@ -19,7 +19,7 @@ impl TermPool {
 
     /// Adds `amount` to the index of every variable of `t` that is not bound within `t`.
     pub fn lift(&mut self, t: TermIdx, amount: u32) -> Result<TermIdx, LogicError> {
-        self.shift(t, amount, 0, &mut Cache::new())
+        self.shift(t, amount, 0, &mut Cache::default())
     }
 
     fn shift(
@@ -71,7 +71,7 @@ impl TermPool {
                 return Err(LogicError::CannotLower(n));
             }
         }
-        self.lower_rec(t, amount, 0, &mut Cache::new())
+        self.lower_rec(t, amount, 0, &mut Cache::default())
     }
 
     fn lower_rec(
@@ -147,7 +147,7 @@ impl TermPool {
             });
         }
         let body = self.subs_of(binder)[arg as usize];
-        self.subst(body, 0, repl, &mut Cache::new())
+        self.subst(body, 0, repl, &mut Cache::default())
     }
 
     fn subst(

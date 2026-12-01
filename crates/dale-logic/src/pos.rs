@@ -59,11 +59,60 @@ impl PosInTerm {
         Some(Self(SmallVec::from_slice(rest)))
     }
 
+    /// Moves to the `i`-th child in place (the mutable form of [`down`](Self::down)).
+    pub fn push(&mut self, i: u16) {
+        self.0.push(i);
+    }
+
+    /// Cuts the position to its first `depth` steps.
+    pub fn truncate(&mut self, depth: usize) {
+        self.0.truncate(depth);
+    }
+
     /// The subterm of `root` at this position, `None` if the position does not exist.
     pub fn sub_term(&self, pool: &TermPool, root: TermIdx) -> Option<TermIdx> {
         self.0
             .iter()
             .try_fold(root, |t, &i| pool.subs_of(t).get(i as usize).copied())
+    }
+}
+
+/// A pre-order walk over the subterms of a term together with their positions, reusing its
+/// buffers between walks. Unlike a work list of `(term, position)` pairs, it keeps one position
+/// that it changes in place, so a visit only costs a copy of the position where the caller keeps
+/// one.
+#[derive(Clone, Debug, Default)]
+pub struct SubtermWalk {
+    /// The terms still to visit, with the depth of their position and their child number.
+    todo: Vec<(TermIdx, u32, u16)>,
+    path: PosInTerm,
+}
+
+impl SubtermWalk {
+    /// Visits every subterm of `root` (the root first, then the children from left to right),
+    /// with its position in `root`. Below a term for which `visit` returns `false` nothing is
+    /// visited.
+    pub fn walk(
+        &mut self,
+        pool: &TermPool,
+        root: TermIdx,
+        mut visit: impl FnMut(TermIdx, &PosInTerm) -> bool,
+    ) {
+        self.todo.clear();
+        self.path.truncate(0);
+        self.todo.push((root, 0, 0));
+        while let Some((t, depth, k)) = self.todo.pop() {
+            if depth > 0 {
+                self.path.truncate(depth as usize - 1);
+                self.path.push(k);
+            }
+            if !visit(t, &self.path) {
+                continue;
+            }
+            for (k, &s) in pool.subs_of(t).iter().enumerate().rev() {
+                self.todo.push((s, depth + 1, k as u16));
+            }
+        }
     }
 }
 
