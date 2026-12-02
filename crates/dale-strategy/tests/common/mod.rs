@@ -1,4 +1,4 @@
-//! Shared by the tests: loading the propositional part of `RustyDL.dale` with a few atoms,
+//! Shared by the tests: loading the standard library's `Prop` with a few atoms,
 //! stand-in costs for its rulesets, and random propositional formulas with their truth tables.
 #![allow(dead_code)]
 
@@ -9,7 +9,7 @@ mod theory;
 pub use theory::*;
 
 /// Stand-in ruleset costs: the values of `CLOSE`, `REWRITE` and `DECOMPOSE` that
-/// `RustyDL.dale` declares, and a finite cost for `beta` (the theory says `top`, so that
+/// `std::Prop` declares, and a finite cost for `beta` (the theory says `top`, so that
 /// branching rules are interactive only; without them few tautologies close).
 pub const TABLE: [(&str, Cost); 4] = [
     ("closure", Cost(-15000)),

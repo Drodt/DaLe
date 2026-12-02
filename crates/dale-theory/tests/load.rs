@@ -1,4 +1,4 @@
-//! Lowering `RustyDL.dale` and small theories into `dale-logic`.
+//! Lowering the standard library and small theories into `dale-logic`.
 
 mod common;
 
@@ -20,12 +20,10 @@ fn load(rules: &str) -> Result<Theory, LoadError> {
 }
 
 #[test]
-fn rustydl_signature() {
-    let th = Theory::load(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../dale-syn/examples/RustyDL.dale"
-    ))
-    .unwrap_or_else(|e| panic!("{e}"));
+fn std_signature() {
+    // `RFOL` uses all the other theories of the library.
+    let th = Theory::load_text("R.dale", "\\theory R { \\use std::RFOL::*; }")
+        .unwrap_or_else(|e| panic!("{e}"));
     let op = |n: &str| {
         let [id] = th.ops_named(n) else {
             panic!("{n}: {:?}", th.ops_named(n))

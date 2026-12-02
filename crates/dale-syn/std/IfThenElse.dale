@@ -1,0 +1,10 @@
+// The standard library theory `IfThenElse`, reached from other files as `std::IfThenElse` (e.g.
+// `\use std::IfThenElse::*;`). Within the library, theories name each other by their bare names.
+
+\theory IfThenElse {
+  \use Prop::*;
+  
+  \operators {
+    \rigid ifThenElse<S>(Formula, S, S) -> S;
+  }
+}

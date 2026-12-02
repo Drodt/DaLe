@@ -1,14 +1,13 @@
-// A problem file: the theories come from `RustyDL.dale` (next to this file), the atoms from
-// a small theory of their own. Problems declare nothing; they only use theories.
-\module RustyDL;
+// A problem file: the theories come from the standard library (`std::`), the atoms from a
+// small theory of their own. Problems declare nothing; they only use theories.
 
 \theory Atoms {
-  \use RustyDL::Prop::*;
+  \use std::Prop::*;
   \predicates { p; q; r; }
 }
 
 \problem {
-  \use RustyDL::Prop::*;
+  \use std::Prop::*;
   \use Atoms::*;
   p, imp(p, q), imp(q, r) ==> and(q, r)
 }

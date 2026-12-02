@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! \problem {
-//!   \use RustyDL::FOL::*;
+//!   \use std::FOL::*;
 //!   \use Atoms::*;
 //!   p ==> all<int>(le(var(0), zero))
 //! }

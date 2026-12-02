@@ -1,0 +1,13 @@
+// The standard library theory `Bool`, reached from other files as `std::Bool` (e.g.
+// `\use std::Bool::*;`). Within the library, theories name each other by their bare names.
+
+\theory Bool {
+  \sorts {
+    bool;
+  }
+
+  \functions {
+    \rigid TRUE -> bool;
+    \rigid FALSE -> bool;
+  }
+}

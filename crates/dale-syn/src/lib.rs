@@ -575,11 +575,14 @@ mod tests {
     }
 
     #[test]
-    fn rustydl() {
-        use std::fs::read_to_string;
-
+    fn standard_library() {
+        // The library's files one after the other, in their order: one file of theories.
         let mut ctx = ParserCtx::new();
-        let input = read_to_string("examples/RustyDL.dale").unwrap();
+        let input: String = frontend::stdlib::THEORIES
+            .iter()
+            .map(|t| t.text)
+            .collect::<Vec<_>>()
+            .join("\n");
 
         let rusty = match dl_theory::FileParser::new().parse(&mut ctx, &input) {
             Ok(r) => r,

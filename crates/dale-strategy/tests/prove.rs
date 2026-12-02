@@ -1,4 +1,4 @@
-//! Proofs with the rules of `RustyDL.dale`, loaded through `dale-theory`, of problems given
+//! Proofs with the rules of `std::Prop`, loaded through `dale-theory`, of problems given
 //! as `\problem`s, searched by the best-first strategy.
 
 mod common;
@@ -150,7 +150,7 @@ fn example_problem_file() {
     assert!(prove_theory(&mut th, &costs, seq, &Config::default()).closed);
 }
 
-/// The theory's own costs ([`CompiledCosts`]): with `beta` at `top`, as `RustyDL.dale` says,
+/// The theory's own costs ([`CompiledCosts`]): with `beta` at `top`, as `std::Prop` says,
 /// only proofs without branching close; `replace_known_left` makes this one of them
 /// (`imp(p0, p1)` becomes `imp(true, p1)`, then `p1`).
 #[test]

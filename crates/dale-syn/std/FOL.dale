@@ -1,0 +1,24 @@
+// The standard library theory `FOL`, reached from other files as `std::FOL` (e.g.
+// `\use std::FOL::*;`). Within the library, theories name each other by their bare names.
+
+\theory FOL {
+  \use Prop::*;
+
+  \sorts {
+    \meta NUMBER;
+  }
+
+  \operators {
+    \rigid all<S>{S: 0}(Formula) -> Formula;
+    \rigid exists<S>{S: 0}(Formula) -> Formula;
+  }
+
+  \functions {
+    \rigid \boundVar var<S>(NUMBER) -> S;
+    \rigid subst<S>(S) -> S;
+  }
+
+  \predicates {
+    \rigid eq(Any, Any);
+  }
+}

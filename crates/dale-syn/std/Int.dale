@@ -1,0 +1,42 @@
+// The standard library theory `Int`, reached from other files as `std::Int` (e.g.
+// `\use std::Int::*;`). Within the library, theories name each other by their bare names.
+
+\theory Int {
+  \sorts {
+    numbers;
+    int;
+  }
+
+  \functions {
+    \rigid num -> numbers;
+    \rigid _0(numbers) -> numbers;
+    \rigid _1(numbers) -> numbers;
+    \rigid _2(numbers) -> numbers;
+    \rigid _3(numbers) -> numbers;
+    \rigid _4(numbers) -> numbers;
+    \rigid _5(numbers) -> numbers;
+    \rigid _6(numbers) -> numbers;
+    \rigid _7(numbers) -> numbers;
+    \rigid _8(numbers) -> numbers;
+    \rigid _9(numbers) -> numbers;
+    \rigid negLit(numbers) -> numbers;
+    
+    \rigid Z(numbers) -> int;
+
+    \rigid neg(int) -> int;
+    \rigid add(int, int) -> int;
+    \rigid sub(int, int) -> int;
+    \rigid mul(int, int) -> int;
+    \rigid div(int, int) -> int;
+    \rigid mod(int, int) -> int;
+    \rigid pow(int, int) -> int;
+    \rigid log(int, int) -> int;
+  }
+
+  \predicates {
+    \rigid leq(int, int);
+    \rigid lt(int, int);
+    \rigid geq(int, int);
+    \rigid gt(int, int);
+  }
+}

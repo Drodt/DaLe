@@ -1,5 +1,5 @@
 //! Benchmark of the best-first prover on propositional problems, with the rules of
-//! `RustyDL.dale` and the stand-in ruleset costs of the tests.
+//! `std::Prop` and the stand-in ruleset costs of the tests.
 //!
 //! Workloads (each one problem `==> f`):
 //! * `conj200`: the conjunction of 200 random formulas of depth 5 over 8 atoms, the problem of
@@ -123,7 +123,7 @@ fn dale_text(f: &F) -> String {
 fn dale_file(p: &Problem) -> String {
     let atoms: Vec<String> = (0..p.atoms).map(|i| format!("p{i};")).collect();
     format!(
-        "\\module RustyDL;\n\\theory Atoms {{\n  \\use RustyDL::Prop::*;\n  \\predicates {{ {} }}\n}}\n\\problem {{\n  \\use RustyDL::Prop::*;\n  \\use Atoms::*;\n  ==> {}\n}}\n",
+        "\\theory Atoms {{\n  \\use std::Prop::*;\n  \\predicates {{ {} }}\n}}\n\\problem {{\n  \\use std::Prop::*;\n  \\use Atoms::*;\n  ==> {}\n}}\n",
         atoms.join(" "),
         dale_text(&p.f)
     )
@@ -155,7 +155,7 @@ fn load(p: &Problem, compiled: bool) -> Theory {
         .unwrap_or_else(|e| panic!("{}: {e}", p.name))
 }
 
-/// The costs of `CompiledCosts` on these theories (`RustyDL.dale` with `beta` at 0), written
+/// The costs of `CompiledCosts` on these theories (`std::Prop` with `beta` at 0), written
 /// by hand: the table values, and `replace_known_*` as in the theory's `known_base`.
 struct NativeCosts {
     by_rule: Vec<Option<Cost>>,

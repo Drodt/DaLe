@@ -43,6 +43,8 @@ use crate::{
     resolve::resolve,
 };
 
+pub mod stdlib;
+
 // ----------------------------------------------------------------------------------------------
 // Source files
 // ----------------------------------------------------------------------------------------------
@@ -445,7 +447,8 @@ impl std::error::Error for Error {
 
 /// Parses, resolves, lowers and checks the `.dale` file at `path`, and the files of all the
 /// modules it declares with `\module Name;` (looked up as `Name.dale` in the directory of the
-/// file that declares them).
+/// file that declares them), with the theories of the standard library it names through `std::`
+/// (see [`stdlib`]).
 pub fn parse(path: impl AsRef<Path>) -> Result<Parsed, Error> {
     let path = path.as_ref();
     let text = fs::read_to_string(path).map_err(|source| Error::Io {
@@ -471,6 +474,7 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
     let raw = loader.parse_source(path, text);
     let raw = raw.map(|mut file| {
         loader.load_modules(&mut file.items, &dir);
+        loader.load_std(&mut file);
         file
     });
     let Loader {
@@ -713,14 +717,67 @@ mod tests {
         }
     }
 
+    fn theory_names(p: &Parsed) -> Vec<&str> {
+        p.map
+            .file
+            .theories()
+            .iter()
+            .map(|t| p.name(t.name.name))
+            .collect()
+    }
+
     #[test]
     fn parses_the_example_file() {
-        let p = parse("examples/RustyDL.dale").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(6, p.map.file.theories().len());
+        let p = parse("examples/PropProblem.dale").unwrap_or_else(|e| panic!("{e}"));
+        // `std::Prop` and nothing else of the library, in front of the file's own theories.
+        let names = theory_names(&p);
+        assert_eq!((3, &["Prop", "Atoms"][..]), (names.len(), &names[..2]));
         let first = p.map.file.theories()[0];
-        assert_eq!("Prop", p.name(first.name.name));
-        // Spans lead back to the text.
+        // Spans lead back to the text of the library file.
         assert_eq!("Prop", p.snippet(first.name.span));
+    }
+
+    #[test]
+    fn std_loads_what_is_named_and_what_that_uses() {
+        let p = text("\\theory T { \\use std::RFOL::*; }").unwrap_or_else(|e| panic!("{e}"));
+        let lib: Vec<_> = stdlib::THEORIES.iter().map(|t| t.name).collect();
+        assert_eq!([&lib[..], &["T"]].concat(), theory_names(&p));
+
+        let p = text("\\theory T { \\use std::FOL::*; }").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(vec!["Prop", "FOL", "T"], theory_names(&p));
+
+        // Without `std::`, nothing of the library.
+        let p = text("\\theory T { \\sorts { s; } }").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(vec!["T"], theory_names(&p));
+    }
+
+    #[test]
+    fn std_is_reachable_by_paths_and_from_nested_modules() {
+        let src = "\\module M {\n  \\theory T {\n    \\use std::Prop::and;\n    \\predicates { p; }\n    \\rules { r { \\find(std::Prop::or(p, p)) \\replacewith(and(p, p)) } }\n  }\n}\n";
+        let p = text(src).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(vec!["Prop", "T"], theory_names(&p));
+    }
+
+    #[test]
+    fn std_is_reserved() {
+        for src in [
+            "\\theory std { \\sorts { s; } }",
+            "\\module M { \\module std { } }",
+        ] {
+            let f = failure(src);
+            let d = f.errors().next().unwrap();
+            assert_eq!(Phase::Load, d.phase, "{src}");
+            assert!(d.message.contains("reserved"), "{}", d.message);
+            assert_eq!("std", f.sources.snippet(d.span.unwrap()));
+        }
+    }
+
+    #[test]
+    fn unknown_std_theories_are_resolve_errors() {
+        let f = failure("\\theory T { \\use std::Nope::*; }");
+        let d = f.errors().next().unwrap();
+        assert_eq!(Phase::Resolve, d.phase);
+        assert_eq!("Nope", f.sources.snippet(d.span.unwrap()));
     }
 
     #[test]
