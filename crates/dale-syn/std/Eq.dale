@@ -6,8 +6,7 @@
 // side `s` to the smaller side `t`.
 
 \theory Eq {
-  \use Prop::Any;
-  \use Prop::Formula;
+  \use Prop::{Any, Formula, concrete, true};
 
   \predicates {
     \rigid eq(Any, Any);
@@ -39,12 +38,36 @@
   }
 
   \rules {
+    eqClose {
+      \schemaVar t: Any;
+      \find(eq(t, t))
+      \replacewith(true) 
+      \rulesets(concrete)
+    }
+
     eq_symm {
       \schemaVar l: Any;
       \schemaVar r: Any;
       \find(eq(l, r))
       \replacewith(eq(r, l))
       \rulesets(order_terms)
+    }
+
+    applyEq {
+      \schemaVar s: Any;
+      \schemaVar t: Any;
+      \assumes(eq(s, t) ==>)
+      \find(s)
+      \replacewith(t)
+      \rulesets(apply_equations)
+    }
+
+    applyEqReverse {
+      \schemaVar s: Any;
+      \schemaVar t: Any;
+      \assumes(eq(s, t) ==>)
+      \find(t)
+      \replacewith(s)
     }
   }
 }
