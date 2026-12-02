@@ -6,6 +6,7 @@ use dale_theory::Theory;
 
 use super::*;
 use crate::candidate::Env;
+use crate::history::{FindAt, History, StepRecord};
 use crate::rebuild::all_candidates;
 
 #[path = "../../dale-theory/tests/common/mod.rs"]
@@ -60,7 +61,7 @@ fn rule_costs(th: &Theory, name: &str) -> Vec<String> {
         vec![0; seq.antecedent().len()],
         vec![0; seq.succedent().len()],
     ];
-    let mut out: Vec<String> = all_candidates(&env, &seq, &births)
+    let mut out: Vec<String> = all_candidates(&env, &seq, &births, &History::default())
         .iter()
         .map(|c| {
             let cost = model.cost(&CostCtx {
@@ -70,6 +71,7 @@ fn rule_costs(th: &Theory, name: &str) -> Vec<String> {
                 seq: &seq,
                 find: c.find.as_ref(),
                 bindings: &c.bindings,
+                hist: Some(&History::default()),
             });
             let at = match &c.find {
                 Some(p) => describe(th, &seq, p),
@@ -586,14 +588,14 @@ fn unsupported_builtins_make_rules_manual_with_a_message() {
             "probe { if term_smaller_than(find, find) { 1 } else { 0 } }",
             "`term_smaller_than`",
         ),
-        ("probe { count_occurrences(find) }", "`count_occurrences`"),
+        ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
-            "probe { guard no_duplicate_app; 0 }",
-            "the guard `no_duplicate_app`",
+            "probe { guard eq_no_duplicate_app; 0 }",
+            "the guard `eq_no_duplicate_app`",
         ),
         (
-            "probe { sum(x in sequent_formulas(): 1) }",
-            "`sequent_formulas`",
+            "probe { sum(x in relevant_formulas(find): 1) }",
+            "`relevant_formulas`",
         ),
     ] {
         let th = probe_theory(
@@ -663,7 +665,7 @@ fn replace_known_costs() {
         age_weight: 0,
     };
     let births = [vec![0; 1], vec![0; 2]];
-    let mut got: Vec<String> = all_candidates(&env, &seq, &births)
+    let mut got: Vec<String> = all_candidates(&env, &seq, &births, &History::default())
         .iter()
         .map(|c| {
             let cost = m.cost(&CostCtx {
@@ -673,6 +675,7 @@ fn replace_known_costs() {
                 seq: &seq,
                 find: c.find.as_ref(),
                 bindings: &c.bindings,
+                hist: Some(&History::default()),
             });
             format!("{} = {cost}", describe(&th, &seq, c.find.as_ref().unwrap()))
         })
@@ -729,4 +732,112 @@ fn cut_direct_costs() {
             "S1[] and(not(p0), or(p1, p2)) = top",
         ]
     );
+}
+
+#[test]
+fn sequent_builtins() {
+    let rule = "\\schemaVar b: Formula; \\find(b) \\replacewith(b)";
+    let seq = "p0, and(p0, p1) ==> p0, p2";
+    let th = probe_theory("", "probe { count_occurrences(find) }", rule, "probe", seq);
+    assert!(CompiledCosts::new(&th).is_volatile(th.rule_named("probeRule").unwrap()));
+    assert_eq!(
+        costs_of(&th),
+        [
+            "A0[] p0 = 3",
+            "A1[0] p0 = 3",
+            "A1[1] p1 = 1",
+            "A1[] and(p0, p1) = 1",
+            "S0[] p0 = 3",
+            "S1[] p2 = 1"
+        ]
+    );
+    // the generators: 2 antecedent formulas, 2 succedent ones, 4 in all; atoms of the sequent
+    let sums = "probe { 1000 * sum(f in antec_formulas(): 1) + 100 * sum(f in succ_formulas(): 1) \
+                + 10 * sum(f in sequent_formulas(): 1) \
+                + sum(f in sequent_formulas(): if is_atom(f, not, and, or, imp, equiv) { 1 } else { 0 }) }";
+    let th = probe_theory("", sums, rule, "probe", seq);
+    assert!(
+        costs_of(&th).iter().all(|c| c.ends_with("= 2243")),
+        "{:?}",
+        costs_of(&th)
+    );
+    // a candidate-only cost is not volatile
+    let th = probe_theory(
+        "",
+        "probe { count_max_d_path(not, and, or, imp, equiv) }",
+        rule,
+        "probe",
+        seq,
+    );
+    assert!(!CompiledCosts::new(&th).is_volatile(th.rule_named("probeRule").unwrap()));
+}
+
+/// The guards against a history in which the candidate at `A0` (the formula `p0`) was applied.
+#[test]
+fn history_guards() {
+    let rule = "\\schemaVar b: Formula; \\find(b) \\replacewith(b)";
+    let seq: &str = "p0, and(p0, p1) ==> p0";
+    for (guard, want) in [
+        // the same find only
+        (
+            "no_duplicate_app",
+            ["A0[] p0 = top", "A1[0] p0 = 1", "S0[] p0 = 1"],
+        ),
+        // the same instantiation (`b` is `p0`) anywhere
+        (
+            "no_duplicate_app_mod_pos",
+            ["A0[] p0 = top", "A1[0] p0 = top", "S0[] p0 = top"],
+        ),
+    ] {
+        let th = probe_theory(
+            "",
+            &format!("probe {{ guard {guard}; 1 }}"),
+            rule,
+            "probe",
+            seq,
+        );
+        let m = CompiledCosts::new(&th);
+        let r = th.rule_named("probeRule").unwrap();
+        assert!(m.is_volatile(r) && m.needs_history());
+        let s: Sequent = th.problem.clone().unwrap();
+        let all = All(r);
+        let index = RuleIndex::build_filtered(&th.pool, &th.rules, |x| x == r);
+        let env = Env {
+            pool: &th.pool,
+            rules: &th.rules,
+            index: &index,
+            costs: &all,
+            age_weight: 0,
+        };
+        let births = [vec![0; 2], vec![0; 1]];
+        let cands = all_candidates(&env, &s, &births, &History::default());
+        let first = cands
+            .iter()
+            .find(|c| describe(&th, &s, c.find.as_ref().unwrap()) == "A0[] p0")
+            .unwrap();
+        let rule = &th.rules[r as usize];
+        let hist = History::default().with(StepRecord {
+            rule: r,
+            find: FindAt::of(rule, &s, first.find.as_ref(), &first.bindings),
+            inst: first.bindings.instantiation(),
+        });
+        let mut got: Vec<String> = cands
+            .iter()
+            .filter(|c| describe(&th, &s, c.find.as_ref().unwrap()).ends_with(" p0"))
+            .map(|c| {
+                let cost = m.cost(&CostCtx {
+                    pool: &th.pool,
+                    rule_id: r,
+                    rule,
+                    seq: &s,
+                    find: c.find.as_ref(),
+                    bindings: &c.bindings,
+                    hist: Some(&hist),
+                });
+                format!("{} = {cost}", describe(&th, &s, c.find.as_ref().unwrap()))
+            })
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "{guard}");
+    }
 }

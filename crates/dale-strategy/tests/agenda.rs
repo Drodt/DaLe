@@ -207,3 +207,28 @@ fn random_sequents_compiled_costs() {
     }
     assert!(closed > 10 && closed < 110, "{closed} of 120 closed");
 }
+
+/// Costs that read the rest of the sequent or the history ([`VOLATILE`], computed again on every
+/// goal): the agendas give the same proofs as from scratch.
+#[test]
+fn random_sequents_volatile_costs() {
+    for extra in VOLATILE {
+        let th = prop_problem_with(extra, "==> p0");
+        let m = CompiledCosts::new(&th);
+        assert!(m.diags().is_empty(), "{:?}", m.diags());
+        let volatile = (0..th.rules.len() as RuleId)
+            .filter(|&r| m.is_volatile(r))
+            .count();
+        assert!(volatile > 0, "{extra}");
+        let mut r = Rng(0x0F0F_1E1E_2D2D_3C3C);
+        let mut closed = 0;
+        for _ in 0..120 {
+            let seq = random_sequent(&mut r);
+            closed += same_proof_with(extra, &seq, CompiledCosts::new, 1).closed as u32;
+        }
+        assert!(
+            closed > 10 && closed < 110,
+            "{extra}: {closed} of 120 closed"
+        );
+    }
+}

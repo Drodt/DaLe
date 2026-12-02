@@ -11,6 +11,7 @@ use crate::agenda::Agenda;
 use crate::cache::MatchCache;
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::CostModel;
+use crate::history::{FindAt, History, StepRecord};
 use crate::rebuild;
 
 /// Settings of a proof search.
@@ -79,13 +80,16 @@ impl Outcome {
 pub(crate) struct Goal {
     pub node: NodeId,
     pub state: State,
+    /// The rule applications on the goal's branch, if the cost model needs them.
+    pub hist: History,
 }
 
 pub(crate) enum State {
     /// The depth at which each formula entered the sequent (per side and position); the
     /// candidates are computed when the goal is worked on.
     Births([Vec<u32>; 2]),
-    Agenda(Agenda),
+    /// Boxed: an agenda is much larger than the births, and goals are moved around.
+    Agenda(Box<Agenda>),
 }
 
 /// Searches a proof of `root` with the rules of `th` (the theory's pool is used for new terms; with
@@ -134,6 +138,7 @@ pub fn prove<C: CostModel + Sync>(
     let mut stack = vec![Goal {
         node: tree.root(),
         state,
+        hist: History::default(),
     }];
     let (mut steps, mut stuck, mut out_of_steps) = (0, Vec::new(), false);
     while let Some(g) = stack.pop() {
@@ -189,7 +194,7 @@ impl<C: CostModel> Shared<'_, C> {
         root: &Sequent,
     ) -> State {
         if self.cfg.incremental {
-            State::Agenda(Agenda::for_goal(&self.env(pool), cache, root))
+            State::Agenda(Box::new(Agenda::for_goal(&self.env(pool), cache, root)))
         } else {
             State::Births([
                 vec![0; root.antecedent().len()],
@@ -213,12 +218,14 @@ impl<C: CostModel> Shared<'_, C> {
         let best = {
             let env = self.env(pool);
             match &mut g.state {
-                State::Births(births) => rebuild::best(rebuild::all_candidates(&env, &seq, births)),
+                State::Births(births) => {
+                    rebuild::best(rebuild::all_candidates(&env, &seq, births, &g.hist))
+                }
                 State::Agenda(ag) => {
                     if self.cfg.check_agendas {
-                        check_agenda(&env, ag, &seq);
+                        check_agenda(&env, ag, &seq, &g.hist);
                     }
-                    ag.best(&seq)
+                    ag.best(&env, &seq, &g.hist)
                 }
             }
         }?;
@@ -235,6 +242,15 @@ impl<C: CostModel> Shared<'_, C> {
         // a match of a checked rule always applies; anything else is a bug in a lower layer
         .unwrap_or_else(|e| panic!("applying rule {} failed: {e:?}", best.rule));
         let depth = depth0 + tree.node(g.node).depth() + 1;
+        let hist = if self.costs.needs_history() {
+            g.hist.with(StepRecord {
+                rule: best.rule,
+                find: FindAt::of(rule, &seq, best.find.as_ref(), &best.bindings),
+                inst: best.bindings.instantiation(),
+            })
+        } else {
+            History::default()
+        };
         let n = applied.branches.len();
         let mut kid_states = Vec::with_capacity(n);
         {
@@ -256,7 +272,7 @@ impl<C: CostModel> Shared<'_, C> {
                         State::Births(child_births(&seq, &bs, &b.sequent, new, depth))
                     }
                     State::Agenda(a) => {
-                        State::Agenda(a.child(&env, cache, &seq, &b.sequent, new, depth))
+                        State::Agenda(Box::new(a.child(&env, cache, &seq, &b.sequent, new, depth)))
                     }
                 });
             }
@@ -268,7 +284,11 @@ impl<C: CostModel> Shared<'_, C> {
         Some(
             kids.into_iter()
                 .zip(kid_states)
-                .map(|(node, state)| Goal { node, state })
+                .map(|(node, state)| Goal {
+                    node,
+                    state,
+                    hist: hist.clone(),
+                })
                 .collect(),
         )
     }
@@ -276,7 +296,7 @@ impl<C: CostModel> Shared<'_, C> {
 
 /// Panics unless `ag` holds exactly the candidates computed from scratch, with the same costs
 /// and keys.
-fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent) {
+fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent, hist: &History) {
     let summary = |c: &Candidate| {
         (
             c.rule,
@@ -287,8 +307,8 @@ fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent) {
             c.key,
         )
     };
-    let mut got = ag.candidates(seq);
-    let mut want = rebuild::all_candidates(env, seq, &ag.births());
+    let mut got = ag.candidates(env, seq, hist);
+    let mut want = rebuild::all_candidates(env, seq, &ag.births(), hist);
     got.sort_by(|a, b| a.cmp_key(b));
     want.sort_by(|a, b| a.cmp_key(b));
     let got: Vec<_> = got.iter().map(summary).collect();

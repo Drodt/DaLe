@@ -15,9 +15,12 @@
 //! own pool and goals, handing goals over on request (see the `parallel` module). The proof is
 //! the one of the sequential prover, node for node, for any number of workers.
 //!
-//! Still to come, in the order of the design:
-//! * TODO (step 5): costs that depend on the sequent or the proof history, recomputed when such
-//!   a candidate is chosen (see the `agenda` module);
+//! Costs that read the rest of the sequent or the proof history (the `sequent` and `history`
+//! stages; [`CostModel::is_volatile`]) are computed again on every goal before it chooses (step
+//! 5), so the candidate applied is always the one with the least cost in the goal as it is. Each
+//! goal carries its branch's [`History`] if the cost model needs it.
+//!
+//! Still to come:
 //! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
 //!   them.
 //!
@@ -62,6 +65,7 @@ mod compiled;
 mod cost;
 mod eval;
 mod hash;
+mod history;
 mod parallel;
 mod prover;
 mod rebuild;
@@ -70,4 +74,5 @@ pub use agenda::Agenda;
 pub use candidate::Candidate;
 pub use compiled::CompiledCosts;
 pub use cost::{Cost, CostCtx, CostModel, RulesetCosts};
+pub use history::{FindAt, History, StepRecord};
 pub use prover::{Config, Outcome, prove, prove_theory};

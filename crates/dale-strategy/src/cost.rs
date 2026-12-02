@@ -6,6 +6,8 @@ use std::ops::Add;
 use dale_logic::{Bindings, PosInOccurrence, Rule, RuleId, Sequent, TermPool};
 use dale_theory::Theory;
 
+use crate::history::History;
+
 /// The cost of a rule application: smaller is preferred. [`Cost::TOP`] is infinite: such an
 /// application is never chosen. Addition saturates and `TOP` absorbs everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,22 +54,39 @@ pub struct CostCtx<'a> {
     /// formulas are in [`Bindings::matched`]).
     pub find: Option<&'a PosInOccurrence>,
     pub bindings: &'a Bindings,
+    /// The goal's branch: given for [volatile](CostModel::is_volatile) rules (empty unless the
+    /// model [needs it](CostModel::needs_history)), `None` for the others.
+    pub hist: Option<&'a History>,
 }
 
 /// Assigns costs to candidates.
 ///
-/// A candidate's cost is computed once, when the candidate is found, and kept while its formulas
-/// stay in the goal (see [`Agenda`](crate::Agenda)). So a cost may depend on the rule, the
-/// bindings, the formulas the candidate uses and the position of the find in its formula (the
-/// `taclet`, `app` and `formula` stages of the cost language), but not on other formulas, on
-/// where the formulas are in the sequent, or on the proof history. TODO (step 5): support such
-/// costs by recomputing them when the candidate is chosen.
+/// The cost of a candidate of a rule that is not [volatile](Self::is_volatile) is computed once,
+/// when the candidate is found, and kept while its formulas stay in the goal (see
+/// [`Agenda`](crate::Agenda)). Such a cost may depend on the rule, the bindings, the formulas
+/// the candidate uses and the position of the find in its formula (the `taclet`, `app` and
+/// `formula` stages of the cost language), but not on other formulas, on where the formulas are
+/// in the sequent, or on the proof history. The cost of a candidate of a volatile rule may: it
+/// is computed again on every goal, before the goal chooses (the `sequent` and `history`
+/// stages).
 pub trait CostModel {
     /// Whether the strategy considers `rule` at all. Rules that are not are never matched.
     fn is_automatic(&self, rule: RuleId) -> bool;
 
     /// The cost of a candidate of an automatic rule.
     fn cost(&self, cx: &CostCtx<'_>) -> Cost;
+
+    /// Whether the cost of `rule`'s candidates reads the rest of the sequent or the history, so
+    /// that it has to be computed on every goal.
+    fn is_volatile(&self, _rule: RuleId) -> bool {
+        false
+    }
+
+    /// Whether some cost reads the [`History`] ([`CostCtx::hist`]); if not, the prover does not
+    /// keep it.
+    fn needs_history(&self) -> bool {
+        false
+    }
 }
 
 /// A fixed cost per ruleset: the cost of a rule is the sum of the costs of its rulesets. A rule

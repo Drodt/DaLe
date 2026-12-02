@@ -33,6 +33,7 @@ use dale_logic::{FrozenPool, NodeId, ProofTree, Sequent, TermPool, ViewId};
 use crate::cache::MatchCache;
 use crate::cost::CostModel;
 use crate::hash::{FxMap, FxSet};
+use crate::history::History;
 use crate::prover::{Goal, Outcome, Shared, State};
 
 /// An open goal handed to a worker.
@@ -43,6 +44,7 @@ struct Task {
     /// The depth of the goal in the whole proof.
     depth: u32,
     state: State,
+    hist: History,
     /// The pool to work in: a fork of the pool of the worker that handed the goal over.
     pool: TermPool,
 }
@@ -153,6 +155,7 @@ pub(crate) fn prove<C: CostModel + Sync>(
         seq: root,
         depth: 0,
         state,
+        hist: History::default(),
         pool: first,
     };
     let hub = Hub {
@@ -206,6 +209,7 @@ fn run<C: CostModel>(
         seq,
         depth,
         state,
+        hist,
         mut pool,
     } = task;
     // the indices of the cache may mean other terms in this pool
@@ -214,6 +218,7 @@ fn run<C: CostModel>(
     let mut stack = VecDeque::from([Goal {
         node: tree.root(),
         state,
+        hist,
     }]);
     let (mut given, mut stuck) = (FxMap::default(), FxSet::default());
     let cfg = sh.cfg;
@@ -247,6 +252,7 @@ fn run<C: CostModel>(
                     seq: tree.sequent(g.node).clone(),
                     depth: depth + tree.node(g.node).depth(),
                     state: g.state,
+                    hist: g.hist,
                     pool: pool.fork(),
                 }
             });

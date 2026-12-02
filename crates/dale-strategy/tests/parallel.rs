@@ -171,6 +171,25 @@ fn compiled_costs_and_modes() {
     }
 }
 
+/// Costs that read the sequent or the history (see the agenda tests): the same proofs with 2 and
+/// 8 workers, from scratch and with agendas.
+#[test]
+fn volatile_costs() {
+    let mut r = Rng(0x0F0F_1E1E_2D2D_3C3C);
+    for (i, extra) in VOLATILE.iter().enumerate() {
+        for k in 0..20 {
+            let seq = random_sequent(&mut r, 5, 4);
+            let base = Config {
+                max_steps: 200_000,
+                incremental: k % 2 == 0,
+                check_agendas: i == 0 && k % 4 == 0,
+                ..Config::default()
+            };
+            same_proof_in_parallel(extra, &seq, CompiledCosts::new, &base, &[2, 8]);
+        }
+    }
+}
+
 /// A search that stops early still gives a consistent outcome: stopped at a stuck goal, or out
 /// of steps.
 #[test]

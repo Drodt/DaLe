@@ -23,6 +23,7 @@ use dale_syn::ir::BinOp;
 use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
+use crate::history::FindAt;
 
 /// A value of the cost language.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +84,14 @@ pub(crate) enum B {
     PurePosDPath,
     /// `allowed_cut_position(not, and, or, imp)`.
     AllowedCutPosition,
+    /// `count_occurrences(t)`: how often `t` occurs as a subterm in the formulas of the sequent
+    /// (`sequent` stage).
+    CountOccurrences,
+    /// The guard `no_duplicate_app` passes: the rule was not applied on the branch with the
+    /// same instantiation at the same find (`history` stage).
+    NotApplied,
+    /// The guard `no_duplicate_app_mod_pos` passes: the same, at any find.
+    NotAppliedModPos,
 }
 
 /// The generators of `sum`, `any` and `all`.
@@ -95,6 +104,18 @@ pub(crate) enum Gen {
     /// `cut_positions(not, and, or, imp)`: the subformulas of the find formula reachable through
     /// the branching connectives only (see [`cut_positions`]), the formula itself first.
     CutPositions(CutConns),
+    /// `sequent_formulas()`: the formulas of the sequent, antecedent first (`sequent` stage).
+    SequentFormulas,
+    /// `antec_formulas()`, `succ_formulas()`: those of one side.
+    AntecFormulas,
+    SuccFormulas,
+}
+
+/// What an expression reads beyond the candidate.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Reads {
+    pub sequent: bool,
+    pub history: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +157,44 @@ impl CExpr {
         match self {
             CExpr::Lit(v) => Some(*v),
             _ => None,
+        }
+    }
+
+    /// Whether `self` reads the rest of the sequent or the history.
+    pub(crate) fn reads(&self) -> Reads {
+        let mut r = Reads::default();
+        self.walk(&mut |e| match e {
+            CExpr::Call(B::CountOccurrences, _) => r.sequent = true,
+            CExpr::Call(B::NotApplied | B::NotAppliedModPos, _) => r.history = true,
+            CExpr::Fold {
+                generator: Gen::SequentFormulas | Gen::AntecFormulas | Gen::SuccFormulas,
+                ..
+            } => r.sequent = true,
+            _ => {}
+        });
+        r
+    }
+
+    /// Calls `f` on `self` and every subexpression.
+    fn walk(&self, f: &mut impl FnMut(&CExpr)) {
+        f(self);
+        match self {
+            CExpr::Lit(_) | CExpr::Local(_) | CExpr::Sv(_) | CExpr::Unsupported(_) => {}
+            CExpr::Call(_, args) => args.iter().for_each(|a| a.walk(f)),
+            CExpr::Neg(x) | CExpr::Not(x) => x.walk(f),
+            CExpr::Bin(_, a, b) | CExpr::Let(_, a, b) => {
+                a.walk(f);
+                b.walk(f);
+            }
+            CExpr::If(c, a, b) => {
+                c.walk(f);
+                a.walk(f);
+                b.walk(f);
+            }
+            CExpr::Fold { arg, body, .. } => {
+                arg.walk(f);
+                body.walk(f);
+            }
         }
     }
 
@@ -743,6 +802,9 @@ impl<'a, 'c> Ev<'a, 'c> {
                 (Some(f), Some(s)) => cut_positions(self.pool(), &c, f, s == Side::Antecedent),
                 _ => return Val::Err,
             },
+            Gen::SequentFormulas => self.cx.seq.iter().map(|(_, f)| f).collect(),
+            Gen::AntecFormulas => self.cx.seq.antecedent().iter().copied().collect(),
+            Gen::SuccFormulas => self.cx.seq.succedent().iter().copied().collect(),
         };
         let mut sum = Cost::ZERO;
         for t in items {
@@ -914,6 +976,25 @@ impl<'a, 'c> Ev<'a, 'c> {
                 }
                 Val::Bool(true)
             }
+            B::CountOccurrences => match term(0) {
+                Some(t) => Val::Int(
+                    self.cx
+                        .seq
+                        .iter()
+                        .map(|(_, f)| occurrences(pool, f, t))
+                        .sum::<u64>() as i64,
+                ),
+                None => Val::Err,
+            },
+            B::NotApplied | B::NotAppliedModPos => {
+                let cx = self.cx;
+                let Some(hist) = cx.hist else {
+                    return Val::Err;
+                };
+                let at =
+                    (b == B::NotApplied).then(|| FindAt::of(cx.rule, cx.seq, cx.find, cx.bindings));
+                Val::Bool(!hist.applied(cx.rule_id, cx.bindings, at.as_ref()))
+            }
         }
     }
 
@@ -930,6 +1011,22 @@ impl<'a, 'c> Ev<'a, 'c> {
             _ => true,
         }))
     }
+}
+
+/// How often `t` occurs in `f` (as `f` itself or below it). Hash-consing makes subterms shared,
+/// so a subterm is counted once per occurrence, not once per term.
+fn occurrences(pool: &TermPool, f: TermIdx, t: TermIdx) -> u64 {
+    let mut n = 0;
+    let mut todo: SmallVec<[TermIdx; 16]> = SmallVec::from_slice(&[f]);
+    while let Some(u) = todo.pop() {
+        if u == t {
+            n += 1;
+            // a term does not contain itself strictly
+            continue;
+        }
+        todo.extend_from_slice(pool.subs_of(u));
+    }
+    n
 }
 
 /// The operators among `vs`, if all of them are operators.

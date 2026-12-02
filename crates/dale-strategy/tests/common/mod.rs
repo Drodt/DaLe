@@ -18,6 +18,17 @@ pub const TABLE: [(&str, Cost); 4] = [
     ("beta", Cost(0)),
 ];
 
+/// Ruleset changes (theory text) that make costs read the rest of the sequent or the history:
+/// volatile costs, computed again on every goal.
+pub const VOLATILE: [&str; 3] = [
+    // the more often the find term occurs in the sequent, the later
+    "\\rulesets { override beta { 0 } override alpha { -7000 + 100 * count_occurrences(find) } }",
+    // the more formulas in the antecedent, the less attractive branching is
+    "\\rulesets { override beta { sum(f in antec_formulas(): 50) + sum(f in succ_formulas(): if is_atom(f, not, and, or, imp, equiv) { 10 } else { 0 }) } }",
+    // a history guard
+    "\\rulesets { override beta { guard no_duplicate_app; sum(f in sequent_formulas(): 1) } override concrete { guard no_duplicate_app_mod_pos; -11000 } }",
+];
+
 // ---------------------------------------------------------------- random formulas
 
 /// xorshift64*.

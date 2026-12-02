@@ -12,14 +12,17 @@ use dale_logic::{
 
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
+use crate::history::History;
 
-/// Every match of an automatic rule in `seq` whose cost is not [`Cost::TOP`], each once. `births`
+/// Every match of an automatic rule in `seq` whose cost is not [`Cost::TOP`], each once; `hist` is
+/// the goal's history, for volatile costs. `births`
 /// gives, per side (`[antecedent, succedent]`) and position, the depth at which the formula entered
 /// the sequent.
 pub(crate) fn all_candidates<C: CostModel>(
     env: &Env<'_, C>,
     seq: &Sequent,
     births: &[Vec<u32>; 2],
+    hist: &History,
 ) -> Vec<Candidate> {
     let mut ag: Vec<Candidate> = Vec::new();
     let mut bs: Vec<Option<Bindings>> = vec![None; env.rules.len()];
@@ -35,6 +38,7 @@ pub(crate) fn all_candidates<C: CostModel>(
                 seq,
                 find: find.as_ref(),
                 bindings: b,
+                hist: env.costs.is_volatile(rule).then_some(hist),
             });
             if cost.is_top() {
                 return;

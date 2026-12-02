@@ -20,19 +20,27 @@
 //! `different_assumes_and_find`, `different_replacewith_and_find`, `find_depth`,
 //! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
 //! `is_literal`, `has_op`, `scale`, `min`, `max`, `abs`, `directly_below_op_at_idx`,
-//! `not_below_quantifier`, `below_binder`, `count_max_d_path`, and `sum` / `any` / `all` over
-//! `sub_terms(t)` and `super_terms(find)`.
+//! `not_below_quantifier`, `below_binder`, `count_max_d_path`, `count_pos_d_path`,
+//! `pure_pos_d_path`, `allowed_cut_position`, and `sum` / `any` / `all` over `sub_terms(t)`,
+//! `super_terms(find)` and `cut_positions(not, and, or, imp)`.
+//!
+//! Of the `sequent` and `history` stages (step 5): `count_occurrences(t)` (how often `t` occurs
+//! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
+//! `succ_formulas()`, and the guards `no_duplicate_app` (veto if the rule was applied on the
+//! branch with the same instantiation at the same find) and `no_duplicate_app_mod_pos` (the
+//! same, at any find). A rule whose cost needs one of them is *volatile*
+//! ([`CostModel::is_volatile`]): its cost is computed on every goal.
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the term
 //! orders (`term_smaller_than`, ...), `is_polynomial`, `find_rightish`, `no_self_application`,
-//! `is_below`, `prefix_restriction`, `count_pos_d_path`, `pure_pos_d_path`, the `sequent` and
-//! `history` stages, and guards (`no_duplicate_app`, ...).
+//! `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
+//! `branch_mult_count`, `relevant_formulas` and the guard `eq_no_duplicate_app`.
 //!
-//! TODO (step 5 of the strategy design): the `sequent` and `history` builtins and the guards;
-//! they need costs that are recomputed when a candidate is chosen.
-//! TODO: the term orders and `count_pos_d_path` / `pure_pos_d_path`, once a theory needs them
-//! (KeY: `TermSmallerThanFeature`, `AbstractBetaFeature`).
+//! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`,
+//! `relevant_formulas` and `eq_no_duplicate_app` need a definition first (and the first two a
+//! way to name rules or rulesets in a cost expression, which the resolver does not have).
+//! TODO: the term orders, once a theory needs them (KeY: `TermSmallerThanFeature`).
 
 use std::collections::HashMap;
 
@@ -54,8 +62,13 @@ enum RuleCost {
     Manual,
     /// The same cost for every candidate.
     Const(Cost),
-    /// Evaluated per candidate; `slots` locals.
-    Expr { expr: CExpr, slots: u32 },
+    /// Evaluated per candidate; `slots` locals. `volatile`: it reads the rest of the sequent or
+    /// the history, so it is evaluated on every goal.
+    Expr {
+        expr: CExpr,
+        slots: u32,
+        volatile: bool,
+    },
 }
 
 /// The cost model given by the theory's own `\rulesets` and `\costs` (see the module docs).
@@ -63,16 +76,23 @@ enum RuleCost {
 pub struct CompiledCosts {
     rules: Vec<RuleCost>,
     diags: Vec<Diag>,
+    /// Some cost reads the history.
+    history: bool,
 }
 
 impl CompiledCosts {
     /// Compiles the costs of every rule of `th`.
     pub fn new(th: &Theory) -> Self {
         let mut c = Compiler::new(th);
-        let rules = (0..th.rules.len()).map(|r| c.rule(r)).collect();
+        let rules: Vec<RuleCost> = (0..th.rules.len()).map(|r| c.rule(r)).collect();
+        let history = rules.iter().any(|r| match r {
+            RuleCost::Expr { expr, .. } => expr.reads().history,
+            _ => false,
+        });
         CompiledCosts {
             rules,
             diags: c.diags,
+            history,
         }
     }
 
@@ -99,11 +119,22 @@ impl CostModel for CompiledCosts {
         match &self.rules[cx.rule_id as usize] {
             RuleCost::Manual => Cost::TOP,
             RuleCost::Const(c) => *c,
-            RuleCost::Expr { expr, slots } => {
+            RuleCost::Expr { expr, slots, .. } => {
                 let v = Ev::new(cx, *slots).eval(expr);
                 eval::to_cost(v).unwrap_or(Cost::TOP)
             }
         }
+    }
+
+    fn is_volatile(&self, rule: RuleId) -> bool {
+        matches!(
+            self.rules.get(rule as usize),
+            Some(RuleCost::Expr { volatile: true, .. })
+        )
+    }
+
+    fn needs_history(&self) -> bool {
+        self.history
     }
 }
 
@@ -236,10 +267,14 @@ impl<'t> Compiler<'t> {
                     RuleCost::Manual
                 }
             },
-            None => RuleCost::Expr {
-                expr: total,
-                slots: self.slots,
-            },
+            None => {
+                let r = total.reads();
+                RuleCost::Expr {
+                    volatile: r.sequent || r.history,
+                    expr: total,
+                    slots: self.slots,
+                }
+            }
         }
     }
 
@@ -267,13 +302,22 @@ impl<'t> Compiler<'t> {
         let args: Vec<CExpr> = x.args.iter().map(|a| self.expr(a)).collect();
         let mut sum: Option<CExpr> = None;
         for d in chain {
-            let mut e = if let Some(g) = d.guards.first() {
+            let params: Vec<DefId> = d.params.iter().map(|p| p.id).collect();
+            let mut e = self.with_params(&params, args.clone(), |c| c.expr(d.body));
+            // a guard vetoes: the cost is `top` unless it passes
+            for g in d.guards.iter().rev() {
                 let n = g.segments.last().map_or("?", |s| self.name(s.ident.name));
-                CExpr::Unsupported(format!("the guard `{n}`"))
-            } else {
-                let params: Vec<DefId> = d.params.iter().map(|p| p.id).collect();
-                self.with_params(&params, args.clone(), |c| c.expr(d.body))
-            };
+                let pass = match n {
+                    "no_duplicate_app" => CExpr::Call(B::NotApplied, Box::new([])),
+                    "no_duplicate_app_mod_pos" => CExpr::Call(B::NotAppliedModPos, Box::new([])),
+                    n => CExpr::Unsupported(format!("the guard `{n}`")),
+                };
+                e = CExpr::If(
+                    Box::new(pass),
+                    Box::new(e),
+                    Box::new(CExpr::Lit(Val::Cost(Cost::TOP))),
+                );
+            }
             if let Some(s) = sum.take() {
                 e = self.bin(BinOp::Add, s, e);
             }
@@ -511,10 +555,14 @@ impl<'t> Compiler<'t> {
         } else {
             let garg = match gargs {
                 [CallArg::Expr(e)] => self.expr(e),
-                [] => CExpr::Lit(Val::Err),
+                // the generators of the sequent's formulas take no argument
+                [] => CExpr::Lit(Val::Bool(true)),
                 _ => return CExpr::Lit(Val::Err),
             };
             let generator = match gname {
+                "sequent_formulas" => Gen::SequentFormulas,
+                "antec_formulas" => Gen::AntecFormulas,
+                "succ_formulas" => Gen::SuccFormulas,
                 "sub_terms" => Gen::SubTerms,
                 "super_terms" if matches!(garg, CExpr::Call(B::Find, _)) => Gen::SuperTerms,
                 "super_terms" => {
@@ -625,6 +673,7 @@ impl<'t> Compiler<'t> {
             "count_max_d_path" => call(B::CountMaxDPath, args),
             "count_pos_d_path" => call(B::CountPosDPath, args),
             "pure_pos_d_path" => call(B::PurePosDPath, args),
+            "count_occurrences" => call(B::CountOccurrences, args),
             "allowed_cut_position" if seq_find => lit(Val::Bool(true)),
             "allowed_cut_position" => call(B::AllowedCutPosition, args),
             "contains" => call(B::Contains, args),

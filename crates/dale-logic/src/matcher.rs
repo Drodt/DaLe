@@ -174,6 +174,18 @@ impl Bindings {
             slots: self.slots.iter().copied().collect(),
         }
     }
+
+    /// Whether the current bindings are `inst` (what [`instantiation`](Self::instantiation)
+    /// would return), without copying them out.
+    pub fn is_instantiation(&self, inst: &Instantiation) -> bool {
+        self.svs.len() == inst.svs.len()
+            && self.slots[..] == inst.slots[..]
+            && self
+                .svs
+                .iter()
+                .zip(&inst.svs)
+                .all(|(a, b)| a.map(|(t, _)| t) == *b)
+    }
 }
 
 /// `s == lift(t, k)` for the free variables of `t` (those at or above `cutoff` while descending

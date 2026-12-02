@@ -53,9 +53,14 @@
 //! [`CompiledCosts`](crate::CompiledCosts), which supports the `taclet`, `app` and `formula`
 //! stages).
 //!
-//! TODO (step 5 of the design): costs that read the rest of the sequent or the proof history
-//! (the `sequent` and `history` stages of the `\rulesets` expressions) must be computed again
-//! when such a candidate reaches the top, and put back if it got worse.
+//! Costs that read the rest of the sequent or the proof history (the `sequent` and `history`
+//! stages of the `\rulesets` expressions; [`CostModel::is_volatile`]) are not: the candidates
+//! of such rules are kept apart from the heap, and their costs are computed on every goal,
+//! before it chooses ([`Agenda::best`]). The choice is the least current cost, the same as from
+//! scratch.
+//!
+//! TODO: recompute only the volatile candidates whose inputs changed, if theories with many of
+//! them make this slow.
 //!
 //! [`rebuild::all_candidates`]: crate::rebuild::all_candidates
 
@@ -75,6 +80,7 @@ use crate::cache::{MatchCache, req_bit};
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
 use crate::hash::{FxMap, FxSet};
+use crate::history::History;
 
 type Formula = (Side, TermIdx);
 
@@ -103,9 +109,12 @@ struct Cand {
     matched: SmallVec<[Formula; 2]>,
     /// The positions in [`Bindings::matched`] are those of the goal the candidate was found in.
     bindings: Arc<Bindings>,
+    /// The cost, if the rule is not volatile ([`CostModel::is_volatile`]); otherwise it is
+    /// computed on every goal, and this is 0.
     cost: Cost,
     birth: u32,
     key: Cost,
+    volatile: bool,
     find_place: Option<Place>,
     matched_places: SmallVec<[Place; 2]>,
 }
@@ -183,8 +192,11 @@ pub struct Agenda {
     meta: [Vec<Meta>; 2],
     /// By id; `None` once dropped.
     cands: Vec<Option<Arc<Cand>>>,
-    /// The candidates, least on top; dropped ones are skipped when they reach the top.
+    /// The candidates of rules that are not volatile, least on top; dropped ones are skipped
+    /// when they reach the top.
     heap: BinaryHeap<HeapItem>,
+    /// The candidates of volatile rules, by id (also dropped ones, until compacted or copied).
+    volatile: Vec<u32>,
     finds: Vec<Option<Arc<FindMatch>>>,
     /// The candidates and find matches that use a formula (also dropped ones, until compacted).
     by_formula: FxMap<Formula, SmallVec<[Item; 4]>>,
@@ -228,6 +240,12 @@ impl Clone for Agenda {
             meta: [roomy(&self.meta[0]), roomy(&self.meta[1])],
             cands: roomy(&self.cands),
             heap: BinaryHeap::from(heap),
+            volatile: self
+                .volatile
+                .iter()
+                .copied()
+                .filter(|&id| self.cands[id as usize].is_some())
+                .collect(),
             finds: roomy(&self.finds),
             by_formula: self.by_formula.clone(),
             waiting: self.waiting.clone(),
@@ -457,25 +475,60 @@ impl Agenda {
     }
 
     /// The candidate to apply, the least by [`Candidate::cmp_key`], with positions in `seq`, the
-    /// sequent of the agenda's goal. It stays in the agenda.
-    pub fn best(&mut self, seq: &Sequent) -> Option<Candidate> {
+    /// sequent of the agenda's goal, and the costs of volatile rules computed for this goal
+    /// (with its history `hist`). It stays in the agenda.
+    pub(crate) fn best<C: CostModel>(
+        &mut self,
+        env: &Env<'_, C>,
+        seq: &Sequent,
+        hist: &History,
+    ) -> Option<Candidate> {
+        let mut best = None;
         while let Some(top) = self.heap.peek() {
             if self.cands[top.id as usize].is_none() {
                 self.heap.pop();
                 continue;
             }
-            return Some(resolve(&top.cand, seq));
+            best = Some(resolve(&top.cand, seq));
+            break;
         }
-        None
+        if self.volatile.is_empty() {
+            return best;
+        }
+        // dropped ones go on the way
+        let cands = &self.cands;
+        self.volatile.retain(|&id| cands[id as usize].is_some());
+        for &id in &self.volatile {
+            let c = self.cands[id as usize].as_ref().unwrap();
+            if let Some(v) = fresh(env, c, seq, hist)
+                && best
+                    .as_ref()
+                    .is_none_or(|b: &Candidate| v.cmp_key(b) == Ordering::Less)
+            {
+                best = Some(v);
+            }
+        }
+        best
     }
 
-    /// All candidates, with positions in `seq` (the sequent of the agenda's goal), in no
-    /// particular order.
-    pub fn candidates(&self, seq: &Sequent) -> Vec<Candidate> {
+    /// All candidates whose cost is not [`Cost::TOP`] in this goal, with positions in `seq`
+    /// (the sequent of the agenda's goal), in no particular order.
+    pub(crate) fn candidates<C: CostModel>(
+        &self,
+        env: &Env<'_, C>,
+        seq: &Sequent,
+        hist: &History,
+    ) -> Vec<Candidate> {
         self.cands
             .iter()
             .flatten()
-            .map(|c| resolve(c, seq))
+            .filter_map(|c| {
+                if c.volatile {
+                    fresh(env, c, seq, hist)
+                } else {
+                    Some(resolve(c, seq))
+                }
+            })
             .collect()
     }
 
@@ -941,21 +994,28 @@ impl Agenda {
         let pos = find
             .as_ref()
             .map(|(s, f, p)| PosInOccurrence::new(*s, index_of(bx.seq, *s, *f), p.clone()));
-        let cost = env.costs.cost(&CostCtx {
-            pool: env.pool,
-            rule_id: rule,
-            rule: &env.rules[rule as usize],
-            seq: bx.seq,
-            find: pos.as_ref(),
-            bindings: &bindings,
-        });
+        // the cost of a volatile rule's candidate is computed on every goal instead
+        let volatile = env.costs.is_volatile(rule);
+        let cost = if volatile {
+            Cost::ZERO
+        } else {
+            env.costs.cost(&CostCtx {
+                pool: env.pool,
+                rule_id: rule,
+                rule: &env.rules[rule as usize],
+                seq: bx.seq,
+                find: pos.as_ref(),
+                bindings: &bindings,
+                hist: None,
+            })
+        };
         if cost.is_top() {
             return;
         }
         if dedup && !bx.bufs.seen.insert((rule, find.clone(), matched.clone())) {
             return;
         }
-        let key = cost + Cost(env.age_weight.saturating_mul(birth as i64));
+        let key = cost + age(env, birth);
         let cand = Arc::new(Cand {
             rule,
             find,
@@ -964,13 +1024,18 @@ impl Agenda {
             cost,
             birth,
             key,
+            volatile,
             find_place,
             matched_places,
         });
         let id = self.cands.len() as u32;
         self.index_cand(id, &cand);
         self.cands.push(Some(cand.clone()));
-        self.heap.push(HeapItem { id, cand });
+        if volatile {
+            self.volatile.push(id);
+        } else {
+            self.heap.push(HeapItem { id, cand });
+        }
         self.live_cands += 1;
     }
 
@@ -1000,12 +1065,17 @@ impl Agenda {
         self.waiting.clear();
         self.dormant.clear();
         let mut heap = Vec::with_capacity(cands.len());
+        self.volatile.clear();
         for (id, c) in cands.into_iter().enumerate() {
             self.index_cand(id as u32, &c);
-            heap.push(HeapItem {
-                id: id as u32,
-                cand: c.clone(),
-            });
+            if c.volatile {
+                self.volatile.push(id as u32);
+            } else {
+                heap.push(HeapItem {
+                    id: id as u32,
+                    cand: c.clone(),
+                });
+            }
             self.cands.push(Some(c));
         }
         self.heap = BinaryHeap::from(heap);
@@ -1050,6 +1120,35 @@ fn index_of(seq: &Sequent, side: Side, f: TermIdx) -> usize {
     seq.semisequent(side)
         .index_of(f)
         .expect("a candidate's formula is in its goal")
+}
+
+/// The age term of a candidate born at `birth`.
+fn age<C>(env: &Env<'_, C>, birth: u32) -> Cost {
+    Cost(env.age_weight.saturating_mul(birth as i64))
+}
+
+/// A candidate of a volatile rule, with its cost in this goal; `None` if that is [`Cost::TOP`].
+fn fresh<C: CostModel>(
+    env: &Env<'_, C>,
+    c: &Cand,
+    seq: &Sequent,
+    hist: &History,
+) -> Option<Candidate> {
+    let mut v = resolve(c, seq);
+    v.cost = env.costs.cost(&CostCtx {
+        pool: env.pool,
+        rule_id: v.rule,
+        rule: &env.rules[v.rule as usize],
+        seq,
+        find: v.find.as_ref(),
+        bindings: &v.bindings,
+        hist: Some(hist),
+    });
+    if v.cost.is_top() {
+        return None;
+    }
+    v.key = v.cost + age(env, v.birth);
+    Some(v)
 }
 
 fn resolve(c: &Cand, seq: &Sequent) -> Candidate {

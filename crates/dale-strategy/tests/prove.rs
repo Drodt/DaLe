@@ -200,3 +200,54 @@ fn compiled_costs_agree_with_truth_tables() {
     }
     assert!(taut > 10 && non > 10, "{taut} tautologies, {non} others");
 }
+
+/// A rule that adds a formula and keeps its find, so its candidate stays: without a guard it is
+/// applied again and again; with `no_duplicate_app` once per find.
+#[test]
+fn no_duplicate_app_stops_repetition() {
+    let rule = |guard: &str| {
+        format!(
+            "\\rulesets {{ again {{ {guard} -20000 }} }}
+             \\rules {{ again {{ \\schemaVar b: Formula; \\find(==> b) \\add(b ==>) \\rulesets(again) }} }}"
+        )
+    };
+    let cfg = Config {
+        max_steps: 200,
+        ..Config::default()
+    };
+    let run = |guard: &str, threads: usize| {
+        let mut th = prop_problem_with(&rule(guard), "==> p0, p1");
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        assert!(costs.diags().is_empty(), "{:?}", costs.diags());
+        let again = th.rule_named("again").unwrap();
+        let out = prove_theory(
+            &mut th,
+            &costs,
+            s,
+            &Config {
+                threads,
+                ..cfg.clone()
+            },
+        );
+        let n = (0..out.tree.num_steps())
+            .filter(|&i| {
+                out.tree
+                    .step(dale_logic::StepId::from_usize(i))
+                    .application()
+                    .rule
+                    == again
+            })
+            .count();
+        (out, n)
+    };
+    let (out, _) = run("", 1);
+    assert!(out.out_of_steps);
+    for threads in [1, 4] {
+        let (out, n) = run("guard no_duplicate_app;", threads);
+        // `again` is cheaper than `close`: it is applied to `p0` and `p1` once each, then
+        // `close` closes the goal
+        assert!(out.closed && !out.out_of_steps, "{threads} threads");
+        assert_eq!(n, 2);
+    }
+}
