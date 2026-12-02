@@ -194,7 +194,7 @@ pub struct Module<'ir> {
     pub id: DefId,
     pub name: Ident,
     pub span: Span,
-    /// Declared as `\module Name;`, i.e. loaded from `Name.theokey`.
+    /// Declared as `\module Name;`, i.e. loaded from `Name.dale`.
     pub external: bool,
     pub items: &'ir [ModuleItem<'ir>],
 }

@@ -1,5 +1,5 @@
 //! Tests of the cost compiler and evaluator: one or more per builtin, on a probe ruleset and a
-//! probe rule added to the propositional part of `RustyDL.theokey`.
+//! probe rule added to the propositional part of `RustyDL.dale`.
 
 use dale_logic::{PosInOccurrence, RuleIndex, Sequent};
 use dale_theory::Theory;

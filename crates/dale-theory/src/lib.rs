@@ -1,4 +1,4 @@
-//! From `.theokey` files to a prover-ready logic: the bridge between the front end (`dale-syn`)
+//! From `.dale` files to a prover-ready logic: the bridge between the front end (`dale-syn`)
 //! and the term and rule layer (`dale-logic`).
 //!
 //! [`Theory::load`] parses and checks a file with [`dale_syn::parse`] and then lowers *all*
@@ -101,7 +101,7 @@ pub struct Theory {
 }
 
 impl Theory {
-    /// Parses, checks and lowers the `.theokey` file at `path`.
+    /// Parses, checks and lowers the `.dale` file at `path`.
     pub fn load(path: impl AsRef<Path>) -> Result<Theory, LoadError> {
         Self::from_parsed(dale_syn::parse(path)?)
     }

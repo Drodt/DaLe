@@ -39,7 +39,7 @@ pub enum ModuleItem {
 }
 
 /// `\module Name { ... }` (inline) or `\module Name;` (`external`: the items come from the file
-/// `Name.theokey`, which the loader fills in; the parser leaves `items` empty).
+/// `Name.dale`, which the loader fills in; the parser leaves `items` empty).
 #[derive(Debug, Clone)]
 pub struct Module {
     pub id: NodeId,

@@ -1,4 +1,4 @@
-//! Lowering `RustyDL.theokey` and small theories into `dale-logic`.
+//! Lowering `RustyDL.dale` and small theories into `dale-logic`.
 
 mod common;
 
@@ -16,14 +16,14 @@ const BASE: &str = r#"
 "#;
 
 fn load(rules: &str) -> Result<Theory, LoadError> {
-    Theory::load_text("T.theokey", format!("{BASE} \\rules {{ {rules} }} }}"))
+    Theory::load_text("T.dale", format!("{BASE} \\rules {{ {rules} }} }}"))
 }
 
 #[test]
 fn rustydl_signature() {
     let th = Theory::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../dale-syn/examples/RustyDL.theokey"
+        "/../dale-syn/examples/RustyDL.dale"
     ))
     .unwrap_or_else(|e| panic!("{e}"));
     let op = |n: &str| {
@@ -260,12 +260,12 @@ fn unsupported_rules_are_skipped_with_a_reason() {
         msgs[2].contains("`nofind`") && msgs[2].contains("without \\find has no \\replacewith"),
         "{msgs:?}"
     );
-    assert!(msgs[0].starts_with("T.theokey:"), "{msgs:?}");
+    assert!(msgs[0].starts_with("T.dale:"), "{msgs:?}");
 }
 
 #[test]
 fn front_end_errors_are_passed_on() {
-    let e = Theory::load_text("T.theokey", "\\theory T { \\sorts { \\top Any; ").unwrap_err();
+    let e = Theory::load_text("T.dale", "\\theory T { \\sorts { \\top Any; ").unwrap_err();
     assert!(matches!(e, LoadError::Front(_)), "{e}");
 }
 
@@ -273,7 +273,7 @@ fn front_end_errors_are_passed_on() {
 fn generic_arguments_are_sorts() {
     let th = |decls: &str| {
         Theory::load_text(
-            "T.theokey",
+            "T.dale",
             format!(
                 "\\theory T {{ \\sorts {{ \\top Any; \\formula Formula; Seq<E>; }} \
                  \\functions {{ zero -> Any; {decls} }} }}"
@@ -307,7 +307,7 @@ const BINDERS: &str = r#"
 
 #[test]
 fn binders_of_several_arguments() {
-    let mut th = Theory::load_text("B.theokey", BINDERS).unwrap_or_else(|e| panic!("{e}"));
+    let mut th = Theory::load_text("B.dale", BINDERS).unwrap_or_else(|e| panic!("{e}"));
     let decl = |th: &Theory, n: &str| th.ops_named(n)[0];
     let both = decl(&th, "both");
     assert_eq!(th.sig.op_decl(both).bind.as_ref().unwrap().args, [0, 1]);
@@ -367,7 +367,7 @@ fn bad_binders_and_bound_variables() {
         let text = format!(
             "\\theory B {{ \\sorts {{ \\top Any; \\formula Formula; \\meta NUMBER; }} \\functions {{ {fns} }} \\operators {{ {ops} }} }}"
         );
-        match Theory::load_text("B.theokey", text) {
+        match Theory::load_text("B.dale", text) {
             Err(LoadError::Signature(m)) => m.join("\n"),
             Err(e) => panic!("{e}"),
             Ok(_) => panic!("loaded"),
@@ -392,7 +392,7 @@ fn bad_binders_and_bound_variables() {
 /// `BINDERS` with a problem.
 fn binder_problem(seq: &str) -> Result<Theory, LoadError> {
     Theory::load_text(
-        "B.theokey",
+        "B.dale",
         format!("{BINDERS}\n\\problem {{ \\use B::*; {seq} }}"),
     )
 }
@@ -436,10 +436,10 @@ fn problems_with_binders_and_de_bruijn_indices() {
     assert!(th.pool[t].is_closed());
     // an explicit sort for the variable is checked against its binder
     let m = problem_error("==> allInt(le(var<Any>(0), zero))");
-    assert!(m.contains("B.theokey:"), "{m}");
+    assert!(m.contains("B.dale:"), "{m}");
     // a file without a problem
     assert!(
-        Theory::load_text("B.theokey", BINDERS)
+        Theory::load_text("B.dale", BINDERS)
             .unwrap()
             .problem
             .is_none()
@@ -467,12 +467,10 @@ fn bad_problems() {
     // one problem, at the top level
     let two =
         format!("{BINDERS}\n\\problem {{ \\use B::*; ==> }}\n\\problem {{ \\use B::*; ==> }}");
-    let m = Theory::load_text("B.theokey", two).unwrap_err().to_string();
+    let m = Theory::load_text("B.dale", two).unwrap_err().to_string();
     assert!(m.contains("only one \\problem"), "{m}");
     let nested = format!("{BINDERS}\n\\module M {{ \\problem {{ \\use B::*; ==> }} }}");
-    let m = Theory::load_text("B.theokey", nested)
-        .unwrap_err()
-        .to_string();
+    let m = Theory::load_text("B.dale", nested).unwrap_err().to_string();
     assert!(m.contains("top level of the main file"), "{m}");
 }
 
@@ -496,7 +494,7 @@ const SUBSORTS: &str = r#"
 #[test]
 fn supersorts() {
     let mut th = Theory::load_text(
-        "S.theokey",
+        "S.dale",
         format!("{SUBSORTS}\n\\problem {{ \\use S::*; le(zero, minusOne) ==> isEmpty<nat>(single<nat>(zero)) }}"),
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -535,9 +533,7 @@ fn supersorts() {
 #[test]
 fn only_one_supersort() {
     let text = "\\theory S { \\sorts { \\top Any; \\formula Formula; a; b; c \\extends a, b; } }";
-    let e = Theory::load_text("S.theokey", text)
-        .unwrap_err()
-        .to_string();
+    let e = Theory::load_text("S.dale", text).unwrap_err().to_string();
     assert!(e.contains("error[parse]"), "{e}");
 }
 
@@ -545,9 +541,7 @@ fn only_one_supersort() {
 #[test]
 fn predicates_without_a_formula_sort() {
     let text = "\\theory T { \\sorts { \\top Any; } \\predicates { p; } \\rules { r { \\find(p) \\replacewith(p) } } }";
-    let e = Theory::load_text("T.theokey", text)
-        .unwrap_err()
-        .to_string();
+    let e = Theory::load_text("T.dale", text).unwrap_err().to_string();
     assert!(e.contains("Missing formula sort"), "{e}");
 }
 
@@ -569,19 +563,19 @@ fn generic_operators_are_checked() {
     let ok = format!(
         "{theory}\n\\problem {{ \\use G::*; ==> le(ite<int>(p, zero, zero), zero), isEmpty<nat>(single<nat>(zero)) }}"
     );
-    let th = Theory::load_text("G.theokey", ok).unwrap_or_else(|e| panic!("{e}"));
+    let th = Theory::load_text("G.dale", ok).unwrap_or_else(|e| panic!("{e}"));
     assert!(th.skipped.is_empty(), "{:?}", th.skipped);
     assert!(th.rule_named("iteSame").is_some());
     // `ite<Formula>` where an int is expected, found by the checker
     let bad = format!("{theory}\n\\problem {{ \\use G::*; ==> le(ite<Formula>(p, p, p), zero) }}");
-    let m = Theory::load_text("G.theokey", bad).unwrap_err().to_string();
+    let m = Theory::load_text("G.dale", bad).unwrap_err().to_string();
     assert!(
         m.contains("error[check]") && m.contains("not subsort"),
         "{m}"
     );
     // `Seq<int>` is no `Seq<nat>`
     let bad = format!("{theory}\n\\problem {{ \\use G::*; ==> isEmpty<nat>(single<int>(zero)) }}");
-    let m = Theory::load_text("G.theokey", bad).unwrap_err().to_string();
+    let m = Theory::load_text("G.dale", bad).unwrap_err().to_string();
     assert!(m.contains("error[check]"), "{m}");
 }
 
@@ -605,7 +599,7 @@ const CLASHING: &str = r#"
 "#;
 
 fn clashing_problem(seq: &str) -> Result<Theory, LoadError> {
-    Theory::load_text("C.theokey", format!("{CLASHING}\n\\problem {{ {seq} }}"))
+    Theory::load_text("C.dale", format!("{CLASHING}\n\\problem {{ {seq} }}"))
 }
 
 #[test]

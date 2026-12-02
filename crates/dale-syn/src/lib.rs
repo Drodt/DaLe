@@ -579,7 +579,7 @@ mod tests {
         use std::fs::read_to_string;
 
         let mut ctx = ParserCtx::new();
-        let input = read_to_string("examples/RustyDL.theokey").unwrap();
+        let input = read_to_string("examples/RustyDL.dale").unwrap();
 
         let rusty = match dl_theory::FileParser::new().parse(&mut ctx, &input) {
             Ok(r) => r,

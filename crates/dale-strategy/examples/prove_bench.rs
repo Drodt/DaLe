@@ -1,5 +1,5 @@
 //! Benchmark of the best-first prover on propositional problems, with the rules of
-//! `RustyDL.theokey` and the stand-in ruleset costs of the tests.
+//! `RustyDL.dale` and the stand-in ruleset costs of the tests.
 //!
 //! Workloads (each one problem `==> f`):
 //! * `conj200`: the conjunction of 200 random formulas of depth 5 over 8 atoms, the problem of
@@ -17,7 +17,7 @@
 //! same costs written by hand in Rust ([`NativeCosts`]), the baseline for the compiled ones;
 //! `--threads` searches with N workers (step 4; the default is 1); `--cost-stats` also counts
 //! the cost computations of one extra round and times them (minus the cost of reading the clock,
-//! measured beforehand); `--emit` writes every problem as a DaLe `.theokey` file and as a KeY
+//! measured beforehand); `--emit` writes every problem as a DaLe `.dale` file and as a KeY
 //! `.key` file (the same formula), and exits.
 
 #[path = "../../dale-logic/tests/workload/mod.rs"]
@@ -151,11 +151,11 @@ fn load(p: &Problem, compiled: bool) -> Theory {
             1,
         );
     }
-    Theory::load_text(examples_dir().join(format!("{}.theokey", p.name)), text)
+    Theory::load_text(examples_dir().join(format!("{}.dale", p.name)), text)
         .unwrap_or_else(|e| panic!("{}: {e}", p.name))
 }
 
-/// The costs of `CompiledCosts` on these theories (`RustyDL.theokey` with `beta` at 0), written
+/// The costs of `CompiledCosts` on these theories (`RustyDL.dale` with `beta` at 0), written
 /// by hand: the table values, and `replace_known_*` as in the theory's `known_base`.
 struct NativeCosts {
     by_rule: Vec<Option<Cost>>,
@@ -340,7 +340,7 @@ fn main() {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
         for p in problems() {
-            std::fs::write(dir.join(format!("{}.theokey", p.name)), dale_file(&p)).unwrap();
+            std::fs::write(dir.join(format!("{}.dale", p.name)), dale_file(&p)).unwrap();
             std::fs::write(dir.join(format!("{}.key", p.name)), key_file(&p)).unwrap();
         }
         println!("wrote the problems to {}", dir.display());

@@ -1,4 +1,4 @@
-//! Proofs with the rules of `RustyDL.theokey`, loaded through `dale-theory`, of problems given
+//! Proofs with the rules of `RustyDL.dale`, loaded through `dale-theory`, of problems given
 //! as `\problem`s, searched by the best-first strategy.
 
 mod common;
@@ -142,7 +142,7 @@ fn random_formulas_agree_with_truth_tables() {
 fn example_problem_file() {
     let mut th = dale_theory::Theory::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../dale-syn/examples/PropProblem.theokey"
+        "/../dale-syn/examples/PropProblem.dale"
     ))
     .unwrap_or_else(|e| panic!("{e}"));
     let seq = th.problem.clone().unwrap();
@@ -150,7 +150,7 @@ fn example_problem_file() {
     assert!(prove_theory(&mut th, &costs, seq, &Config::default()).closed);
 }
 
-/// The theory's own costs ([`CompiledCosts`]): with `beta` at `top`, as `RustyDL.theokey` says,
+/// The theory's own costs ([`CompiledCosts`]): with `beta` at `top`, as `RustyDL.dale` says,
 /// only proofs without branching close; `replace_known_left` makes this one of them
 /// (`imp(p0, p1)` becomes `imp(true, p1)`, then `p1`).
 #[test]

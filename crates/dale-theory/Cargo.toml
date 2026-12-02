@@ -1,6 +1,6 @@
 [package]
 name = "dale-theory"
-description = "Loads checked .theokey theories into dale-logic signatures and rules"
+description = "Loads checked .dale theories into dale-logic signatures and rules"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

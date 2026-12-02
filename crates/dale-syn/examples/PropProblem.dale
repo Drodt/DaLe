@@ -1,4 +1,4 @@
-// A problem file: the theories come from `RustyDL.theokey` (next to this file), the atoms from
+// A problem file: the theories come from `RustyDL.dale` (next to this file), the atoms from
 // a small theory of their own. Problems declare nothing; they only use theories.
 \module RustyDL;
 

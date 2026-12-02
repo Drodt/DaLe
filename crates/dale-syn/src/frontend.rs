@@ -1,4 +1,4 @@
-//! The front end entry point: [`parse`] reads a `.theokey` file, runs parsing, name resolution,
+//! The front end entry point: [`parse`] reads a `.dale` file, runs parsing, name resolution,
 //! lowering to the IR and checking, and returns everything later passes need ([`Parsed`]).
 //!
 //! # Lifetimes
@@ -443,8 +443,8 @@ impl std::error::Error for Error {
 // Entry points
 // ----------------------------------------------------------------------------------------------
 
-/// Parses, resolves, lowers and checks the `.theokey` file at `path`, and the files of all the
-/// modules it declares with `\module Name;` (looked up as `Name.theokey` in the directory of the
+/// Parses, resolves, lowers and checks the `.dale` file at `path`, and the files of all the
+/// modules it declares with `\module Name;` (looked up as `Name.dale` in the directory of the
 /// file that declares them).
 pub fn parse(path: impl AsRef<Path>) -> Result<Parsed, Error> {
     let path = path.as_ref();
@@ -636,7 +636,7 @@ impl Loader {
         }
     }
 
-    /// Fills in the items of every `\module Name;` below `items` from `dir/Name.theokey`.
+    /// Fills in the items of every `\module Name;` below `items` from `dir/Name.dale`.
     fn load_modules(&mut self, items: &mut [ModuleItem], dir: &Path) {
         for item in items {
             let ModuleItem::Module(m) = item else {
@@ -648,7 +648,7 @@ impl Loader {
             }
             let name = self.pcx.get_symbol(m.name.node).to_string();
             let span = Some(self.sources.to_span(m.name.span));
-            let path = dir.join(format!("{name}.theokey"));
+            let path = dir.join(format!("{name}.dale"));
             let text = match fs::read_to_string(&path) {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -703,7 +703,7 @@ mod tests {
     use super::*;
 
     fn text(src: &str) -> Result<Parsed, Error> {
-        parse_text(PathBuf::from("test.theokey"), src.to_string())
+        parse_text(PathBuf::from("test.dale"), src.to_string())
     }
 
     fn failure(src: &str) -> Box<Failure> {
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn parses_the_example_file() {
-        let p = parse("examples/RustyDL.theokey").unwrap_or_else(|e| panic!("{e}"));
+        let p = parse("examples/RustyDL.dale").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(6, p.map.file.theories().len());
         let first = p.map.file.theories()[0];
         assert_eq!("Prop", p.name(first.name.name));
@@ -726,7 +726,7 @@ mod tests {
     #[test]
     fn missing_file_is_an_io_error() {
         assert!(matches!(
-            parse("examples/does-not-exist.theokey"),
+            parse("examples/does-not-exist.dale"),
             Err(Error::Io { .. })
         ));
     }
@@ -738,7 +738,7 @@ mod tests {
         assert_eq!(Phase::Parse, d.phase);
         let span = d.span.unwrap();
         assert_eq!("}", f.sources.snippet(span).trim());
-        assert!(f.render().contains("test.theokey:1:"));
+        assert!(f.render().contains("test.dale:1:"));
     }
 
     #[test]
@@ -815,7 +815,7 @@ mod tests {
 
     fn failure_of(files: &[(&str, &str)]) -> Box<Failure> {
         let dir = TempDir::new(files);
-        match parse(dir.path("root.theokey")) {
+        match parse(dir.path("root.dale")) {
             Err(Error::Invalid(f)) => f,
             other => panic!("expected a failure, got {other:?}"),
         }
@@ -825,8 +825,8 @@ mod tests {
     fn modules_in_other_files() {
         let top = "\\theory Top { \\use Base::Prop::*; \\operators { \\rigid neg(Formula) -> Formula; } }";
         let root = format!("\\module Base;\n{top}");
-        let dir = TempDir::new(&[("root.theokey", &root), ("Base.theokey", PROP)]);
-        let p = parse(dir.path("root.theokey")).unwrap_or_else(|e| panic!("{e}"));
+        let dir = TempDir::new(&[("root.dale", &root), ("Base.dale", PROP)]);
+        let p = parse(dir.path("root.dale")).unwrap_or_else(|e| panic!("{e}"));
         let theories = p.map.file.theories();
         assert_eq!(2, theories.len());
         let prop = theories
@@ -837,12 +837,12 @@ mod tests {
         assert_ne!(LOCAL_FILE, prop.name.span.file);
         assert_eq!("Prop", p.snippet(prop.name.span));
         let (path, lc) = p.sources.location(prop.name.span).unwrap();
-        assert!(path.ends_with("Base.theokey"));
+        assert!(path.ends_with("Base.dale"));
         assert_eq!(1, lc.line);
         // Files are read top to bottom: a module is only visible below its declaration.
         let f = failure_of(&[
-            ("root.theokey", &format!("{top}\n\\module Base;")),
-            ("Base.theokey", PROP),
+            ("root.dale", &format!("{top}\n\\module Base;")),
+            ("Base.dale", PROP),
         ]);
         let m = &f.errors().next().unwrap().message;
         assert!(m.contains("Base in theory namespace"), "{m}");
@@ -853,10 +853,10 @@ mod tests {
         let root = "\\module Outer { \\module Inner; \\theory A { \\use Inner::T::*; } }\n\
                     \\theory R { \\use Outer::Inner::T::*; }";
         let dir = TempDir::new(&[
-            ("root.theokey", root),
-            ("Inner.theokey", &PROP.replace("Prop", "T")),
+            ("root.dale", root),
+            ("Inner.dale", &PROP.replace("Prop", "T")),
         ]);
-        let p = parse(dir.path("root.theokey")).unwrap_or_else(|e| panic!("{e}"));
+        let p = parse(dir.path("root.dale")).unwrap_or_else(|e| panic!("{e}"));
         let names: Vec<_> = p
             .map
             .file
@@ -869,7 +869,7 @@ mod tests {
 
     #[test]
     fn missing_module_file() {
-        let f = failure_of(&[("root.theokey", "\\module Missing;")]);
+        let f = failure_of(&[("root.dale", "\\module Missing;")]);
         let d = f.errors().next().unwrap();
         assert_eq!(Phase::Load, d.phase);
         assert!(d.message.contains("not found"), "{}", d.message);
@@ -878,30 +878,21 @@ mod tests {
 
     #[test]
     fn modules_and_theories_share_a_namespace() {
-        let f = failure_of(&[("root.theokey", "\\theory X {}\n\\module X { }")]);
+        let f = failure_of(&[("root.dale", "\\theory X {}\n\\module X { }")]);
         let d = f.errors().next().unwrap();
         assert_eq!(Phase::Resolve, d.phase);
         assert!(d.message.contains("Already an element"), "{}", d.message);
         // Also for a module that lives in its own file.
-        let f = failure_of(&[
-            ("root.theokey", "\\theory X {}\n\\module X;"),
-            ("X.theokey", ""),
-        ]);
+        let f = failure_of(&[("root.dale", "\\theory X {}\n\\module X;"), ("X.dale", "")]);
         assert_eq!(Phase::Resolve, f.errors().next().unwrap().phase);
         // The same name in different modules is fine.
-        let dir = TempDir::new(&[(
-            "root.theokey",
-            "\\theory X {}\n\\module M { \\theory X {} }",
-        )]);
-        parse(dir.path("root.theokey")).unwrap_or_else(|e| panic!("{e}"));
+        let dir = TempDir::new(&[("root.dale", "\\theory X {}\n\\module M { \\theory X {} }")]);
+        parse(dir.path("root.dale")).unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[test]
     fn module_files_cannot_load_themselves() {
-        let f = failure_of(&[
-            ("root.theokey", "\\module A;"),
-            ("A.theokey", "\\module A;"),
-        ]);
+        let f = failure_of(&[("root.dale", "\\module A;"), ("A.dale", "\\module A;")]);
         let d = f.errors().next().unwrap();
         assert_eq!(Phase::Load, d.phase);
         assert!(d.message.contains("already loaded"), "{}", d.message);
@@ -911,7 +902,7 @@ mod tests {
     fn theories_are_used_below_their_declaration() {
         // `Y` is declared below `X`, so `X` cannot use it; this also rules out cycles.
         let f = failure_of(&[(
-            "root.theokey",
+            "root.dale",
             "\\theory X { \\use Y::*; }\n\\theory Y { \\use X::*; }",
         )]);
         let d = f.errors().next().unwrap();
@@ -930,9 +921,9 @@ mod tests {
 
     #[test]
     fn use_paths_must_name_theories() {
-        let f = failure_of(&[("root.theokey", "\\module M { }\n\\theory X { \\use M::*; }")]);
+        let f = failure_of(&[("root.dale", "\\module M { }\n\\theory X { \\use M::*; }")]);
         assert!(f.errors().next().unwrap().message.contains("not a theory"));
-        let f = failure_of(&[("root.theokey", "\\theory X { \\use Nope::*; }")]);
+        let f = failure_of(&[("root.dale", "\\theory X { \\use Nope::*; }")]);
         assert!(
             f.errors()
                 .next()
@@ -1064,13 +1055,13 @@ mod tests {
     #[test]
     fn errors_in_module_files_point_into_that_file() {
         let f = failure_of(&[
-            ("root.theokey", "\\module Bad;"),
-            ("Bad.theokey", "\\theory T {\n  \\sorts { ??? }\n}"),
+            ("root.dale", "\\module Bad;"),
+            ("Bad.dale", "\\theory T {\n  \\sorts { ??? }\n}"),
         ]);
         let d = f.errors().next().unwrap();
         assert_eq!(Phase::Parse, d.phase);
         let (path, lc) = f.sources.location(d.span.unwrap()).unwrap();
-        assert!(path.ends_with("Bad.theokey"));
+        assert!(path.ends_with("Bad.dale"));
         assert_eq!(2, lc.line);
     }
 

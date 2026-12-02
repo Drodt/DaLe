@@ -78,7 +78,7 @@ ProblemTerm: Term = {
     },
 }
 
-// `\module Name;` is loaded from the file `Name.theokey`; `\module Name { ... }` is inline.
+// `\module Name;` is loaded from the file `Name.dale`; `\module Name { ... }` is inline.
 pub Module: Module = {
     <start: @L> "\\module" <name:Ident> ";" <end: @R> => Module {
         id: ctx.id(),

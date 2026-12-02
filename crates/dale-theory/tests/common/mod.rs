@@ -1,4 +1,4 @@
-//! Shared by the tests: loading the propositional part of `RustyDL.theokey` with a few atoms.
+//! Shared by the tests: loading the propositional part of `RustyDL.dale` with a few atoms.
 //! The proof search tests are in `dale-strategy`, whose shared module includes this one.
 #![allow(dead_code)]
 
@@ -9,7 +9,7 @@ use dale_theory::Theory;
 
 pub const ATOMS: usize = 4;
 
-/// `RustyDL.theokey`, a theory `Atoms` with the predicates `p0`..`p3`, and the problem
+/// `RustyDL.dale`, a theory `Atoms` with the predicates `p0`..`p3`, and the problem
 /// `\\problem { .. <seq> }` that uses both.
 pub fn prop_problem(seq: &str) -> Theory {
     prop_problem_with("", seq)
@@ -23,7 +23,7 @@ pub fn prop_problem_with(extra: &str, seq: &str) -> Theory {
         "\\module RustyDL;\n\\theory Atoms {{\n  \\use RustyDL::Prop::*;\n  \\predicates {{ {} }}\n{extra}\n}}\n\\problem {{\n  \\use RustyDL::Prop::*;\n  \\use Atoms::*;\n  {seq}\n}}\n",
         atoms.join(" ")
     );
-    Theory::load_text(dir.join("PropTest.theokey"), text).unwrap_or_else(|e| panic!("{e}"))
+    Theory::load_text(dir.join("PropTest.dale"), text).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// [`prop_problem`] and its sequent.
