@@ -2,7 +2,7 @@
 // `\use std::Bool::*;`). Within the library, theories name each other by their bare names.
 
 \theory Bool {
-  \use Prop::{not, equiv, true, false, PREFER, concrete};
+  \use Prop::{Formula, not, equiv, true, false, PREFER, concrete};
   \use Eq::{eq, apply_equations};
   \use IfThenElse::ifThenElse;
 
@@ -105,6 +105,20 @@
         \replacewith(TRUE)
         \rulesets(apply_equations)
         \displayname "apply_eq_bool"
+    }
+
+    ifThenElse_eq_1 {
+      \schemaVar b: Formula;
+      \schemaVar c: bool;
+      \find(eq(ifThenElse(b, TRUE, FALSE), c))
+      \replacewith(equiv(b, eq(c, TRUE)))
+    }
+
+    ifThenElse_eq_2 {
+      \schemaVar b: bool;
+      \schemaVar c: Formula;
+      \find(eq(b, ifThenElse(c, TRUE, FALSE)))
+      \replacewith(equiv(eq(b, TRUE), c))
     }
   }
 }

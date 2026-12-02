@@ -16,7 +16,15 @@
 //!   for a term find, `\replacewith(a ==> b)` for a sequent find, `\add(a ==> b)`, and the label
 //!   `"name":`.
 //!
-//! Not supported yet (the rule is skipped with a message): meta arguments in rules, sort parameters in schema variable sorts, a term in `\assumes` or `\add`.
+//! * `\sortVar S;` declares a sort variable: generic slot `i` for the `i`-th one. It can be the
+//!   sort of a schema variable (`\schemaVar t: S;`, [`SortReq::Slot`]) and a whole generic
+//!   argument (`all<S>(b)`); the patterns bind it, the templates use it.
+//! * `\skolemVar sk: S;` (`\skolemVar[definitional] ..`) declares a Skolem schema variable
+//!   ([`SvKind::Skolem`]): applying the rule instantiates it with a fresh constant of sort `S`
+//!   ([`dale_logic::apply_rule_at`]). It may only occur in the goal specs.
+//!
+//! Not supported yet (the rule is skipped with a message): meta arguments in rules, sort
+//! variables inside other sorts (`Seq<S>`), a term in `\assumes` or `\add`.
 
 use dale_util::hash::FxMap;
 use std::sync::Arc;
@@ -28,7 +36,8 @@ use dale_logic::{
 };
 use dale_syn::Parsed;
 use dale_syn::ir::{
-    self, DefId, DefKind, GoalSpecs, ItemKind, Res, SortRef, Span, Term, TermKind, TermOrSeq,
+    self, DefId, DefKind, GoalSpecs, ItemKind, Res, SchemaVarKind, SortRef, Span, Term, TermKind,
+    TermOrSeq,
 };
 use dale_util::symbol::Symbol;
 
@@ -70,7 +79,14 @@ pub(crate) fn lower_rules(
                 ops,
                 b: RuleBuilder::new(sig.clone(), r.name.name),
                 svs: FxMap::default(),
-                slots: 0,
+                // the `\sortVar`s take the first generic slots
+                sort_vars: r
+                    .sort_vars
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.id, i as u32))
+                    .collect(),
+                slots: r.sort_vars.len() as u32,
             };
             match l.rule(r) {
                 Ok(rule) => {
@@ -113,7 +129,15 @@ struct RuleLower<'a> {
     ops: &'a FxMap<DefId, OpDeclId>,
     b: RuleBuilder,
     svs: FxMap<DefId, SvId>,
+    /// The generic slot of each `\sortVar` of the rule.
+    sort_vars: FxMap<DefId, u32>,
     slots: u32,
+}
+
+/// A generic argument written in a rule: a sort, or a `\sortVar` (its slot).
+enum GenArg {
+    Sort(SortIdx),
+    Var(u32),
 }
 
 /// What a term's head refers to.
@@ -125,7 +149,16 @@ enum Head<'ir> {
 impl RuleLower<'_> {
     fn rule(&mut self, r: &ir::Rule<'static>) -> Res2<Rule> {
         for sv in r.schema_vars {
-            let (kind, sort) = self.sv_sort(sv.sort)?;
+            let (mut kind, sort) = self.sv_sort(sv.sort)?;
+            if let SchemaVarKind::Skolem { definitional } = sv.kind {
+                if kind == SvKind::Formula || sort == SortReq::Any {
+                    return fail(
+                        sv.span,
+                        "a Skolem constant needs a sort other than the formula and top sorts",
+                    );
+                }
+                kind = SvKind::Skolem { definitional };
+            }
             let id = self.b.declare_sv(sv.name.name, kind, sort);
             self.svs.insert(sv.id, id);
         }
@@ -216,7 +249,10 @@ impl RuleLower<'_> {
     }
 
     fn sv_sort(&mut self, r: &SortRef<'static>) -> Res2<(SvKind, SortReq)> {
-        let s = self.sort(r)?;
+        let s = match self.gen_arg(r)? {
+            GenArg::Var(i) => return Ok((SvKind::Term, SortReq::Slot(i))),
+            GenArg::Sort(s) => s,
+        };
         Ok(if s == self.pool.formula() {
             (SvKind::Formula, SortReq::Any)
         } else if s == self.pool.top() {
@@ -226,11 +262,36 @@ impl RuleLower<'_> {
         })
     }
 
+    /// A sort or a `\sortVar` of the rule.
+    fn gen_arg(&mut self, r: &SortRef<'static>) -> Res2<GenArg> {
+        if let Some(i) = self.sort_var(r) {
+            if !r.args.is_empty() {
+                return fail(r.span, "a sort variable takes no generic arguments");
+            }
+            return Ok(GenArg::Var(i));
+        }
+        self.sort(r).map(GenArg::Sort)
+    }
+
+    /// The slot of `r` if it is a `\sortVar` of the rule.
+    fn sort_var(&self, r: &SortRef<'static>) -> Option<u32> {
+        match r.path.res {
+            Res::Def(_, def) => self.sort_vars.get(&def).copied(),
+            _ => None,
+        }
+    }
+
     /// A ground sort.
     fn sort(&mut self, r: &SortRef<'static>) -> Res2<SortIdx> {
         let Res::Def(_, def) = r.path.res else {
             return fail(r.span, "unresolved sort");
         };
+        if self.sort_vars.contains_key(&def) {
+            return fail(
+                r.span,
+                "a sort variable can only be a schema variable's sort or a whole generic argument",
+            );
+        }
         let Some(&decl) = self.sorts.get(&def) else {
             return fail(
                 r.span,
@@ -285,6 +346,9 @@ impl RuleLower<'_> {
         let Head::Op(op, gens, subs) = self.head(t)? else {
             return Ok(None);
         };
+        if gens.iter().any(|g| self.sort_var(g).is_some()) {
+            return Ok(None);
+        }
         let mut args = Vec::with_capacity(subs.len());
         for s in subs {
             match self.ground(s)? {
@@ -325,7 +389,12 @@ impl RuleLower<'_> {
                         .collect()
                 } else {
                     gens.iter()
-                        .map(|g| self.sort(g).map(GenPat::Exact))
+                        .map(|g| {
+                            self.gen_arg(g).map(|a| match a {
+                                GenArg::Sort(s) => GenPat::Exact(s),
+                                GenArg::Var(i) => GenPat::Slot(i),
+                            })
+                        })
                         .collect::<Res2<_>>()?
                 };
                 let args = subs.iter().map(|s| self.pat(s)).collect::<Res2<Vec<_>>>()?;
@@ -347,7 +416,12 @@ impl RuleLower<'_> {
                     vec![GenTmpl::Infer; n_gens]
                 } else {
                     gens.iter()
-                        .map(|g| self.sort(g).map(GenTmpl::Exact))
+                        .map(|g| {
+                            self.gen_arg(g).map(|a| match a {
+                                GenArg::Sort(s) => GenTmpl::Exact(s),
+                                GenArg::Var(i) => GenTmpl::Slot(i),
+                            })
+                        })
                         .collect::<Res2<_>>()?
                 };
                 let args = self.tmpls(subs)?;

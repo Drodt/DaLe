@@ -6,7 +6,7 @@ use dale_util::symbol::Symbol;
 
 use crate::{check::Sort, cost::Stage, resolve::PerNS};
 
-pub use crate::raw_theory::{BinOp, RuleSetExt, TermOrderKind, UnOp};
+pub use crate::raw_theory::{BinOp, RuleSetExt, SchemaVarKind, TermOrderKind, UnOp};
 
 pub mod lower;
 pub mod visit;
@@ -360,6 +360,8 @@ pub enum TermKind<'ir> {
 pub struct Rule<'ir> {
     pub id: DefId,
     pub name: Ident,
+    /// `\sortVar S;`: sort variables (their references resolve to `DefKind::SortParam`).
+    pub sort_vars: &'ir [GenericParam],
     pub schema_vars: &'ir [SchemaVarDecl<'ir>],
     pub assumes: Option<(Span, TermOrSeq<'ir>)>,
     pub find: Option<(Span, TermOrSeq<'ir>)>,
@@ -373,6 +375,7 @@ pub struct Rule<'ir> {
 pub struct SchemaVarDecl<'ir> {
     pub id: DefId,
     pub span: Span,
+    pub kind: SchemaVarKind,
     pub name: Ident,
     pub sort: &'ir SortRef<'ir>,
 }

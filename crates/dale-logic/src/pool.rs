@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::arena::Arena;
 use crate::error::LogicError;
 use crate::ids::{OpDeclId, OpIdx, SortDeclId, SortIdx, TermIdx};
-use crate::sig::{GenParam, MetaValue, OpFlags, OpKind, Signature, SortPat, binds_arg};
+use crate::sig::{GenParam, MetaValue, OpFlags, OpKind, Signature, SkolemId, SortPat, binds_arg};
 use crate::table::{Interner, mix};
 
 /// An instantiated sort, e.g. `Seq<int>`.
@@ -509,6 +509,33 @@ impl TermPool {
             hash_op(d.decl, &d.generics, &d.meta)
         });
         Ok(OpIdx::from_u32(idx))
+    }
+
+    /// The Skolem constant `id` of sort `sort` (see [`SkolemId`]). Fails with
+    /// [`LogicError::NoSkolemOp`] if the signature declares no Skolem operator of that kind.
+    pub fn mk_skolem(&mut self, sort: SortIdx, id: SkolemId) -> Result<TermIdx, LogicError> {
+        let decl = self
+            .sig
+            .skolem(id.definitional)
+            .ok_or(LogicError::NoSkolemOp)?;
+        let meta = [MetaValue::Nat(id.depth), MetaValue::Nat(id.index)];
+        let op = self.mk_op(decl, &[sort], &meta)?;
+        self.mk(op, &[])
+    }
+
+    /// Which Skolem constant `op` is, if it is one.
+    pub fn skolem_id(&self, op: OpIdx) -> Option<SkolemId> {
+        let d = &self[op];
+        match (self.sig.op_decl(d.decl).kind, &*d.meta) {
+            (OpKind::Skolem { definitional }, [MetaValue::Nat(depth), MetaValue::Nat(index)]) => {
+                Some(SkolemId {
+                    definitional,
+                    depth: *depth,
+                    index: *index,
+                })
+            }
+            _ => None,
+        }
     }
 
     // ---------------------------------------------------------------- terms

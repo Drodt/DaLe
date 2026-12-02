@@ -35,6 +35,8 @@ pub enum LogicError {
     InferMismatch(usize),
     /// The signature declares no bound variable operator.
     NoBoundVarOp,
+    /// The signature declares no Skolem operator of the needed kind.
+    NoSkolemOp,
     /// A position that does not exist in the term.
     BadPosition,
     /// A rollback to a checkpoint from before the pool was forked or frozen.

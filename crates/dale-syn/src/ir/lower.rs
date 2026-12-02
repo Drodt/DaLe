@@ -494,6 +494,9 @@ impl<'ir> LowerCtx<'ir> {
     fn lower_rule(&mut self, r: &raw::Rule) -> Rule<'ir> {
         let id = self.resolver.def_id(r.id);
         let name = self.lower_ident(&r.name);
+        let sort_vars = self
+            .arena
+            .alloc_from_iter(r.sort_vars.iter().map(|p| self.lower_generic_param(p)));
         let schema_vars = self
             .arena
             .alloc_from_iter(r.schema_vars.iter().map(|sv| self.lower_schema_var(sv)));
@@ -519,6 +522,7 @@ impl<'ir> LowerCtx<'ir> {
         Rule {
             id,
             name,
+            sort_vars,
             schema_vars,
             assumes,
             find,
@@ -690,6 +694,7 @@ impl<'ir> LowerCtx<'ir> {
         let sv = SchemaVarDecl {
             id,
             span,
+            kind: sv.kind,
             name,
             sort,
         };

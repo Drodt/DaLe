@@ -10,6 +10,12 @@
 //!
 //! 1. The *literal class*: operators that a theory declares in `\literal` are smaller than all
 //!    others; among themselves they are ordered by [`TermOrder::new`]'s list.
+//!    Definitional Skolem constants (`\skolemVar[definitional]`, [`OpKind::Skolem`]) come next:
+//!    smaller than all other operators, and among themselves the newest (largest
+//!    [`SkolemId`](crate::SkolemId)) is smallest, as in KeY. A definition `t = sk` added by a
+//!    rule thus orients from `t` to `sk`, also in chains of definitions, and a new constant never
+//!    changes how two older terms compare. Other Skolem constants follow the remaining criteria
+//!    like any constant (their names start with a backslash; then the oldest is smallest).
 //! 2. Bound variables are greater than all other operators.
 //! 3. The sort of the terms: the sorts that a theory declares in `\sort` are smaller than all
 //!    others, ordered by the list; the others by depth in the sort hierarchy, deeper (more
@@ -62,6 +68,8 @@ impl SortRank {
 #[derive(Clone, Copy, Debug)]
 struct OpKey {
     literal: Option<u32>,
+    /// The operator of the definitional Skolem constants.
+    def_skolem: bool,
     var: bool,
     unique: bool,
     arity: u32,
@@ -93,6 +101,7 @@ impl TermOrder {
             .op_decls()
             .map(|(id, d)| OpKey {
                 literal: lit.get(&id).copied(),
+                def_skolem: d.kind == OpKind::Skolem { definitional: true },
                 var: d.kind == OpKind::BoundVar,
                 unique: d.flags.unique,
                 arity: d.args.len() as u32,
@@ -160,6 +169,16 @@ impl TermOrder {
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
         };
+        if by_literal != Ordering::Equal {
+            return by_literal;
+        }
+        // definitional Skolem constants: below all other non-literals, the newest smallest
+        match (ka.def_skolem, kb.def_skolem) {
+            (true, true) => return cmp_meta(ob.meta(), oa.meta()),
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
+            (false, false) => {}
+        }
         by_literal
             // a bound variable is greater
             .then(ka.var.cmp(&kb.var))

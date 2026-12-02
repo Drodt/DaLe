@@ -149,6 +149,16 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
             }
         }
     }
+    // the operators of the `\skolemVar` constants, available to every rule
+    for (name, definitional) in [
+        (parsed.skolem_names.delta, false),
+        (parsed.skolem_names.definitional, true),
+    ] {
+        if let Err(e) = l.b.add_op(OpDecl::skolem(name, definitional)) {
+            l.diags
+                .push(Diag::new(None, format!("Skolem operator: {e:?}")));
+        }
+    }
     if !l.diags.is_empty() {
         return Err(l.diags);
     }

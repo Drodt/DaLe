@@ -370,6 +370,22 @@ pub struct Parsed {
     pub files: &'static FileTable,
     /// Warnings of the front end (errors would have produced an [`Error`]).
     pub warnings: Vec<Diagnostic>,
+    /// The names of the built-in Skolem operators, interned in [`interner`](Self::interner).
+    pub skolem_names: SkolemNames,
+}
+
+/// The names of the two operators that `\skolemVar` constants are instances of. They start with
+/// a backslash, so no declaration can take them; printing shows the constants by their numbers
+/// instead.
+#[derive(Clone, Copy, Debug)]
+pub struct SkolemNames {
+    pub delta: Symbol,
+    pub definitional: Symbol,
+}
+
+impl SkolemNames {
+    pub const DELTA: &'static str = "\\skolem";
+    pub const DEFINITIONAL: &'static str = "\\skolem[definitional]";
 }
 
 impl Parsed {
@@ -479,7 +495,7 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
     });
     let Loader {
         sources,
-        pcx,
+        mut pcx,
         mut diagnostics,
         ..
     } = loader;
@@ -500,6 +516,10 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
     }
 
     let arena: &'static DroplessArena = Box::leak(Box::default());
+    let skolem_names = SkolemNames {
+        delta: pcx.intern(SkolemNames::DELTA),
+        definitional: pcx.intern(SkolemNames::DEFINITIONAL),
+    };
     let interner: &'static Interner<Symbol> = Box::leak(Box::new(pcx.interner));
     let files: &'static FileTable = Box::leak(Box::new(sources.table()));
     let cx = Ctx {
@@ -566,6 +586,7 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
         map,
         files,
         warnings: diagnostics,
+        skolem_names,
     })
 }
 

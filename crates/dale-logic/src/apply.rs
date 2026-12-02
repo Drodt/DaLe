@@ -15,19 +15,30 @@
 //! free schema variables (and those of any rule, [`Rule::free_svs`]) must have been set in the
 //! bindings ([`Bindings::set`]); an unset one is [`ApplyError::UnboundSv`].
 //!
-//! TODO: new symbols (`\new`, skolem constants), meta operations (`#typeof`, ...), `\addrules`,
-//! update handling.
+//! Skolem constants: a rule's Skolem schema variables ([`Rule::skolem_svs`]) are instantiated
+//! here, not by matching, with the constants `skolem<S>(d, k)` ([`SkolemId`]): `d` is the depth
+//! of the proof node the rule is applied to, `k` the number of the schema variable. The constant
+//! is fresh on the branch because depths grow along it and one rule is applied per node, and it is
+//! the same whichever worker applies the rule. Such rules need [`apply_rule_at`]. The constants
+//! are closed, so a rule with a term `\find` and Skolem schema variables only matches closed
+//! terms (a term that mentions the variable of a quantifier around it would need a Skolem
+//! *function*); applying it elsewhere is [`ApplyError::SkolemDependsOnBinder`]. Whether a rule
+//! is sound is still up to its author: as in KeY, skolemization belongs in sequent `\find`
+//! rules, or in rules that only `\add` a definition.
+//!
+//! TODO: `\new` program variables, meta operations (`#typeof`, ...), `\addrules`, update
+//! handling.
 
 use crate::error::LogicError;
 use crate::ids::TermIdx;
 use crate::index::RuleId;
 use crate::matcher::Bindings;
-use crate::pattern::{Find, GenTmpl, Replace, Rule, SvId, TmplId, TmplNode};
+use crate::pattern::{Find, GenTmpl, Replace, Rule, SortReq, SvId, SvKind, TmplId, TmplNode};
 use crate::pool::TermPool;
 use crate::pos::{PosInOccurrence, PosInTerm, SortCheck};
 use crate::proof::{Application, Branch};
 use crate::sequent::{Sequent, SequentError, Side, SideEdit};
-use crate::sig::binds_arg;
+use crate::sig::{SkolemId, binds_arg};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyError {
@@ -44,6 +55,11 @@ pub enum ApplyError {
     MissingFindPosition,
     /// The bindings do not come from a match of this rule.
     BadMatch,
+    /// The rule has Skolem schema variables, which need the node depth: use [`apply_rule_at`].
+    NoDepth,
+    /// A rule with Skolem schema variables and a term `\find` at a term that mentions variables
+    /// of binders around it. Matching never offers this (see the module docs).
+    SkolemDependsOnBinder,
 }
 
 impl From<LogicError> for ApplyError {
@@ -70,7 +86,70 @@ pub struct Applied {
 /// in. For a term `\find`, `find` is the position of the matched term in `seq`; for a sequent
 /// `\find` or none it is not needed (the match knows the formulas). New terms are built in `pool`;
 /// `checks` says whether their sorts are verified again (rules are checked when loaded).
+///
+/// Rules with Skolem schema variables fail with [`ApplyError::NoDepth`]; apply them with
+/// [`apply_rule_at`].
 pub fn apply_rule(
+    pool: &mut TermPool,
+    rule: &Rule,
+    id: RuleId,
+    seq: &Sequent,
+    find: Option<&PosInOccurrence>,
+    b: &Bindings,
+    checks: SortCheck,
+) -> Result<Applied, ApplyError> {
+    if !rule.skolem_svs().is_empty() {
+        return Err(ApplyError::NoDepth);
+    }
+    apply(pool, rule, id, seq, find, b, checks)
+}
+
+/// [`apply_rule`] for a sequent at proof depth `depth` (distance of its node from the root of the
+/// whole proof): the Skolem schema variables are instantiated with fresh constants
+/// `skolem<S>(depth, k)` (see the module docs), recorded in the instantiation of the
+/// [`Application`].
+#[allow(clippy::too_many_arguments)]
+pub fn apply_rule_at(
+    pool: &mut TermPool,
+    rule: &Rule,
+    id: RuleId,
+    seq: &Sequent,
+    find: Option<&PosInOccurrence>,
+    b: &Bindings,
+    depth: u64,
+    checks: SortCheck,
+) -> Result<Applied, ApplyError> {
+    if rule.skolem_svs().is_empty() {
+        return apply(pool, rule, id, seq, find, b, checks);
+    }
+    if let (Find::Term(_), Some(at)) = (rule.find(), find) {
+        let t = at.sub_term(pool, seq).ok_or(LogicError::BadPosition)?;
+        if !pool[t].is_closed() {
+            return Err(ApplyError::SkolemDependsOnBinder);
+        }
+    }
+    let mut b = b.clone();
+    for (k, &sv) in rule.skolem_svs().iter().enumerate() {
+        let d = rule.sv(sv);
+        let SvKind::Skolem { definitional } = d.kind else {
+            unreachable!("skolem_svs lists Skolem schema variables only")
+        };
+        let sort = match d.sort {
+            SortReq::Sub(s) => s,
+            SortReq::Slot(i) => b.slot(i).ok_or(ApplyError::UnboundSlot(i))?,
+            SortReq::Any => unreachable!("rejected by RuleBuilder::finish"),
+        };
+        let skolem = SkolemId {
+            definitional,
+            depth,
+            index: k as u64,
+        };
+        b.put_skolem(sv, pool.mk_skolem(sort, skolem)?);
+    }
+    apply(pool, rule, id, seq, find, &b, checks)
+}
+
+fn apply(
     pool: &mut TermPool,
     rule: &Rule,
     id: RuleId,

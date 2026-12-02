@@ -266,6 +266,9 @@ type Rules = Vec<Rule>;
 pub struct Rule {
     pub id: NodeId,
     pub name: Ident,
+    /// `\sortVar S;`: sort variables of the rule, usable in the sorts of its schema variables and
+    /// as generic arguments in its terms (`all<S>(b)`).
+    pub sort_vars: Vec<GenericParam>,
     pub schema_vars: Vec<SchemaVarDecl>,
     pub assumes: Option<Spanned<TermOrSeq>>,
     pub find: Option<Spanned<TermOrSeq>>,
@@ -279,8 +282,27 @@ pub struct Rule {
 pub struct SchemaVarDecl {
     pub id: NodeId,
     pub span: Span,
+    pub kind: SchemaVarKind,
     pub name: Ident,
     pub sort: Sort,
+}
+
+/// A declaration at the start of a rule: a sort variable or a schema variable (in any order).
+#[derive(Debug, Clone)]
+pub enum RuleVarDecl {
+    Sort(GenericParam),
+    Schema(SchemaVarDecl),
+}
+
+/// What a schema variable stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaVarKind {
+    /// `\schemaVar`: a term or formula that the rule matches or is given.
+    Plain,
+    /// `\skolemVar`: a fresh constant made when the rule is applied. `definitional`
+    /// (`\skolemVar[definitional]`) marks a constant that abbreviates a term through an equation
+    /// the rule adds.
+    Skolem { definitional: bool },
 }
 
 #[derive(Debug, Clone)]

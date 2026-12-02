@@ -72,6 +72,11 @@ fn name_of<'a, T>(s: &'a Show<'_, T>, sym: Symbol) -> &'a str {
 
 impl Display for Show<'_, OpIdx> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        // Skolem constants carry no name: `sk_<depth>_<index>`, `def_..` for definitional ones
+        if let Some(id) = self.pool.skolem_id(self.what) {
+            let prefix = if id.definitional { "def" } else { "sk" };
+            return write!(f, "{prefix}_{}_{}", id.depth, id.index);
+        }
         let d = &self.pool[self.what];
         f.write_str(name_of(self, self.pool.sig.op_decl(d.decl()).name))?;
         write_gen_args(self.pool, self.names, d.generics(), f)?;

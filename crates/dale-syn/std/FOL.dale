@@ -15,6 +15,51 @@
 
   \functions {
     \rigid \boundVar var<S>(NUMBER) -> S;
-    \rigid subst<S>(S) -> S;
+    \rigid subst<S, T>{S: 1}(S, T) -> T;
+  }
+
+  \rulesets {
+    // Instantiating quantifiers; not automatic yet (the instance `t` is supplied from outside).
+    gamma { top }
+    // Skolemization: non-branching, so as cheap as the other decomposition rules.
+    delta { top }
+  }
+
+  \rules {
+    allLeft {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar t: S;
+      \find(all<S>(b) ==>)
+      \add(subst(t, b) ==>)
+      \rulesets(gamma)
+    }
+
+    exRight {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar t: S;
+      \find(==> exists<S>(b))
+      \add(==> subst(t, b))
+      \rulesets(gamma)
+    }
+
+    allRight {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \skolemVar sk: S;
+      \find(==> all<S>(b))
+      \replacewith(==> subst(sk, b))
+      \rulesets(delta)
+    }
+
+    exLeft {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \skolemVar sk: S;
+      \find(exists<S>(b) ==>)
+      \replacewith(subst(sk, b) ==>)
+      \rulesets(delta)
+    }
   }
 }

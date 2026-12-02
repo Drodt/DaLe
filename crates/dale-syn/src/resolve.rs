@@ -1011,8 +1011,11 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
     }
 
     fn visit_rule(&mut self, x: &'ast raw::Rule) {
+        // schema variables (op namespace) and `\sortVar`s (sort namespace) are rule-local
         self.with_scope(Namespace::OpNS, ScopeKind::Rule, |this| {
-            visit_rule(this, x);
+            this.with_scope(Namespace::SortNS, ScopeKind::Rule, |this| {
+                visit_rule(this, x);
+            });
         });
         self.add_res(
             Namespace::RuleNS,

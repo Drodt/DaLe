@@ -100,6 +100,12 @@ impl Bindings {
         self.matched[k].1 = index;
     }
 
+    /// Instantiates the Skolem schema variable `sv` with the closed term `t` (used by
+    /// [`apply_rule_at`](crate::apply_rule_at) on its own copy of the bindings).
+    pub(crate) fn put_skolem(&mut self, sv: SvId, t: TermIdx) {
+        self.svs[sv.0 as usize] = Some((t, 0));
+    }
+
     /// The generic argument bound to slot `i`.
     pub fn slot(&self, i: u32) -> Option<SortIdx> {
         self.slots[i as usize]
@@ -405,6 +411,8 @@ fn bind_sv(
     match decl.kind {
         SvKind::Formula if !is_formula => return false,
         SvKind::Term if is_formula => return false,
+        // made by `apply_rule_at`, never matched or supplied
+        SvKind::Skolem { .. } => return false,
         _ => {}
     }
     match decl.sort {
@@ -481,6 +489,11 @@ fn term_steps(
     let Find::Term(p) = rule.find() else {
         return ControlFlow::Continue(());
     };
+    // A Skolem constant is closed: it cannot stand for something that depends on the variables
+    // of binders around the find (that would need a Skolem function).
+    if !rule.skolem_svs().is_empty() && !pool[t].is_closed() {
+        return ControlFlow::Continue(());
+    }
     let cx = Ctx {
         pool,
         rule,

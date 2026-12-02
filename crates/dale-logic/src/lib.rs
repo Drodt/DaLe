@@ -43,7 +43,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{Applied, ApplyError, apply_rule, instance_is};
+pub use apply::{Applied, ApplyError, apply_rule, apply_rule_at, instance_is};
 pub use display::Show;
 pub use error::LogicError;
 pub use ids::{NodeId, OpDeclId, OpIdx, SortDeclId, SortIdx, StepId, TermIdx, ViewId};
@@ -67,5 +67,5 @@ pub use sequent::{
 };
 pub use sig::{
     Binding, GenParam, MetaKind, MetaValue, OpDecl, OpFlags, OpKind, SigError, Signature,
-    SignatureBuilder, SortDecl, SortKind, SortPat, binds_arg,
+    SignatureBuilder, SkolemId, SortDecl, SortKind, SortPat, binds_arg,
 };

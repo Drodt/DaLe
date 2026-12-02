@@ -3,7 +3,7 @@
 
 use dale_logic::{
     NewFormulas, NodeId, ProofTree, Rule, RuleIndex, Sequent, Side, SortCheck, TermPool, ViewId,
-    apply_rule,
+    apply_rule_at,
 };
 use dale_theory::Theory;
 
@@ -230,13 +230,16 @@ impl<C: CostModel> Shared<'_, C> {
             }
         }?;
         let rule = &self.rules[best.rule as usize];
-        let applied = apply_rule(
+        // the depth of the goal in the whole proof identifies the Skolem constants of the step
+        let node_depth = depth0 + tree.node(g.node).depth();
+        let applied = apply_rule_at(
             pool,
             rule,
             best.rule,
             &seq,
             best.find.as_ref(),
             &best.bindings,
+            node_depth as u64,
             self.cfg.checks,
         )
         // a match of a checked rule always applies; anything else is a bug in a lower layer

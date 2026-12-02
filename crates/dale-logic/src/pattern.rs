@@ -34,6 +34,11 @@ pub enum SvKind {
     Term,
     /// Matches formulas.
     Formula,
+    /// A fresh Skolem constant that [`apply_rule_at`](crate::apply_rule_at) makes
+    /// (`\skolemVar`, `\skolemVar[definitional]`). It occurs only in templates, never in a pattern
+    /// or condition, and is not free ([`Rule::free_svs`]): nobody supplies it. Its sort is
+    /// [`SortReq::Sub`] (the constant gets exactly that sort) or [`SortReq::Slot`].
+    Skolem { definitional: bool },
 }
 
 /// Restriction on the sort of what a schema variable matches.
@@ -193,8 +198,11 @@ pub struct Rule {
     pub(crate) conds: Vec<Cond>,
     pub(crate) tmpls: Vec<TmplNode>,
     pub(crate) goals: Vec<GoalTemplate>,
-    /// The schema variables no pattern binds, in declaration order.
+    /// The schema variables no pattern binds, in declaration order (without Skolem ones).
     pub(crate) free: Vec<SvId>,
+    /// The Skolem schema variables, in declaration order; the position is the constant's
+    /// [`SkolemId::index`](crate::SkolemId::index).
+    pub(crate) skolems: Vec<SvId>,
 }
 
 impl Rule {
@@ -237,6 +245,11 @@ impl Rule {
     pub fn is_free(&self, sv: SvId) -> bool {
         self.free.contains(&sv)
     }
+    /// The Skolem schema variables ([`SvKind::Skolem`]), in declaration order: applying the rule
+    /// instantiates the `k`-th with a fresh constant of index `k`.
+    pub fn skolem_svs(&self) -> &[SvId] {
+        &self.skolems
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,6 +281,11 @@ pub enum PatternError {
     BadReplace,
     /// Some but not all generic arguments of a template operator are inferred.
     MixedInfer,
+    /// A Skolem schema variable in a pattern or condition: Skolem constants are made when the
+    /// rule is applied, so nothing can match them.
+    SkolemInPattern(SvId),
+    /// A Skolem schema variable of [`SortReq::Any`]: the constant needs a sort.
+    SkolemSort(SvId),
 }
 
 /// Builds a [`Rule`], checking each node against the signature.
@@ -472,17 +490,35 @@ impl RuleBuilder {
                 seen[s.0 as usize] = true;
             }
         }
+        let is_skolem = |s: SvId| matches!(self.svs[s.0 as usize].kind, SvKind::Skolem { .. });
         for c in &self.conds {
             let Cond::NoFreeVar { sv, .. } = c;
+            if (sv.0 as usize) < self.svs.len() && is_skolem(*sv) {
+                return Err(PatternError::SkolemInPattern(*sv));
+            }
             match seen.get(sv.0 as usize) {
                 Some(true) => {}
                 _ => return Err(PatternError::UnboundInCond(*sv)),
             }
         }
+        let mut skolems = Vec::new();
+        for (i, d) in self.svs.iter().enumerate() {
+            let sv = SvId(i as u32);
+            if let SvKind::Skolem { .. } = d.kind {
+                if seen[i] {
+                    return Err(PatternError::SkolemInPattern(sv));
+                }
+                if d.sort == SortReq::Any {
+                    return Err(PatternError::SkolemSort(sv));
+                }
+                skolems.push(sv);
+            }
+        }
         // Schema variables that no pattern binds are free: supplied from outside when applying.
+        // Skolem ones are made when applying.
         let free = (0..self.svs.len() as u32)
             .map(SvId)
-            .filter(|s| !seen[s.0 as usize])
+            .filter(|s| !seen[s.0 as usize] && !is_skolem(*s))
             .collect();
         // templates: consistent replacement
         let n_tmpl = self.tmpls.len() as u32;
@@ -525,6 +561,7 @@ impl RuleBuilder {
             assumes: self.assumes,
             conds: self.conds,
             free,
+            skolems,
         })
     }
 

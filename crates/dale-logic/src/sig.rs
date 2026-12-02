@@ -96,6 +96,27 @@ pub enum OpKind {
     /// The bound variable operator (`var<S>(NUMBER) -> S`): one sort parameter, one `Nat` meta
     /// argument (the de Bruijn index; 0 is the closest enclosing binder), no subterms.
     BoundVar,
+    /// The operator of the Skolem constants that rules make with `\skolemVar`
+    /// (`skolem<S>(NUMBER, NUMBER) -> S`, see [`OpDecl::skolem`]): one sort parameter, two `Nat`
+    /// meta arguments, no subterms. The meta arguments identify the constant on its proof branch:
+    /// the depth of the node the rule was applied to and the number of the Skolem schema variable
+    /// in the rule. `definitional` constants (`\skolemVar[definitional]`) abbreviate a term
+    /// through an equation; the term order puts them below everything but literals.
+    Skolem {
+        definitional: bool,
+    },
+}
+
+/// Which Skolem constant an operator of kind [`OpKind::Skolem`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SkolemId {
+    pub definitional: bool,
+    /// The depth of the proof node the rule that made the constant was applied to. Depths grow
+    /// strictly along a branch, and one rule is applied per node, so `(depth, index)` is fresh on
+    /// the branch. Sibling branches reuse identities, which is harmless: they are independent.
+    pub depth: u64,
+    /// The number of the Skolem schema variable among those of the rule (declaration order).
+    pub index: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -148,6 +169,18 @@ pub struct OpDecl {
 }
 
 impl OpDecl {
+    /// The Skolem operator `name<S>(NUMBER, NUMBER) -> S` (rigid), of kind
+    /// [`OpKind::Skolem`]. A signature has at most one per value of `definitional`; loaders add
+    /// both, so that any rule can use `\skolemVar`.
+    pub fn skolem(name: Symbol, definitional: bool) -> Self {
+        let mut d = OpDecl::new(name, Vec::new(), SortPat::Param(0));
+        d.kind = OpKind::Skolem { definitional };
+        d.flags.rigid = true;
+        d.generics = vec![GenParam { name }];
+        d.meta = vec![MetaKind::Nat, MetaKind::Nat];
+        d
+    }
+
     pub fn new(name: Symbol, args: Vec<SortPat>, result: SortPat) -> Self {
         Self {
             name,
@@ -178,6 +211,8 @@ pub enum SigError {
     BindingOutOfRange(Symbol),
     /// A bound variable operator that does not have the required shape.
     BadBoundVar(Symbol),
+    /// A Skolem operator that does not have the shape of [`OpDecl::skolem`].
+    BadSkolem(Symbol),
 }
 
 /// The declarations of a logic. Built with a [`SignatureBuilder`], immutable afterwards.
@@ -224,6 +259,13 @@ impl Signature {
     pub fn bound_var(&self) -> Option<OpDeclId> {
         self.op_decls()
             .find(|(_, d)| d.kind == OpKind::BoundVar)
+            .map(|(id, _)| id)
+    }
+
+    /// The Skolem operator of the given kind, if declared (there is at most one of each).
+    pub fn skolem(&self, definitional: bool) -> Option<OpDeclId> {
+        self.op_decls()
+            .find(|(_, d)| d.kind == OpKind::Skolem { definitional })
             .map(|(id, _)| id)
     }
 }
@@ -294,6 +336,22 @@ impl SignatureBuilder {
                 && decl.bind.is_none();
             if !ok {
                 return Err(SigError::BadBoundVar(decl.name));
+            }
+        }
+        if let OpKind::Skolem { definitional } = decl.kind {
+            let ok = decl.generics.len() == 1
+                && decl.meta == [MetaKind::Nat, MetaKind::Nat]
+                && decl.args.is_empty()
+                && decl.result == SortPat::Param(0)
+                && decl.bind.is_none()
+                && decl.flags.rigid
+                && !decl.flags.unique;
+            let taken = self
+                .ops
+                .iter()
+                .any(|d| d.kind == OpKind::Skolem { definitional });
+            if !ok || taken {
+                return Err(SigError::BadSkolem(decl.name));
             }
         }
         let id = OpDeclId::from_u32(self.ops.len() as u32);

@@ -302,6 +302,9 @@ pub fn visit_term_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TermKind<'a>
 pub fn visit_rule<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Rule<'a>) {
     v.visit_def_id(&x.id);
     v.visit_ident(&x.name);
+    for p in x.sort_vars {
+        v.visit_generic_param(p);
+    }
     for sv in x.schema_vars {
         v.visit_schema_var_decl(sv);
     }

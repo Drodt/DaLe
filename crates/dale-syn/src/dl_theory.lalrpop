@@ -367,11 +367,22 @@ SortModifiers: SortModifiers = {
 // Generic parameters and arguments are sorts: `Seq<E>`, `Seq<int>`.
 GenericParam: GenericParam = <name:Ident> => GenericParam { name, id: ctx.id() };
 
+// Terms of rules; generic arguments may be explicit (`all<S>(b)`, with a `\sortVar S`).
 Term: Term = {
     <start: @L> <p:Path> "(" <args:Comma<Term>> ")" <end: @R> => Term {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: TermKind::Call(p, args)
+    },
+    <start: @L> <p:Path> "<" <g:Comma<Sort>> ">" "(" <args:Comma<Term>> ")" <end: @R> => Term {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        kind: TermKind::ParametricCall(p, g, args)
+    },
+    <start: @L> <p:Path> "<" <g:Comma<Sort>> ">" <end: @R> => Term {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        kind: TermKind::ParametricPath(p, g)
     },
     <start: @L> <p:Path> <end: @R> => Term {
         id: ctx.id(),
@@ -381,16 +392,26 @@ Term: Term = {
 }
 
 Rule: Rule = {
-    <start: @L> <name:Ident> "{" 
-        <schema_vars:SchemaVarDecl*> 
+    <start: @L> <name:Ident> "{"
+        <decls:RuleVarDecl*>
         <assumes:Assumes?>
         <find:Find?>
         <goal_specs:GoalSpecs>
         <rule_sets:RuleRuleSets?>
         <display_name:DisplayName?>
-    "}" <end: @R> => Rule {
+    "}" <end: @R> => {
+      let mut sort_vars = Vec::new();
+      let mut schema_vars = Vec::new();
+      for d in decls {
+          match d {
+              RuleVarDecl::Sort(p) => sort_vars.push(p),
+              RuleVarDecl::Schema(s) => schema_vars.push(s),
+          }
+      }
+      Rule {
         id: ctx.id(),
         name,
+        sort_vars,
         schema_vars,
         assumes,
         find,
@@ -398,15 +419,41 @@ Rule: Rule = {
         rule_sets,
         display_name,
         span: ctx.span(start, end)
+      }
     }
+}
+
+// The declarations at the start of a rule, in any order: `\sortVar S;` and schema variables.
+RuleVarDecl: RuleVarDecl = {
+    "\\sortVar" <p:GenericParam> ";" => RuleVarDecl::Sort(p),
+    <s:SchemaVarDecl> => RuleVarDecl::Schema(s),
 }
 
 SchemaVarDecl: SchemaVarDecl = {
     <start: @L> "\\schemaVar" <name:Ident> ":" <sort:Sort> ";" <end: @R> => SchemaVarDecl {
         id: ctx.id(),
         span: ctx.span(start, end),
+        kind: SchemaVarKind::Plain,
         name,
         sort
+    },
+    // `\skolemVar sk: S;` and `\skolemVar[definitional] sk: S;`. The modifier is an identifier,
+    // so that `definitional` stays usable as a name elsewhere.
+    <start: @L> "\\skolemVar" <m:("[" <Ident> "]")?> <name:Ident> ":" <sort:Sort> ";" <end: @R> =>? {
+        let definitional = match m {
+            None => false,
+            Some(m) if ctx.get_symbol(m.node) == "definitional" => true,
+            Some(_) => return Err(ParseError::User {
+                error: "unknown \\skolemVar modifier (expected `definitional`)",
+            }),
+        };
+        Ok(SchemaVarDecl {
+            id: ctx.id(),
+            span: ctx.span(start, end),
+            kind: SchemaVarKind::Skolem { definitional },
+            name,
+            sort,
+        })
     }
 }
 

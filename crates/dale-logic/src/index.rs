@@ -179,6 +179,7 @@ impl<E: Copy> Table<E> {
                 let kind_ok = match w.kind {
                     SvKind::Formula => is_formula,
                     SvKind::Term => !is_formula,
+                    SvKind::Skolem { .. } => false,
                 };
                 let sort_ok = match w.sort {
                     SortReq::Any | SortReq::Slot(_) => true,
