@@ -5,4 +5,8 @@
   \predicates {
     \rigid eq(Any, Any);
   }
+
+  \rulesets {
+    apply_equations { top }
+  }
 }

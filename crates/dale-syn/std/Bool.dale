@@ -3,7 +3,7 @@
 
 \theory Bool {
   \use Prop::{not, equiv, true, false, PREFER, concrete};
-  \use Eq::eq;
+  \use Eq::{eq, apply_equations};
   \use IfThenElse::ifThenElse;
 
   \sorts {
@@ -79,6 +79,24 @@
         \replacewith(eq(b, FALSE))
         \rulesets(simplify_bool)
         \displayname "bool commute"
+    }
+
+    apply_eq_bool_true {
+        \schemaVar b: bool;
+        \assumes(==> eq(b, TRUE))
+        \find(b)
+        \replacewith(FALSE)
+        \rulesets(apply_equations)
+        \displayname "apply_eq_bool"
+    }
+
+    apply_eq_bool_false {
+        \schemaVar b: bool;
+        \assumes(==> eq(b, FALSE))
+        \find(b)
+        \replacewith(TRUE)
+        \rulesets(apply_equations)
+        \displayname "apply_eq_bool"
     }
   }
 }
