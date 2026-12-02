@@ -365,10 +365,24 @@ pub struct Rule<'ir> {
     pub schema_vars: &'ir [SchemaVarDecl<'ir>],
     pub assumes: Option<(Span, TermOrSeq<'ir>)>,
     pub find: Option<(Span, TermOrSeq<'ir>)>,
+    /// `\varcond(..)`.
+    pub var_conds: &'ir [VarCond<'ir>],
     pub goal_specs: GoalSpecs<'ir>,
     pub rule_sets: Option<(Span, &'ir [RuleSetRef<'ir>])>,
     pub display_name: Option<Ident>,
     pub span: Span,
+}
+
+/// A variable condition of a rule (see `raw_theory::VarCond`).
+#[derive(Debug, Clone, Copy)]
+pub enum VarCond<'ir> {
+    /// `\notFreeIn(sv, index)`: the variable of the `index`-th binder around `sv` (0: the closest)
+    /// does not occur in what `sv` matched.
+    NotFreeIn {
+        span: Span,
+        sv: &'ir Term<'ir>,
+        index: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]

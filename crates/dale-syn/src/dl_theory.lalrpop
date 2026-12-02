@@ -396,6 +396,7 @@ Rule: Rule = {
         <decls:RuleVarDecl*>
         <assumes:Assumes?>
         <find:Find?>
+        <var_conds:VarConds?>
         <goal_specs:GoalSpecs>
         <rule_sets:RuleRuleSets?>
         <display_name:DisplayName?>
@@ -415,12 +416,27 @@ Rule: Rule = {
         schema_vars,
         assumes,
         find,
+        var_conds: var_conds.unwrap_or_default(),
         goal_specs,
         rule_sets,
         display_name,
         span: ctx.span(start, end)
       }
     }
+}
+
+// `\varcond(\notFreeIn(b), \notFreeIn(c, 1))`
+VarConds: Vec<VarCond> = "\\varcond" "(" <cs:Comma<VarCond>> ")" => cs;
+
+VarCond: VarCond = {
+    <start: @L> "\\notFreeIn" "(" <sv:Term> <index:("," <Int>)?> ")" <end: @R> =>? {
+        let index = match index {
+            None => 0,
+            Some(i) if i >= 0 => i as u64,
+            Some(_) => return Err(ParseError::User { error: "a binder index is not negative" }),
+        };
+        Ok(VarCond::NotFreeIn { span: ctx.span(start, end), sv, index })
+    },
 }
 
 // The declarations at the start of a rule, in any order: `\sortVar S;` and schema variables.

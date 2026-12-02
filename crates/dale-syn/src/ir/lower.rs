@@ -508,6 +508,15 @@ impl<'ir> LowerCtx<'ir> {
             .find
             .as_ref()
             .map(|s| (self.lower_span(&s.span), self.lower_term_or_seq(&s.node)));
+        let var_conds = self
+            .arena
+            .alloc_from_iter(r.var_conds.iter().map(|c| match c {
+                raw::VarCond::NotFreeIn { span, sv, index } => VarCond::NotFreeIn {
+                    span: self.lower_span(span),
+                    sv: self.arena.alloc(self.lower_term(sv)),
+                    index: *index,
+                },
+            }));
         let goal_specs = self.lower_goal_specs(&r.goal_specs);
         let rule_sets: Option<(Span, &[RuleSetRef<'_>])> = r.rule_sets.as_ref().map(|rs| {
             (
@@ -526,6 +535,7 @@ impl<'ir> LowerCtx<'ir> {
             schema_vars,
             assumes,
             find,
+            var_conds,
             goal_specs,
             rule_sets,
             display_name,

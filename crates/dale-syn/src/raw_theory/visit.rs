@@ -299,6 +299,11 @@ pub fn visit_rule<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Rule) {
     if let Some(f) = &x.find {
         v.visit_term_or_seq(&f.node);
     }
+    for c in &x.var_conds {
+        match c {
+            VarCond::NotFreeIn { sv, .. } => v.visit_term(sv),
+        }
+    }
     v.visit_goal_specs(&x.goal_specs);
     if let Some(rs) = &x.rule_sets {
         v.visit_rule_sets(rs);

@@ -272,6 +272,8 @@ pub struct Rule {
     pub schema_vars: Vec<SchemaVarDecl>,
     pub assumes: Option<Spanned<TermOrSeq>>,
     pub find: Option<Spanned<TermOrSeq>>,
+    /// `\varcond(..)`: conditions on the instantiation, checked after matching.
+    pub var_conds: Vec<VarCond>,
     pub goal_specs: GoalSpecs,
     pub rule_sets: Option<Spanned<Vec<RuleSetRef>>>,
     pub display_name: Option<Spanned<Symbol>>,
@@ -285,6 +287,15 @@ pub struct SchemaVarDecl {
     pub kind: SchemaVarKind,
     pub name: Ident,
     pub sort: Sort,
+}
+
+/// A variable condition of a rule.
+#[derive(Debug, Clone)]
+pub enum VarCond {
+    /// `\notFreeIn(b)`, `\notFreeIn(b, i)`: the variable of the `i`-th binder (0, the default:
+    /// the closest one) around the schema variable `b` in the patterns does not occur in what `b`
+    /// matched. Patterns use de Bruijn indices, so a binder is named by its distance.
+    NotFreeIn { span: Span, sv: Term, index: u64 },
 }
 
 /// A declaration at the start of a rule: a sort variable or a schema variable (in any order).

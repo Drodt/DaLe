@@ -23,6 +23,10 @@
 //!   ([`SvKind::Skolem`]): applying the rule instantiates it with a fresh constant of sort `S`
 //!   ([`dale_logic::apply_rule_at`]). It may only occur in the goal specs.
 //!
+//! * `\varcond(\notFreeIn(b))` says that the variable of the closest binder around `b` in the
+//!   patterns does not occur in what `b` matched ([`Cond::NoFreeVar`]); `\notFreeIn(b, i)` names
+//!   the `i`-th binder outwards. `b` must occur in a pattern.
+//!
 //! Not supported yet (the rule is skipped with a message): meta arguments in rules, sort
 //! variables inside other sorts (`Seq<S>`), a term in `\assumes` or `\add`.
 
@@ -31,7 +35,7 @@ use std::sync::Arc;
 
 use dale_logic::Side;
 use dale_logic::{
-    GenPat, GenTmpl, GoalTemplate, OpDeclId, PatId, Replace, Rule, RuleBuilder, Signature,
+    Cond, GenPat, GenTmpl, GoalTemplate, OpDeclId, PatId, Replace, Rule, RuleBuilder, Signature,
     SortDeclId, SortIdx, SortReq, SvId, SvKind, TermIdx, TermPool, TmplId,
 };
 use dale_syn::Parsed;
@@ -195,6 +199,19 @@ impl RuleLower<'_> {
                 for t in ts {
                     let p = self.pat(t)?;
                     self.b.assume(side, p);
+                }
+            }
+        }
+        for c in r.var_conds {
+            match *c {
+                ir::VarCond::NotFreeIn { span, sv, index } => {
+                    let Head::Sv(sv) = self.head(sv)? else {
+                        return fail(span, "\\notFreeIn needs a schema variable");
+                    };
+                    let Ok(index) = u32::try_from(index) else {
+                        return fail(span, "binder index out of range");
+                    };
+                    self.b.cond(Cond::NoFreeVar { sv, index });
                 }
             }
         }

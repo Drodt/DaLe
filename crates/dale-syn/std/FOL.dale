@@ -23,6 +23,8 @@
     gamma { top }
     // Skolemization: non-branching, so as cheap as the other decomposition rules.
     delta { top }
+    // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
+    elim_quantifier { top }
   }
 
   \rules {
@@ -60,6 +62,25 @@
       \find(exists<S>(b) ==>)
       \replacewith(subst(sk, b) ==>)
       \rulesets(delta)
+    }
+
+    // simplification: a quantifier whose variable is unused
+    all_unused {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \find(all<S>(b))
+      \varcond(\notFreeIn(b))
+      \replacewith(b)
+      \rulesets(elim_quantifier)
+    }
+
+    ex_unused {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \find(exists<S>(b))
+      \varcond(\notFreeIn(b))
+      \replacewith(b)
+      \rulesets(elim_quantifier)
     }
   }
 }

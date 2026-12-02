@@ -56,6 +56,37 @@ fn non_tautologies_stay_open() {
     }
 }
 
+/// `all_unused` / `ex_unused` (with `\notFreeIn`) remove vacuous quantifiers, and only those.
+#[test]
+fn vacuous_quantifiers_are_removed() {
+    let mut table = TABLE.to_vec();
+    table.push(("elim_quantifier", Cost(-11000)));
+    let run = |seq: &str| {
+        let (mut th, s) = prop_goal(&format!("\\use std::FOL::*; {seq}"));
+        let costs = RulesetCosts::from_table(&th, &table);
+        let out = prove_theory(&mut th, &costs, s, &Config::default());
+        let stuck: Vec<String> = out
+            .stuck
+            .iter()
+            .map(|&g| {
+                th.pool
+                    .show_sequent(th.names(), out.tree.sequent(g))
+                    .to_string()
+            })
+            .collect();
+        (out.closed, stuck)
+    };
+    assert!(run("==> exists<Any>(all<Any>(imp(p0, p0)))").0);
+    assert!(run("all<Any>(and(p0, not(p0))) ==>").0);
+    // a quantifier whose variable is used stays (no other FOL rule is automatic here)
+    let (closed, stuck) = run("==> all<Any>(all<Any>(subst<Any, Formula>(var(1), p0)))");
+    assert!(!closed);
+    assert_eq!(
+        stuck,
+        [" ==> all<Any>(subst<Any, Formula>(var<Any>[0], p0))"]
+    );
+}
+
 #[test]
 fn sequent_problems() {
     assert!(proves("p0, imp(p0, p1) ==> p1", 1_000).closed);

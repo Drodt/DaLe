@@ -304,6 +304,74 @@ fn misplaced_skolem_variables_are_rejected() {
     assert!(e.contains("unknown \\skolemVar modifier"), "{e}");
 }
 
+/// `std::FOL` with predicates and a problem.
+fn fol_problem(seq: &str) -> Theory {
+    let text = format!(
+        "\\theory Q {{ \\use std::Prop::*; \\use std::FOL::*; \\predicates {{ p; q(Any); }} }}\n\
+         \\problem {{ \\use std::Prop::*; \\use std::FOL::*; \\use Q::*; {seq} }}"
+    );
+    Theory::load_text("Q.dale", text).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The terms where `rule` matches in the formulas of the problem.
+fn matches_of(th: &Theory, rule: &str) -> Vec<String> {
+    let rule = &th.rules[th.rule_named(rule).unwrap() as usize];
+    let seq = th.problem.clone().unwrap();
+    let mut out = Vec::new();
+    for &f in seq.antecedent().iter().chain(seq.succedent().iter()) {
+        SubtermWalk::default().walk(&th.pool, f, |t, _| {
+            let mut b = Bindings::new(rule);
+            let _ = match_term(&th.pool, rule, &seq, t, &mut b, &mut |_| {
+                out.push(show(th, t));
+                ControlFlow::Break(())
+            });
+            true
+        });
+    }
+    out
+}
+
+#[test]
+fn unused_quantifiers_need_not_free_in() {
+    let th =
+        fol_problem("==> all<Any>(p), exists<Any>(q(var(0))), all<Any>(exists<Any>(q(var(1))))");
+    let r = &th.rules[th.rule_named("all_unused").unwrap() as usize];
+    let [Cond::NoFreeVar { index: 0, .. }] = r.conds() else {
+        panic!("{:?}", r.conds())
+    };
+    // only quantifiers whose variable is unused match: the inner `exists` uses the outer
+    // variable, not its own
+    assert_eq!(matches_of(&th, "all_unused"), ["all<Any>(p)"]);
+    assert_eq!(
+        matches_of(&th, "ex_unused"),
+        ["exists<Any>(q(var<Any>[1]))"]
+    );
+}
+
+#[test]
+fn not_free_in_with_a_binder_index() {
+    // `b` is under two binders; index 1 is the outer one
+    let th = load_rule(
+        r"outer { \schemaVar b: Formula;
+                  \find(all<int>(all<int>(b)))
+                  \varcond(\notFreeIn(b, 1))
+                  \replacewith(all<int>(all<int>(b))) }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(th.skipped.is_empty(), "{:?}", th.skipped);
+    let r = &th.rules[th.rule_named("outer").unwrap() as usize];
+    assert!(matches!(r.conds(), [Cond::NoFreeVar { index: 1, .. }]));
+    // a schema variable that no pattern binds, or not a schema variable at all
+    let m = skipped(
+        r"bad { \schemaVar b: Formula; \find(le(zero, zero)) \varcond(\notFreeIn(b)) \replacewith(b) }",
+    );
+    assert!(m.contains("UnboundInCond"), "{m}");
+    let m = skipped(
+        r"bad { \schemaVar b: Formula; \find(all<int>(b)) \varcond(\notFreeIn(zero)) \replacewith(b) }",
+    );
+    assert!(m.contains("needs a schema variable"), "{m}");
+}
+
 #[test]
 fn sort_variables_are_rule_local() {
     // `S` of `allRight` is not visible in another rule
