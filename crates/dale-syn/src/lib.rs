@@ -576,67 +576,25 @@ mod tests {
 
     #[test]
     fn standard_library() {
-        // The library's files one after the other, in their order: one file of theories.
-        let mut ctx = ParserCtx::new();
-        let input: String = frontend::stdlib::THEORIES
+        // A theory using every theory of the library loads all of it, ordered by its uses.
+        let uses: String = frontend::stdlib::THEORIES
             .iter()
-            .map(|t| t.text)
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let rusty = match dl_theory::FileParser::new().parse(&mut ctx, &input) {
-            Ok(r) => r,
-            Err(e) => panic!("{}", err_report(&input, e)),
-        };
-
-        assert_eq!(frontend::stdlib::THEORIES.len(), rusty.items.len());
-
-        let ir_arena = DroplessArena::default();
-        let files = FileTable::default();
-        let cx = Ctx {
-            ir_arena: &ir_arena,
-            interner: &ctx.interner,
-            files: &files,
-        };
-        let resolver = resolve(cx, &rusty);
-        if !resolver.errors.is_empty() {
-            let e = &resolver.errors[0];
-            let start = e.span().0;
-            let pos = loc_to_pos(&input, start);
-            panic!(
-                "{}:{} '{}': {}",
-                pos.line,
-                pos.column,
-                get_line(&input, start),
-                e.format(cx)
-            )
+            .map(|t| format!("\\use std::{}::*;\n", t.name))
+            .collect();
+        let p = frontend::parse_text("All.dale".into(), format!("\\theory All {{\n{uses}}}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        for w in &p.warnings {
+            println!("{w:?}");
         }
-        let (ir, errors) = ir::lower::lower(rusty, cx, resolver);
-        if !errors.is_empty() {
-            let e = &errors[0];
-            let start = e.start;
-            let pos = loc_to_pos(&input, start);
-            panic!(
-                "{}:{} '{}': {}",
-                pos.line,
-                pos.column,
-                get_line(&input, start),
-                "No resolution"
-            )
-        }
-        let all = check::check_ir(&ir, cx.ir_arena, cx.interner);
-        for w in all.iter().filter(|e| e.is_warning()) {
-            println!("warning: {}", w.format());
-        }
-        let errors: Vec<_> = all.into_iter().filter(|e| !e.is_warning()).collect();
-        if !errors.is_empty() {
-            let e = &errors[0];
-            let id = e.id();
-            for i in ir.items {
-                println!("{:?}", i.1)
-            }
-            println!("{}", get_line(&input, 837));
-            panic!("{id:?} {}", e.format());
-        }
+        let names: Vec<_> = p
+            .map
+            .file
+            .theories()
+            .iter()
+            .map(|t| p.name(t.name.name))
+            .collect();
+        assert_eq!(frontend::stdlib::THEORIES.len() + 1, names.len());
+        let pos = |n: &str| names.iter().position(|x| *x == n).unwrap();
+        assert!(pos("Prop") < pos("Eq") && pos("Eq") < pos("Bool") && pos("Bool") < pos("RFOL"));
     }
 }
