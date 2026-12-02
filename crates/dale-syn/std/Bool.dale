@@ -2,6 +2,10 @@
 // `\use std::Bool::*;`). Within the library, theories name each other by their bare names.
 
 \theory Bool {
+  \use Prop::{not, equiv, true, false, PREFER, concrete};
+  \use Eq::eq;
+  \use IfThenElse::ifThenElse;
+
   \sorts {
     bool;
   }
@@ -9,5 +13,72 @@
   \functions {
     \rigid TRUE -> bool;
     \rigid FALSE -> bool;
+  }
+
+  \rulesets {
+    simplify_bool { PREFER + 300 }
+  }
+
+  \rules {
+    bool_eq {
+      \schemaVar b: bool;
+      \find(eq(b, b))
+      \replacewith(true)
+      \rulesets(simplify_bool, concrete)
+    }
+
+    bool_eq_2 {
+        \schemaVar b1: bool;
+        \schemaVar b2: bool;
+        \find(equiv(eq(b1, TRUE), eq(b2, TRUE)))
+        \replacewith(eq(b1, b2))
+        \rulesets(simplify_bool, concrete)
+        \displayname "bool_eq"
+    }
+
+    bool_not_eq_1 {
+        \find(eq(TRUE, FALSE))
+        \replacewith(false)
+        \rulesets(simplify_bool, concrete)
+        \displayname "bool_not_eq"
+    }
+
+    bool_not_eq_2 {
+        \find(eq(FALSE, TRUE))
+        \replacewith(false)
+        \rulesets(simplify_bool, concrete)
+        \displayname "bool_not_equal"
+    }
+
+    true_to_not_false {
+        \schemaVar b: bool;
+        \find(eq(b, TRUE))
+        \replacewith(not(eq(b, FALSE)))
+    }
+
+    // anything to ...=TRUE:
+
+    false_to_not_true {
+        \schemaVar b: bool;
+        \find(eq(b, FALSE))
+        \replacewith(not(eq(b, TRUE)))
+        \rulesets(simplify_bool, concrete)
+    }
+
+    bool_true_commute {
+        \schemaVar b: bool;
+        \find(eq(TRUE, b))
+        \replacewith(eq(b, TRUE))
+        \rulesets(simplify_bool)
+        \displayname "bool commute"
+    }
+
+    bool_false_commute {
+        \schemaVar b: bool;
+        \find(eq(FALSE, b))
+        \replacewith(eq(b, FALSE))
+        \rulesets(simplify_bool)
+        \displayname "bool commute"
+    }
   }
 }

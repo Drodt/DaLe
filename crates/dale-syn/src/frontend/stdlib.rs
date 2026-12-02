@@ -47,7 +47,7 @@ macro_rules! std_theories {
 /// The library, in the order its theories are declared in the `std` module: a theory can only
 /// use the ones before it.
 pub const THEORIES: &[StdTheory] =
-    std_theories!["Prop", "FOL", "IfThenElse", "Bool", "Int", "RFOL"];
+    std_theories!["Prop", "FOL", "IfThenElse", "Eq", "Bool", "Int", "RFOL"];
 
 /// The paths that can name a theory (or something in one), with the declarations of modules and
 /// theories, in some items.
@@ -177,6 +177,25 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_file_is_listed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/std");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().into_string().unwrap();
+                name.strip_suffix(".dale").map(str::to_string)
+            })
+            .collect();
+        files.sort();
+        let mut listed: Vec<_> = THEORIES.iter().map(|t| t.name.to_string()).collect();
+        listed.sort();
+        assert_eq!(
+            files, listed,
+            "every file in {dir} must be listed in `THEORIES`"
+        );
+    }
 
     #[test]
     fn every_file_is_one_theory_of_its_name() {

@@ -1,7 +1,7 @@
 use dale_util::hash::FxMap;
 
 use dale_util::arena::DroplessArena;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use super::*;
 use crate::{
@@ -117,40 +117,89 @@ impl<'ir> LowerCtx<'ir> {
         }
     }
 
+    /// The ids of the IR items of a raw item: one, except for a nested `\\use` (`\\use T::{a, b};`),
+    /// which becomes one item per leaf (`\\use T::a; \\use T::b;`).
     fn lower_item_refs(&mut self, item: &raw::Item) -> SmallVec<[ItemId; 1]> {
-        let mut ids = smallvec![ItemId {
-            id: self.lower_node_id(item.id)
-        }];
-        if let raw::ItemKind::Use(use_tree) = &item.kind {
-            self.lower_item_id_use_tree(use_tree, &mut ids);
+        let mut ids = SmallVec::new();
+        match &item.kind {
+            raw::ItemKind::Use(
+                tree @ raw::UseTree {
+                    kind: raw::UseTreeKind::Nested { .. },
+                    ..
+                },
+            ) => self.lower_item_id_use_tree(tree, &mut ids),
+            _ => ids.push(ItemId {
+                id: self.lower_node_id(item.id),
+            }),
         }
         ids
     }
 
+    /// The ids of the leaves of a nested use tree.
     fn lower_item_id_use_tree(&mut self, tree: &raw::UseTree, vec: &mut SmallVec<[ItemId; 1]>) {
-        match &tree.kind {
-            raw::UseTreeKind::Simple(_) | raw::UseTreeKind::Glob => {}
-            raw::UseTreeKind::Nested { items, .. } => {
-                for &(ref nested, id) in items {
-                    vec.push(ItemId {
-                        id: self.lower_node_id(id),
-                    });
-                    self.lower_item_id_use_tree(nested, vec);
-                }
+        let raw::UseTreeKind::Nested { items, .. } = &tree.kind else {
+            return;
+        };
+        for &(ref nested, id) in items {
+            if let raw::UseTreeKind::Nested { .. } = nested.kind {
+                self.lower_item_id_use_tree(nested, vec);
+            } else {
+                vec.push(ItemId {
+                    id: self.lower_node_id(id),
+                });
             }
         }
     }
 
-    fn lower_item(&mut self, item: &raw::Item) -> &'ir Item<'ir> {
+    fn lower_item(&mut self, item: &raw::Item) {
+        if let raw::ItemKind::Use(tree) = &item.kind
+            && let raw::UseTreeKind::Nested { .. } = tree.kind
+        {
+            let prefix = raw::Path {
+                segments: Vec::new(),
+                span: tree.span,
+            };
+            self.lower_nested_use(tree, &prefix);
+            return;
+        }
         let span = self.lower_span(&item.span);
-        let id = ItemId {
-            id: self.ir_id(item.id),
-        };
         let kind = self.lower_item_kind(&item.kind, item.id);
+        self.add_item(item.id, span, kind);
+    }
+
+    fn add_item(&mut self, raw_id: NodeId, span: Span, kind: ItemKind<'ir>) {
+        let id = ItemId {
+            id: self.ir_id(raw_id),
+        };
         let i = self.arena.alloc(Item { id, span, kind });
         let old = self.items.insert(id, i);
         assert!(old.is_none(), "Already have item for {id:?}");
-        i
+    }
+
+    /// Lowers the leaves of the nested use tree `tree` (below `prefix`), each to an item of its
+    /// own.
+    fn lower_nested_use(&mut self, tree: &raw::UseTree, prefix: &raw::Path) {
+        let raw::UseTreeKind::Nested { items, .. } = &tree.kind else {
+            unreachable!("not a nested use tree")
+        };
+        let prefix = raw::Path {
+            segments: prefix
+                .segments
+                .iter()
+                .chain(tree.prefix.segments.iter())
+                .cloned()
+                .collect(),
+            span: prefix.span,
+        };
+        for (t, id) in items {
+            if let raw::UseTreeKind::Nested { .. } = t.kind {
+                self.lower_nested_use(t, &prefix);
+            } else {
+                let span = self.lower_span(&t.span);
+                let kind = self.lower_use_tree(t, &prefix, *id);
+                self.add_item(*id, span, kind);
+            }
+        }
     }
 
     fn lower_item_kind(&mut self, kind: &raw::ItemKind, id: NodeId) -> ItemKind<'ir> {
@@ -225,10 +274,8 @@ impl<'ir> LowerCtx<'ir> {
                 let ident = self.lower_ident(&ident);
                 ItemKind::Use(path, UseKind::Single(ident))
             }
-            raw::UseTreeKind::Nested {
-                items: ref _trees, ..
-            } => {
-                todo!()
+            raw::UseTreeKind::Nested { .. } => {
+                unreachable!("nested use trees are lowered leaf by leaf")
             }
             raw::UseTreeKind::Glob => {
                 let res = self
@@ -328,9 +375,18 @@ impl<'ir> LowerCtx<'ir> {
         assert!(!res.is_empty());
         self.arena.alloc(UsePath {
             res,
-            segments: self
-                .arena
-                .alloc_from_iter(path.segments.iter().map(|seg| self.lower_path_segment(seg))),
+            segments: self.arena.alloc_from_iter(path.segments.iter().map(|seg| {
+                // The segments of the prefix of a nested use tree are shared by its leaves,
+                // and so are their ids.
+                match self.node_id_to_ir_id.get(&seg.id) {
+                    Some(&id) => PathSegment {
+                        id,
+                        ident: self.lower_ident(&seg.ident),
+                        span: self.lower_span(&seg.span),
+                    },
+                    None => self.lower_path_segment(seg),
+                }
+            })),
             span: self.lower_span(&path.span),
         })
     }

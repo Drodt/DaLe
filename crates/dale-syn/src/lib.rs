@@ -589,7 +589,7 @@ mod tests {
             Err(e) => panic!("{}", err_report(&input, e)),
         };
 
-        assert_eq!(6, rusty.items.len());
+        assert_eq!(frontend::stdlib::THEORIES.len(), rusty.items.len());
 
         let ir_arena = DroplessArena::default();
         let files = FileTable::default();

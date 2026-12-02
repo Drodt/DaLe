@@ -753,7 +753,7 @@ mod tests {
 
     #[test]
     fn std_is_reachable_by_paths_and_from_nested_modules() {
-        let src = "\\module M {\n  \\theory T {\n    \\use std::Prop::and;\n    \\predicates { p; }\n    \\rules { r { \\find(std::Prop::or(p, p)) \\replacewith(and(p, p)) } }\n  }\n}\n";
+        let src = "\\module M {\n  \\theory T {\n    \\use std::Prop::{and, Formula};\n    \\predicates { p; }\n    \\rules { r { \\find(std::Prop::or(p, p)) \\replacewith(and(p, p)) } }\n  }\n}\n";
         let p = text(src).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(vec!["Prop", "T"], theory_names(&p));
     }

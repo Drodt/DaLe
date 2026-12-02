@@ -1,0 +1,8 @@
+\theory Eq {
+  \use Prop::Any;
+  \use Prop::Formula;
+
+  \predicates {
+    \rigid eq(Any, Any);
+  }
+}

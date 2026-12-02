@@ -17,8 +17,4 @@
     \rigid \boundVar var<S>(NUMBER) -> S;
     \rigid subst<S>(S) -> S;
   }
-
-  \predicates {
-    \rigid eq(Any, Any);
-  }
 }
