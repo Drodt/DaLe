@@ -19,8 +19,9 @@
 //! `find_formula`, `assumes`, `sub`, `inst`, `is_instantiated`, `matched_assumes`,
 //! `different_assumes_and_find`, `different_replacewith_and_find`, `find_depth`,
 //! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
-//! `is_literal`, `has_op`, `scale`, `min`, `max`, `abs`, `directly_below_op_at_idx`,
-//! `not_below_quantifier`, `below_binder`, `count_max_d_path`, `count_pos_d_path`,
+//! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]), `scale`, `min`,
+//! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
+//! `count_max_d_path`, `count_pos_d_path`,
 //! `pure_pos_d_path`, `allowed_cut_position`, and `sum` / `any` / `all` over `sub_terms(t)`,
 //! `super_terms(find)` and `cut_positions(not, and, or, imp)`.
 //!
@@ -32,19 +33,21 @@
 //! ([`CostModel::is_volatile`]): its cost is computed on every goal.
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
-//! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the term
-//! orders (`term_smaller_than`, ...), `is_polynomial`, `find_rightish`, `no_self_application`,
-//! `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
+//! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the other term
+//! orders (`atoms_smaller_than`, `monomials_smaller_than`, `literals_smaller_than`),
+//! `is_polynomial`, `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
 //! `branch_mult_count`, `relevant_formulas` and the guard `eq_no_duplicate_app`.
 //!
 //! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`,
 //! `relevant_formulas` and `eq_no_duplicate_app` need a definition first (and the first two a
 //! way to name rules or rulesets in a cost expression, which the resolver does not have).
-//! TODO: the term orders, once a theory needs them (KeY: `TermSmallerThanFeature`).
+//! TODO: the monomial, atom and literal orders (KeY: `MonomialsSmallerThanFeature`, ...), once
+//! a theory has rules that need them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use dale_logic::{Find, Replace, Rule, RuleId, SvId};
+use dale_logic::{Find, Replace, Rule, RuleId, SvId, TermOrder};
 use dale_syn::cost as catalogue;
 use dale_syn::ir::{
     self, BinOp, CallArg, CostItemKind, Def, DefId, DefKind, Expr, ExprKind, ItemKind, Res,
@@ -75,6 +78,8 @@ enum RuleCost {
 #[derive(Clone, Debug)]
 pub struct CompiledCosts {
     rules: Vec<RuleCost>,
+    /// The term order of `term_smaller_than`.
+    order: Arc<TermOrder>,
     diags: Vec<Diag>,
     /// Some cost reads the history.
     history: bool,
@@ -91,6 +96,7 @@ impl CompiledCosts {
         });
         CompiledCosts {
             rules,
+            order: th.order.clone(),
             diags: c.diags,
             history,
         }
@@ -120,7 +126,7 @@ impl CostModel for CompiledCosts {
             RuleCost::Manual => Cost::TOP,
             RuleCost::Const(c) => *c,
             RuleCost::Expr { expr, slots, .. } => {
-                let v = Ev::new(cx, *slots).eval(expr);
+                let v = Ev::new(cx, &self.order, *slots).eval(expr);
                 eval::to_cost(v).unwrap_or(Cost::TOP)
             }
         }
@@ -681,6 +687,7 @@ impl<'t> Compiler<'t> {
             "is_atom" => call(B::IsAtom, args),
             "is_literal" => call(B::IsLiteral, args),
             "has_op" => call(B::HasOp, args),
+            "term_smaller_than" => call(B::TermSmaller, args),
             "scale" | "min" | "max" | "abs" => {
                 let b = match name {
                     "scale" => B::Scale,

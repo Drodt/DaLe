@@ -19,6 +19,9 @@
 //! `\find` alone ([`match_term_find`], [`match_sequent_find_at`]) and completes it against each
 //! goal's sequent with [`match_assumes`].
 //!
+//! A [`TermOrder`] compares terms (a lexicographic path ordering over a precedence of the
+//! operators that theories declare relatively).
+//!
 
 mod apply;
 mod arena;
@@ -27,6 +30,7 @@ mod error;
 mod ids;
 mod index;
 mod matcher;
+mod order;
 mod pattern;
 mod pool;
 mod pos;
@@ -48,6 +52,7 @@ pub use matcher::{
     Bindings, Instantiation, SetError, match_assumes, match_no_find, match_no_find_at,
     match_sequent, match_sequent_at, match_sequent_find_at, match_term, match_term_find,
 };
+pub use order::TermOrder;
 pub use pattern::{
     Assumes, Cond, Find, GenPat, MetaPat, PatId, PatNode, PatternError, Rule, RuleBuilder, SortReq,
     SvDecl, SvId, SvKind,

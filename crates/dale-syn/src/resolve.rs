@@ -895,6 +895,18 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
         }
     }
 
+    fn visit_term_order_decl(&mut self, x: &'ast raw::TermOrderDecl) {
+        let old_ns = self.expected_ns;
+        self.expected_ns = match x.kind {
+            raw::TermOrderKind::Literal => Namespace::OpNS,
+            raw::TermOrderKind::Sort => Namespace::SortNS,
+        };
+        for p in x.groups.iter().flatten() {
+            self.visit_path(p);
+        }
+        self.expected_ns = old_ns;
+    }
+
     fn visit_guard(&mut self, x: &'ast raw::Guard) {
         let seg = x.path.segments.last().expect("non-empty path");
         let res =

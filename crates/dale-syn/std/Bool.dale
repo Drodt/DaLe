@@ -15,6 +15,14 @@
     \rigid FALSE -> bool;
   }
 
+  // The boolean literals are below all symbols outside the literal class, and `bool` below the
+  // undeclared sorts (as in KeY, where `TRUE` / `FALSE` have literal weight 3 and `boolean` is a
+  // primitive sort).
+  \termorder {
+    \literal FALSE < TRUE;
+    \sort bool;
+  }
+
   \rulesets {
     simplify_bool { PREFER + 300 }
   }

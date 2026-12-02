@@ -585,8 +585,8 @@ fn binders_are_absent_in_propositional_formulas() {
 fn unsupported_builtins_make_rules_manual_with_a_message() {
     for (sets, what) in [
         (
-            "probe { if term_smaller_than(find, find) { 1 } else { 0 } }",
-            "`term_smaller_than`",
+            "probe { if atoms_smaller_than(find, find) { 1 } else { 0 } }",
+            "`atoms_smaller_than`",
         ),
         ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
@@ -840,4 +840,52 @@ fn history_guards() {
         got.sort();
         assert_eq!(got, want, "{guard}");
     }
+}
+
+/// `std::Bool` (with `std::Eq`), the constants `a`, `b`: `S` and `f(S) -> S`, and the problem
+/// `seq`.
+fn eq_problem(seq: &str) -> Theory {
+    let text = format!(
+        "\\theory T {{\n  \\use std::Prop::*;\n  \\use std::Eq::*;\n  \\use std::Bool::*;\n  \\sorts {{ S; }}\n  \\functions {{ a -> S; b -> S; f(S) -> S; c -> bool; }}\n  \\predicates {{ q(bool); }}\n}}\n\\problem {{\n  \\use std::Eq::*;\n  \\use std::Bool::*;\n  \\use T::*;\n  {seq}\n}}\n"
+    );
+    Theory::load_text("EqTest.dale", text).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn equations_are_oriented_by_the_term_order() {
+    let th = eq_problem("==> eq(a, f(a)), eq(f(a), a), eq(a, b), eq(b, a), eq(a, a)");
+    assert!(CompiledCosts::new(&th).diags().is_empty());
+    // swapped only if the left side is smaller (NORMALIZE = -5000); `a < b` by name
+    assert_eq!(
+        rule_costs(&th, "eq_symm"),
+        [
+            "S0[] eq(a, f(a)) = -5000",
+            "S1[] eq(f(a), a) = top",
+            "S2[] eq(a, b) = -5000",
+            "S3[] eq(b, a) = top",
+            "S4[] eq(a, a) = top",
+        ]
+    );
+}
+
+#[test]
+fn equations_are_applied_from_the_bigger_side() {
+    // `TRUE` is a literal, so it is smaller than `c`: `c` is rewritten (ORDERED_REWRITING), but
+    // not inside the equation itself
+    let th = eq_problem("==> eq(c, TRUE), q(c)");
+    assert_eq!(
+        rule_costs(&th, "apply_eq_bool_true"),
+        ["S0[0] c = top", "S1[0] c = -4000"]
+    );
+    // `FALSE < TRUE`: `eq(TRUE, FALSE)` rewrites `TRUE`, `eq(FALSE, TRUE)` does not rewrite `FALSE`
+    let th = eq_problem("==> eq(TRUE, FALSE), q(TRUE)");
+    assert_eq!(
+        rule_costs(&th, "apply_eq_bool_false"),
+        ["S0[0] TRUE = top", "S1[0] TRUE = -4000"]
+    );
+    let th = eq_problem("==> eq(FALSE, TRUE), q(FALSE)");
+    assert_eq!(
+        rule_costs(&th, "apply_eq_bool_true"),
+        ["S0[0] FALSE = top", "S1[0] FALSE = top"]
+    );
 }

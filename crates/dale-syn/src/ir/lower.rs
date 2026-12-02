@@ -241,6 +241,10 @@ impl<'ir> LowerCtx<'ir> {
                 self.arena
                     .alloc_from_iter(items.iter().map(|c| self.lower_cost_item(c))),
             ),
+            raw::ItemKind::TermOrder(decls) => ItemKind::TermOrder(
+                self.arena
+                    .alloc_from_iter(decls.iter().map(|d| self.lower_term_order_decl(d))),
+            ),
             raw::ItemKind::Problem(seq) => ItemKind::Problem(self.arena.alloc(self.lower_seq(seq))),
         }
     }
@@ -700,6 +704,26 @@ impl<'ir> LowerCtx<'ir> {
             .arena
             .alloc_from_iter(r.args.iter().map(|a| self.lower_expr(a)));
         RuleSetRef { id, path, args }
+    }
+
+    fn lower_term_order_decl(&mut self, d: &raw::TermOrderDecl) -> TermOrderDecl<'ir> {
+        let span = self.lower_span(&d.span);
+        let mut groups = Vec::with_capacity(d.groups.len());
+        for g in &d.groups {
+            let paths: Vec<Path<'ir>> = g
+                .iter()
+                .map(|p| {
+                    let last = p.segments.last().expect("non-empty path").id;
+                    self.lower_path(p, last)
+                })
+                .collect();
+            groups.push(&*self.arena.alloc_from_iter(paths));
+        }
+        TermOrderDecl {
+            span,
+            kind: d.kind,
+            groups: self.arena.alloc_from_iter(groups),
+        }
     }
 
     fn lower_rule_set_decl(&mut self, r: &raw::RuleSetDecl) -> RuleSetDecl<'ir> {

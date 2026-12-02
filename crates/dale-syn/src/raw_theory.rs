@@ -93,8 +93,30 @@ pub enum ItemKind {
     Rules(Rules),
     RuleSets(RuleSetDecls),
     Costs(Vec<CostItem>),
+    /// `\\termorder { ... }`: the theory's part of the term order.
+    TermOrder(Vec<TermOrderDecl>),
     /// The sequent of a `\\problem`.
     Problem(Seq),
+}
+
+/// What a `\\termorder` declaration orders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TermOrderKind {
+    /// `\\literal`: operators of the literal class, which is below all other operators.
+    Literal,
+    /// `\\sort`: sorts of the declared class, which is below all other sorts.
+    Sort,
+}
+
+/// `\\literal a, b < c < d;` or `\\sort bool;`: groups separated by `<`. Every element of a group
+/// is smaller than every element of the next group; a declaration of a single group only puts
+/// its elements into the class.
+#[derive(Debug, Clone)]
+pub struct TermOrderDecl {
+    pub id: NodeId,
+    pub span: Span,
+    pub kind: TermOrderKind,
+    pub groups: Vec<Vec<Path>>,
 }
 
 #[derive(Debug, Clone)]

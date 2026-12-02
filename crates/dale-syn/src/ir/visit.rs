@@ -184,6 +184,13 @@ pub fn visit_item_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ItemKind) {
                 v.visit_cost_item(c);
             }
         }
+        ItemKind::TermOrder(decls) => {
+            for d in *decls {
+                for p in d.groups.iter().flat_map(|g| g.iter()) {
+                    v.visit_path(p);
+                }
+            }
+        }
         ItemKind::Problem(seq) => v.visit_seq(seq),
     }
 }

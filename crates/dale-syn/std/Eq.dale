@@ -1,3 +1,10 @@
+// The standard library theory `Eq`, reached from other files as `std::Eq` (e.g.
+// `\use std::Eq::*;`). Within the library, theories name each other by their bare names.
+//
+// Equations are oriented and applied with the term order: `order_terms` turns `eq(l, r)` around
+// if `l` is the smaller side, and `apply_equations` rewrites with `eq(s, t)` only from the bigger
+// side `s` to the smaller side `t`.
+
 \theory Eq {
   \use Prop::Any;
   \use Prop::Formula;
@@ -6,7 +13,38 @@
     \rigid eq(Any, Any);
   }
 
+  \costs {
+    // Orienting an equation (KeY's `CostBand.NORMALIZE`).
+    const NORMALIZE: Cost = -5000;
+    // Rewriting with an oriented equation (KeY's `CombinationCost.ORDERED_REWRITING`).
+    const ORDERED_REWRITING: Cost = -4000;
+  }
+
   \rulesets {
-    apply_equations { top }
+    // The find is an equation `eq(l, r)` with `l` smaller than `r`.
+    order_terms {
+      if term_smaller_than(sub(find, 0), sub(find, 1)) { NORMALIZE } else { top }
+    }
+
+    // The first `\assumes` formula is an equation `eq(s, t)` with `t` smaller than `s`, and the
+    // find is not in that formula.
+    apply_equations {
+      let e = assumes(0);
+      if different_assumes_and_find && term_smaller_than(sub(e, 1), sub(e, 0)) {
+        ORDERED_REWRITING
+      } else {
+        top
+      }
+    }
+  }
+
+  \rules {
+    eq_symm {
+      \schemaVar l: Any;
+      \schemaVar r: Any;
+      \find(eq(l, r))
+      \replacewith(eq(r, l))
+      \rulesets(order_terms)
+    }
   }
 }

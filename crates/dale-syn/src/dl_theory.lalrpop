@@ -118,8 +118,26 @@ ItemKind: ItemKind = {
     "\\axioms" "{" "}" => ItemKind::Axioms(),
     "\\rules" "{" <rules:Rule*> "}" => ItemKind::Rules(rules),
     "\\rulesets" "{" <rs:RuleSetDecl*> "}" => ItemKind::RuleSets(rs),
-    "\\costs" "{" <cs:CostItem*> "}" => ItemKind::Costs(cs)
+    "\\costs" "{" <cs:CostItem*> "}" => ItemKind::Costs(cs),
+    "\\termorder" "{" <ds:TermOrderDecl*> "}" => ItemKind::TermOrder(ds),
 }
+
+// \termorder { \literal a, b < c < d; \sort bool; }
+TermOrderDecl: TermOrderDecl = {
+    <start: @L> <kind:TermOrderKind> <groups:Separated<TermOrderGroup, "<">> ";" <end: @R> => TermOrderDecl {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        kind,
+        groups,
+    }
+}
+
+TermOrderKind: TermOrderKind = {
+    "\\literal" => TermOrderKind::Literal,
+    "\\sort" => TermOrderKind::Sort,
+}
+
+TermOrderGroup: Vec<Path> = Separated<Path, ",">;
 
 UseTree: UseTree = {
     <start: @L> <prefix:Path> "::*" <end: @R> => UseTree {
@@ -147,8 +165,8 @@ UseTree: UseTree = {
 UseTreeWithId: (UseTree, NodeId) = <t:UseTree> => (t, ctx.id());
 
 Separated<T, S>: Vec<T> = {
-    <mut v:(<T> <S>)*> <e:T> => {
-        v.into_iter().map(|e| e.0).extend_one(e).collect()
+    <v:(<T> <S>)*> <e:T> => {
+        v.into_iter().map(|e| e.0).chain(std::iter::once(e)).collect()
     }
 }
 

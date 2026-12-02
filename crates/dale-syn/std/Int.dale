@@ -39,4 +39,13 @@
     \rigid geq(int, int);
     \rigid gt(int, int);
   }
+
+  // As KeY's literal weights: number literals (0) < `neg` (1) < `add` (6) < `mul` (7) < `div` (8),
+  // all below the symbols outside the literal class; `mul` above `add` makes distributing a
+  // decrease. `sub`, `mod`, `pow` and `log` are not literals. `int` is below the undeclared
+  // sorts (a primitive sort in KeY).
+  \termorder {
+    \literal num, _0, _1, _2, _3, _4, _5, _6, _7, _8, _9, negLit, Z < neg < add < mul < div;
+    \sort int;
+  }
 }

@@ -17,7 +17,8 @@
 //! `\find`) spreads to the whole expression; the candidate's cost is then `top`.
 
 use dale_logic::{
-    Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermPool, instance_is,
+    Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermOrder, TermPool,
+    instance_is,
 };
 use dale_syn::ir::BinOp;
 use smallvec::SmallVec;
@@ -67,6 +68,8 @@ pub(crate) enum B {
     IsLiteral,
     /// `has_op(t, op)`: the top operator of `t` is (an instance of) `op`.
     HasOp,
+    /// `term_smaller_than(a, b)`: `a` is smaller than `b` in the theory's term order.
+    TermSmaller,
     Scale,
     Min,
     Max,
@@ -621,6 +624,7 @@ type Walk = (Option<TermIdx>, Option<(TermIdx, u16)>);
 /// Evaluates compiled expressions on one candidate.
 pub(crate) struct Ev<'a, 'c> {
     cx: &'a CostCtx<'c>,
+    order: &'a TermOrder,
     at: At<'a>,
     /// The number of `\find` formulas at the start of `bindings.matched()`.
     nfind: usize,
@@ -630,7 +634,7 @@ pub(crate) struct Ev<'a, 'c> {
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
-    pub(crate) fn new(cx: &'a CostCtx<'c>, slots: u32) -> Self {
+    pub(crate) fn new(cx: &'a CostCtx<'c>, order: &'a TermOrder, slots: u32) -> Self {
         let (at, nfind) = match cx.rule.find() {
             Find::Term(_) => (
                 cx.find
@@ -650,6 +654,7 @@ impl<'a, 'c> Ev<'a, 'c> {
         };
         Ev {
             cx,
+            order,
             at,
             nfind,
             locals: SmallVec::from_elem(Val::Err, slots as usize),
@@ -901,6 +906,10 @@ impl<'a, 'c> Ev<'a, 'c> {
                 };
                 Some(Val::Bool(is_literal(pool, term(0)?, not, &ops(&vs[2..])?)))
             })()),
+            B::TermSmaller => match (term(0), term(1)) {
+                (Some(a), Some(b)) => Val::Bool(self.order.less(pool, a, b)),
+                _ => Val::Err,
+            },
             B::HasOp => match (term(0), vs.get(1)) {
                 (Some(t), Some(Val::Op(op))) => Val::Bool(pool[pool.op_of(t)].decl() == *op),
                 _ => Val::Err,

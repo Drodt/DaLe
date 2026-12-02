@@ -8,7 +8,8 @@
 //! * one [`TermPool`] that holds the ground parts of the rules;
 //! * the [`Rule`]s with a [`RuleIndex`] over them, and per rule a [`RuleInfo`] (name, display
 //!   name, rulesets) for the strategy ([`rules`]);
-//! * the sequent of the file's `\problem`, if it has one ([`problem`]).
+//! * the sequent of the file's `\problem`, if it has one ([`problem`]);
+//! * the [`TermOrder`] that the theories' `\termorder` blocks declare ([`order`]).
 //!
 //! The two crates stay independent of each other; only this crate knows both.
 //!
@@ -24,11 +25,14 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use dale_logic::{OpDeclId, Rule, RuleId, RuleIndex, Sequent, Signature, SortDeclId, TermPool};
+use dale_logic::{
+    OpDeclId, Rule, RuleId, RuleIndex, Sequent, Signature, SortDeclId, TermOrder, TermPool,
+};
 use dale_syn::Parsed;
 use dale_syn::ir::{DefId, Span};
 use dale_util::symbol::{Interner, Symbol};
 
+pub mod order;
 pub mod problem;
 pub mod rules;
 pub mod sig;
@@ -84,6 +88,8 @@ impl From<dale_syn::Error> for LoadError {
 pub struct Theory {
     pub parsed: Parsed,
     pub sig: Arc<Signature>,
+    /// The term order the theories' `\termorder` blocks declare ([`order`]).
+    pub order: Arc<TermOrder>,
     /// The pool the rules were built in. Terms of problems must be built in it (or in a pool
     /// forked from it), since rules refer to its ground terms.
     pub pool: TermPool,
@@ -124,6 +130,10 @@ impl Theory {
                 return Err(LoadError::Signature(msgs));
             }
         };
+        let order = order::lower_order(&parsed, &lowered.sig, &lowered.sorts, &lowered.ops)
+            .map_err(|diags| {
+                LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
+            })?;
         let sig = Arc::new(lowered.sig);
         let mut pool = TermPool::new(sig.clone());
         let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
@@ -139,6 +149,7 @@ impl Theory {
         Ok(Theory {
             parsed,
             sig,
+            order: Arc::new(order),
             pool,
             rules,
             info,

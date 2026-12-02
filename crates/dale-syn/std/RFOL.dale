@@ -74,4 +74,9 @@
     in_i128(int);
     in_isize(int);
   }
+
+  // `char` is a primitive sort like `bool` and `int`: below the undeclared sorts.
+  \termorder {
+    \sort char;
+  }
 }

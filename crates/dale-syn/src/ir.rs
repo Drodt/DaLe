@@ -6,7 +6,7 @@ use dale_util::symbol::Symbol;
 
 use crate::{check::Sort, cost::Stage, resolve::PerNS};
 
-pub use crate::raw_theory::{BinOp, RuleSetExt, UnOp};
+pub use crate::raw_theory::{BinOp, RuleSetExt, TermOrderKind, UnOp};
 
 pub mod lower;
 pub mod visit;
@@ -241,6 +241,8 @@ pub enum ItemKind<'ir> {
     Rules(&'ir [Rule<'ir>]),
     RuleSets(&'ir [RuleSetDecl<'ir>]),
     Costs(&'ir [CostItem<'ir>]),
+    /// `\\termorder { ... }`.
+    TermOrder(&'ir [TermOrderDecl<'ir>]),
     /// The sequent of a `\\problem`.
     Problem(&'ir Seq<'ir>),
 }
@@ -409,6 +411,16 @@ pub struct RuleSetRef<'ir> {
     pub id: IrId,
     pub path: Path<'ir>,
     pub args: &'ir [Expr<'ir>],
+}
+
+/// A declaration of a `\termorder` block: `\literal a, b < c;` or `\sort bool < int;`. The
+/// paths name operators (`\literal`) or sorts (`\sort`).
+#[derive(Debug, Clone, Copy)]
+pub struct TermOrderDecl<'ir> {
+    pub span: Span,
+    pub kind: TermOrderKind,
+    /// Every element of a group is smaller than every element of the next group.
+    pub groups: &'ir [&'ir [Path<'ir>]],
 }
 
 #[derive(Debug, Clone, Copy)]
