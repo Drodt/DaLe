@@ -634,7 +634,7 @@
       \schemaVar b: Formula;
       \find(and(a, b))
       \replacewith(and(b, a))
-      \rulesets(conjNormalForm, cnf_andComm(a, b))
+      \rulesets(conjNormalForm, cnf_andComm(a, b, b))
     }
 
     commute_and_2 {
@@ -643,7 +643,7 @@
       \schemaVar c: Formula;
       \find(and(and(a, b), c))
       \replacewith(and(and(a, c), b))
-      \rulesets(conjNormalForm, cnf_andComm(a, b, c))
+      \rulesets(conjNormalForm, cnf_andComm(b, c, a))
     }
 
     commute_or {
@@ -651,7 +651,7 @@
       \schemaVar b: Formula;
       \find(or(a, b))
       \replacewith(or(b, a))
-      \rulesets(conjNormalForm, cnf_orComm(a, b))
+      \rulesets(conjNormalForm, cnf_orComm(a, b, b))
     }
 
     commute_or_2 {
@@ -660,7 +660,7 @@
       \schemaVar c: Formula;
       \find(or(or(a, b), c))
       \replacewith(or(or(a, c), b))
-      \rulesets(conjNormalForm, cnf_orComm(b, c))
+      \rulesets(conjNormalForm, cnf_orComm(b, c, a))
     }
 
     // Putting things in CNF

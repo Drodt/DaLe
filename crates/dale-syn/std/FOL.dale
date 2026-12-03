@@ -123,7 +123,7 @@
     // commute_or passes (a, b, b): the residue check is then implied by the clause check on `r`
     override Prop::cnf_orComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
       if is_clause(r) && is_clause_set(res)
-        && (has_op(l, and) || (lit(l) && literals_smaller_than(r, l))) { 
+        && (has_op(l, and) || (lit(l) && literals_smaller_than(r, l, all, exists, eq, not, and, or))) { 
         -100 
       } else {
         top
@@ -131,7 +131,7 @@
     }
 
     override Prop::cnf_andComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
-      if is_clause(l) && is_clause_set(r) && is_clause_set(res) && clauses_smaller_than(r, l) {
+      if is_clause(l) && is_clause_set(r) && is_clause_set(res) && clauses_smaller_than(r, l, all, exists, eq, not, and, or) {
         if !lit(l) && all(x in left_spine(r, and): !lit(x)) { 
           100 
         } else { 
