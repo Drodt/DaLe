@@ -429,5 +429,16 @@
       \replacewith(or(or(phi, not(eq(c, b))), not(eq(a, c))))
       \rulesets(apply_equations_andOr)
     }
+
+    eqTermCut {
+      \sortVar S;
+      \schemaVar t: S;
+      \schemaVar s: S;
+      \find(t)
+      "Assume #t  = #s":
+        \add(eq(t, s) ==>);
+      "Assume #t != #s":
+        \add(not(eq(t, s)) ==>)
+    }
   }
 }
