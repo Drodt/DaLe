@@ -777,8 +777,9 @@ mod tests {
             assert!(pos(a) < pos(b), "{a} after {b}: {names:?}");
         }
 
+        // FOL uses Eq for `subst_to_eq`
         let p = text("\\theory T { \\use std::FOL::*; }").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(vec!["Prop", "FOL", "T"], theory_names(&p));
+        assert_eq!(vec!["Prop", "Eq", "FOL", "T"], theory_names(&p));
 
         // Without `std::`, nothing of the library.
         let p = text("\\theory T { \\sorts { s; } }").unwrap_or_else(|e| panic!("{e}"));

@@ -3,6 +3,7 @@
 
 \theory FOL {
   \use Prop::*;
+  \use Eq::eq;
 
   \sorts {
     \meta NUMBER;
@@ -15,7 +16,9 @@
 
   \functions {
     \rigid \boundVar var<S>(NUMBER) -> S;
-    \rigid subst<S, T>{S: 1}(S, T) -> T;
+    // `subst(t, b)`: `b` with its bound variable replaced by `t`. Rule templates evaluate it
+    // (`\subst`), so rules like `allRight` produce the instance directly.
+    \rigid \subst subst<S, T>{S: 1}(S, T) -> T;
   }
 
   \rulesets {
@@ -30,6 +33,9 @@
     pullOutQuantifierAll { top }
     pullOutQuantifierUnifying { top }
     pullOutQuantifierEx { top }
+    // Evaluating a substitution that is not in a rule template (in the problem): KeY's
+    // `CostBand.SUBST`, between `concrete` and the decomposition rules.
+    try_apply_subst { -10000 }
   }
 
   \rules {
@@ -293,6 +299,32 @@
       \schemaVar c: Formula;
       \find(==> equiv(all<S>(b), all<S>(c)))
       \add(==> all<S>(equiv(b, c)))
+    }
+
+    // Substitutions in templates are evaluated, so the replacement is `b` with `t` for its
+    // variable. Only substitutions that are not built by a rule (in the problem) are left to
+    // match.
+    apply_subst {
+      \sortVar S;
+      \sortVar T;
+      \schemaVar t: S;
+      \schemaVar b: T;
+      \find(subst<S, T>(t, b))
+      \replacewith(subst<S, T>(t, b))
+      \rulesets(try_apply_subst)
+    }
+
+    // Names the substituted term by a fresh constant instead.
+    subst_to_eq {
+      \sortVar S;
+      \sortVar T;
+      \schemaVar t: S;
+      \schemaVar b: T;
+      \skolemVar sk: S;
+      \find(subst<S, T>(t, b))
+      \replacewith(subst<S, T>(sk, b))
+      \add(eq(sk, t) ==>)
+      \rulesets(simplify)
     }
   }
 }

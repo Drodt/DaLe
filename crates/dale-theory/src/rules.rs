@@ -422,6 +422,11 @@ impl RuleLower<'_> {
 
     fn tmpl(&mut self, t: &Term<'static>) -> Res2<TmplId> {
         if let Some(g) = self.ground(t)? {
+            // templates evaluate substitutions (patterns keep them literal)
+            let g = self
+                .pool
+                .eval_substs(g)
+                .map_err(|e| (Some(t.span), e.to_string()))?;
             return Ok(self.b.tmpl_ground(g));
         }
         let err = |e| (Some(t.span), format!("{e:?}"));

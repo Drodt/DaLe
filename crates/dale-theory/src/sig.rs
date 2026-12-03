@@ -10,6 +10,8 @@
 //!   (`all<S>{S: 0}(Formula)`).
 //! * The function marked `\boundVar` is the bound variable operator (`\boundVar var<S>(NUMBER)
 //!   -> S`); the signature checks its shape. At most one function may be marked.
+//! * A function marked `\subst` is a substitution operator (`\subst subst<S, T>{S: 1}(S, T) ->
+//!   T`, [`OpKind::Subst`]), which rule templates evaluate; the signature checks its shape.
 //!
 //! All theories of the file end up in one signature, in the order of the file.
 
@@ -81,6 +83,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                         ..Default::default()
                     },
                     bound_var: false,
+                    subst: false,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -98,6 +101,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                         skolem: d.modifiers.skolem,
                     },
                     bound_var: d.modifiers.bound_var,
+                    subst: d.modifiers.subst,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -114,6 +118,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                         ..Default::default()
                     },
                     bound_var: false,
+                    subst: false,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -177,6 +182,7 @@ struct OpLike<'ir> {
     name: ir::Ident,
     flags: OpFlags,
     bound_var: bool,
+    subst: bool,
     params: &'ir [GenericParam],
     bind: Option<ir::BindSpec<'ir>>,
     args: &'ir [SortRef<'ir>],
@@ -324,10 +330,13 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
             }
         };
         let mut op = OpDecl::new(d.name.name, args, result);
-        op.kind = if d.bound_var {
-            OpKind::BoundVar
-        } else {
-            OpKind::Normal
+        op.kind = match (d.bound_var, d.subst) {
+            (true, true) => {
+                return self.err(d.name.span, "an operator cannot be \\boundVar and \\subst");
+            }
+            (true, false) => OpKind::BoundVar,
+            (false, true) => OpKind::Subst,
+            (false, false) => OpKind::Normal,
         };
         op.flags = d.flags;
         op.generics = generics;

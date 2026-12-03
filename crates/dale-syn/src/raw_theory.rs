@@ -173,6 +173,9 @@ pub struct FunctionModifiers {
     pub skolem: bool,
     /// `\\boundVar`: the bound variable operator (`var<S>(NUMBER) -> S`).
     pub bound_var: bool,
+    /// `\\subst`: the substitution operator (`subst<S, T>{S: 1}(S, T) -> T`), evaluated in rule
+    /// templates.
+    pub subst: bool,
 }
 
 /// `{S: 0, 1}` in an operator declaration: a variable of sort `S` is bound in the arguments 0

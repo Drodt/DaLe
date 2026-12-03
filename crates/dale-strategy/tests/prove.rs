@@ -87,6 +87,35 @@ fn vacuous_quantifiers_are_removed() {
     );
 }
 
+/// Skolemization yields the instance directly (the substitution of `allRight` is evaluated), so
+/// first-order goals that need no instantiation close; `apply_subst` evaluates substitutions of
+/// the problem.
+#[test]
+fn skolemized_goals_close() {
+    let mut table = TABLE.to_vec();
+    table.push(("delta", Cost(-6000)));
+    table.push(("try_apply_subst", Cost(-10000)));
+    let run = |seq: &str| {
+        let extra = "\\predicates { q(Any); }";
+        let mut th = prop_problem_with(extra, &format!("\\use std::FOL::*; {seq}"));
+        let s = th.problem.clone().unwrap();
+        let costs = RulesetCosts::from_table(&th, &table);
+        prove_theory(&mut th, &costs, s, &Config::default())
+    };
+    for f in [
+        "==> all<Any>(or(q(var(0)), not(q(var(0)))))",
+        "exists<Any>(and(q(var(0)), not(q(var(0))))) ==>",
+        "==> all<Any>(all<Any>(imp(q(var(1)), q(var(1)))))",
+        // a substitution in the problem
+        "==> all<Any>(subst<Any, Formula>(var(0), imp(q(var(0)), q(var(0)))))",
+    ] {
+        let out = run(f);
+        assert!(out.closed, "{f}: {} open goals", out.open());
+    }
+    // a goal that needs an instance stays open (`gamma` is not automatic)
+    assert!(!run("all<Any>(q(var(0))) ==> exists<Any>(q(var(0)))").closed);
+}
+
 #[test]
 fn sequent_problems() {
     assert!(proves("p0, imp(p0, p1) ==> p1", 1_000).closed);

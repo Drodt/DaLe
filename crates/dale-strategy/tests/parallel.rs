@@ -131,7 +131,8 @@ fn skolem_constants_do_not_depend_on_scheduling() {
         t.push(("delta", Cost(-7000)));
         RulesetCosts::from_table(th, &t)
     };
-    let all = |i| format!("all<Any>(p{i})");
+    let extra = "\\predicates { q0(Any); q1(Any); q2(Any); q3(Any); }";
+    let all = |i| format!("all<Any>(q{i}(var(0)))");
     let seq = format!(
         "\\use std::FOL::*; ==> and(and({}, {}), and({}, {})), and({}, {})",
         all(0),
@@ -141,10 +142,10 @@ fn skolem_constants_do_not_depend_on_scheduling() {
         all(0),
         all(1)
     );
-    let out = same_proof_in_parallel("", &seq, costs, &base, &[2, 3, 8, 8]);
+    let out = same_proof_in_parallel(extra, &seq, costs, &base, &[2, 3, 8, 8]);
     assert!(!out.closed);
     // the stuck goals, as text
-    let mut th = prop_problem(&seq);
+    let mut th = prop_problem_with(extra, &seq);
     let s = th.problem.clone().unwrap();
     let c = costs(&th);
     let one = prove_theory(&mut th, &c, s, &base);
@@ -157,18 +158,17 @@ fn skolem_constants_do_not_depend_on_scheduling() {
                 .to_string()
         })
         .collect();
-    // Skolem constants are fresh on their branch (`sk_4_0` next to `sk_2_0`), and sibling
-    // branches reuse the numbers (`sk_2_0` for `p0` and for `p1`)
-    let s = |a: &str| format!("subst<Any, Formula>({a})");
+    // The substitutions are evaluated. Skolem constants are fresh on their branch (`sk_4_0` next
+    // to `sk_2_0`), and sibling branches reuse the numbers (`sk_2_0` for `q0` and for `q1`).
     assert_eq!(
         stuck,
         [
-            format!(" ==> {}", s("sk_2_0, p0")),
-            format!(" ==> {}", s("sk_2_0, p1")),
-            format!(" ==> {}, {}", s("sk_4_0, p2"), s("sk_2_0, p0")),
-            format!(" ==> {}, {}", s("sk_4_0, p3"), s("sk_2_0, p0")),
-            format!(" ==> {}, {}", s("sk_4_0, p2"), s("sk_2_0, p1")),
-            format!(" ==> {}, {}", s("sk_4_0, p3"), s("sk_2_0, p1")),
+            " ==> q0(sk_2_0)",
+            " ==> q1(sk_2_0)",
+            " ==> q2(sk_4_0), q0(sk_2_0)",
+            " ==> q3(sk_4_0), q0(sk_2_0)",
+            " ==> q2(sk_4_0), q1(sk_2_0)",
+            " ==> q3(sk_4_0), q1(sk_2_0)",
         ]
     );
 }

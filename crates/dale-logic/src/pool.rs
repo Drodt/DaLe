@@ -523,6 +523,68 @@ impl TermPool {
         self.mk(op, &[])
     }
 
+    /// Whether `op` is a substitution operator ([`OpKind::Subst`]).
+    pub fn is_subst_op(&self, op: OpIdx) -> bool {
+        self.sig.op_decl(self[op].decl).kind == OpKind::Subst
+    }
+
+    /// Evaluates a substitution: for `t = subst(r, b)` (an operator of kind [`OpKind::Subst`]),
+    /// `b` with its bound variable replaced by `r`; any other term is returned as it is. Rule
+    /// templates call this for every `subst` node they build (bottom-up, so the body holds no
+    /// evaluable substitution), like KeY's `SyntacticalReplaceVisitor`.
+    ///
+    /// The substitution is kept unevaluated where [`subst_is_wary`](Self::subst_is_wary) says
+    /// that evaluating it is not sound.
+    pub fn eval_subst(&mut self, t: TermIdx) -> Result<TermIdx, LogicError> {
+        if !self.is_subst_op(self.op_of(t)) {
+            return Ok(t);
+        }
+        let [repl, body] = self.subs_of(t) else {
+            unreachable!("checked by the signature builder")
+        };
+        let (repl, body) = (*repl, *body);
+        if self.subst_is_wary(repl, body) {
+            return Ok(t);
+        }
+        self.instantiate_arg(t, 1, repl)
+    }
+
+    /// [`eval_subst`](Self::eval_subst) for every substitution in `t`, innermost first (for
+    /// terms that were built literally, such as the ground parts of rule templates).
+    pub fn eval_substs(&mut self, t: TermIdx) -> Result<TermIdx, LogicError> {
+        let old = self.subs_of(t).to_vec();
+        let mut new = Vec::with_capacity(old.len());
+        for a in &old {
+            new.push(self.eval_substs(*a)?);
+        }
+        let t = if new == old {
+            t
+        } else {
+            self.mk_unchecked(self.op_of(t), &new)
+        };
+        self.eval_subst(t)
+    }
+
+    /// Whether substituting `repl` for the bound variable of `body` must be done warily: a
+    /// non-rigid `repl` must not be moved below an operator that changes the state (a modality or
+    /// an update), since it would be evaluated in another state there. KeY then introduces an
+    /// existential quantifier (`WaryClashFreeSubst`); DaLe keeps the substitution, to be handled
+    /// by the dynamic logic theory.
+    ///
+    pub fn subst_is_wary(&self, repl: TermIdx, body: TermIdx) -> bool {
+        // a rigid term means the same in every state
+        !self[repl].is_rigid() && self.changes_state(body)
+    }
+
+    /// Whether `t` contains an operator that changes the state its subterms are evaluated in.
+    ///
+    /// TODO: there are no modalities or updates yet, so this is always `false` and every
+    /// substitution is evaluated. Give them an [`OpKind`] and look for it here.
+    fn changes_state(&self, t: TermIdx) -> bool {
+        let _ = t;
+        false
+    }
+
     /// Which Skolem constant `op` is, if it is one.
     pub fn skolem_id(&self, op: OpIdx) -> Option<SkolemId> {
         let d = &self[op];

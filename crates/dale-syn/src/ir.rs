@@ -273,6 +273,8 @@ pub struct FunctionModifiers {
     pub skolem: bool,
     /// `\\boundVar`: the bound variable operator.
     pub bound_var: bool,
+    /// `\\subst`: the substitution operator.
+    pub subst: bool,
 }
 
 /// `{S: 0, 1}`: the operator binds a variable of sort `S` in the arguments 0 and 1.

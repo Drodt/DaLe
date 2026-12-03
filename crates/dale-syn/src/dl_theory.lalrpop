@@ -262,12 +262,13 @@ FunctionDecl: FunctionDecl = {
 }
 
 FunctionModifiers: FunctionModifiers = {
-    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> => FunctionModifiers {
+    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> <subst:"\\subst"?> => FunctionModifiers {
         rigid: rigid.is_some(),
         unique: unique.is_some(),
         skolem: skolem.is_some(),
         bound_var: bound_var.is_some(),
-    } 
+        subst: subst.is_some(),
+    }
 }
 
 PredicateDecl: PredicateDecl = {

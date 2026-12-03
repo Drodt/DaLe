@@ -549,6 +549,7 @@ impl<'ir> LowerCtx<'ir> {
             unique: m.unique,
             skolem: m.skolem,
             bound_var: m.bound_var,
+            subst: m.subst,
         }
     }
 

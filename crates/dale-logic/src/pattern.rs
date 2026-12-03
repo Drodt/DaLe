@@ -30,7 +30,8 @@ pub struct PatId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SvKind {
-    /// Matches terms that are not formulas.
+    /// Matches terms that are not formulas, or, with a [`SortReq::Slot`] sort (a `\sortVar`),
+    /// any term of the slot's sort, formulas included.
     Term,
     /// Matches formulas.
     Formula,

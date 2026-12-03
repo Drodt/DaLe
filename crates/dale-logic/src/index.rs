@@ -178,7 +178,8 @@ impl<E: Copy> Table<E> {
             for w in &self.wild {
                 let kind_ok = match w.kind {
                     SvKind::Formula => is_formula,
-                    SvKind::Term => !is_formula,
+                    // a schema variable of a sort variable also stands for formulas
+                    SvKind::Term => !is_formula || matches!(w.sort, SortReq::Slot(_)),
                     SvKind::Skolem { .. } => false,
                 };
                 let sort_ok = match w.sort {

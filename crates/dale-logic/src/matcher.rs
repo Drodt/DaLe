@@ -410,7 +410,8 @@ fn bind_sv(
     let is_formula = sort == pool.formula();
     match decl.kind {
         SvKind::Formula if !is_formula => return false,
-        SvKind::Term if is_formula => return false,
+        // a schema variable of a sort variable (`\sortVar`) also stands for formulas
+        SvKind::Term if is_formula && !matches!(decl.sort, SortReq::Slot(_)) => return false,
         // made by `apply_rule_at`, never matched or supplied
         SvKind::Skolem { .. } => return false,
         _ => {}

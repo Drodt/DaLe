@@ -105,6 +105,13 @@ pub enum OpKind {
     Skolem {
         definitional: bool,
     },
+    /// The substitution operator (`\subst subst<S, T>{S: 1}(S, T) -> T`): two sort parameters,
+    /// no meta arguments, a term of sort `S` and a body of sort `T` that binds a variable of sort
+    /// `S`. `subst(t, b)` stands for `b` with its bound variable replaced by `t`. Rule templates
+    /// evaluate it while they are instantiated ([`TermPool::eval_subst`](crate::TermPool::eval_subst)),
+    /// as KeY's taclet application does; elsewhere (problems, patterns) it is an ordinary
+    /// operator.
+    Subst,
 }
 
 /// Which Skolem constant an operator of kind [`OpKind::Skolem`] is.
@@ -213,6 +220,8 @@ pub enum SigError {
     BadBoundVar(Symbol),
     /// A Skolem operator that does not have the shape of [`OpDecl::skolem`].
     BadSkolem(Symbol),
+    /// A substitution operator that does not have the shape of [`OpKind::Subst`].
+    BadSubst(Symbol),
 }
 
 /// The declarations of a logic. Built with a [`SignatureBuilder`], immutable afterwards.
@@ -336,6 +345,20 @@ impl SignatureBuilder {
                 && decl.bind.is_none();
             if !ok {
                 return Err(SigError::BadBoundVar(decl.name));
+            }
+        }
+        if decl.kind == OpKind::Subst {
+            let ok = decl.generics.len() == 2
+                && decl.meta.is_empty()
+                && decl.args == [SortPat::Param(0), SortPat::Param(1)]
+                && decl.result == SortPat::Param(1)
+                && decl.bind
+                    == Some(Binding {
+                        args: vec![1],
+                        var_sort: SortPat::Param(0),
+                    });
+            if !ok {
+                return Err(SigError::BadSubst(decl.name));
             }
         }
         if let OpKind::Skolem { definitional } = decl.kind {

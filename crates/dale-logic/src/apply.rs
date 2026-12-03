@@ -26,6 +26,11 @@
 //! is sound is still up to its author: as in KeY, skolemization belongs in sequent `\find`
 //! rules, or in rules that only `\add` a definition.
 //!
+//! Substitutions: every `subst(t, b)` node of a template ([`OpKind::Subst`]) is evaluated as it
+//! is built ([`TermPool::eval_subst`]), so a rule's result holds `b[t]`, not the substitution
+//! (as in KeY). A rule like `apply_subst { \find(subst(t, b)) \replacewith(subst(t, b)) }`
+//! thereby evaluates substitutions that a problem contains.
+//!
 //! TODO: `\new` program variables, meta operations (`#typeof`, ...), `\addrules`, update
 //! handling.
 
@@ -38,7 +43,7 @@ use crate::pool::TermPool;
 use crate::pos::{PosInOccurrence, PosInTerm, SortCheck};
 use crate::proof::{Application, Branch};
 use crate::sequent::{Sequent, SequentError, Side, SideEdit};
-use crate::sig::{SkolemId, binds_arg};
+use crate::sig::{OpKind, SkolemId, binds_arg};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyError {
@@ -326,7 +331,8 @@ fn inst(
                 &large
             };
             if gens.iter().any(|g| matches!(g, GenTmpl::Infer)) {
-                return Ok(pool.mk_inferred(*decl, meta, a)?);
+                let t = pool.mk_inferred(*decl, meta, a)?;
+                return Ok(pool.eval_subst(t)?);
             }
             let mut ga = Vec::with_capacity(gens.len());
             for g in gens.iter() {
@@ -337,10 +343,12 @@ fn inst(
                 });
             }
             let op = pool.mk_op(*decl, &ga, meta)?;
-            Ok(match checks {
+            let t = match checks {
                 SortCheck::Enforce => pool.mk(op, a)?,
                 SortCheck::Skip => pool.mk_unchecked(op, a),
-            })
+            };
+            // `subst(t, b)` is evaluated (see `TermPool::eval_subst`)
+            Ok(pool.eval_subst(t)?)
         }
     }
 }
@@ -378,6 +386,10 @@ fn instance_is_at(
             args,
             bind_mask,
         } => {
+            // a substitution is evaluated when built: not comparable without building it
+            if pool.signature().op_decl(*decl).kind == OpKind::Subst {
+                return false;
+            }
             let op = &pool[pool.op_of(term)];
             if op.decl() != *decl || op.meta() != &meta[..] || op.arity() != args.len() {
                 return false;
