@@ -27,6 +27,7 @@
     // Minor local preferences, and the base of the branching rules.
     const PREFER: Cost = -500;
     const DEFAULT: Cost = 0;
+    const SIMPLIFY: Cost = -4500;
 
     // The greatest number of formulas on one branch when the find formula is decomposed by the
     // propositional rules (KeY's `maxDPath`).
@@ -65,6 +66,8 @@
   \rulesets {
     // Closes a goal.
     closure { CLOSE }
+
+    simplify { SIMPLIFY }
 
     replace_known_left { known_base(0) }
 
@@ -112,6 +115,24 @@
         top
       }
     }
+
+    notHumanReadable { DEFAULT }
+
+    negationNormalForm { top }
+
+    conjNormalForm { top }
+
+    cnf_andComm { top }
+
+    cnf_orComm { top }
+
+    cnf_andAssoc { top }
+
+    cnf_orAssoc { top }
+
+    cnf_dist { top }
+
+    cnf_expandIfThenElse { top }
   }
 
   \rules {
@@ -449,107 +470,210 @@
     }
 
     eq_imp {
-        \schemaVar phi: Formula;
-        \find(imp(phi, phi))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(imp(phi, phi))
+      \replacewith(true)
+      \rulesets(concrete)
     }
 
     eq_and {
-        \schemaVar phi: Formula;
-        \find(and(phi, phi))
-        \replacewith(phi)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(and(phi, phi))
+      \replacewith(phi)
+      \rulesets(concrete)
     }
 
     eq_and_2 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(and(and(psi, phi), phi))
-        \replacewith(and(psi, phi))
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(and(and(psi, phi), phi))
+      \replacewith(and(psi, phi))
+      \rulesets(concrete)
     }
 
     eq_or {
-        \schemaVar phi: Formula;
-        \find(or(phi, phi))
-        \replacewith(phi)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(or(phi, phi))
+      \replacewith(phi)
+      \rulesets(concrete)
     }
 
     eq_or_2 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(or(or(psi, phi), phi))
-        \replacewith(or(psi, phi))
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(or(or(psi, phi), phi))
+      \replacewith(or(psi, phi))
+      \rulesets(concrete)
     }
 
     eq_eq {
-        \schemaVar phi: Formula;
-        \find(equiv(phi, phi))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(equiv(phi, phi))
+      \replacewith(true)
+      \rulesets(concrete)
     }
 
     neq_and {
-        \schemaVar phi: Formula;
-        \find(and(phi, not(phi)))
-        \replacewith(false)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(and(phi, not(phi)))
+      \replacewith(false)
+      \rulesets(concrete)
     }
 
     neq_and_2 {
-        \schemaVar phi: Formula;
-        \find(and(not(phi), phi))
-        \replacewith(false)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(and(not(phi), phi))
+      \replacewith(false)
+      \rulesets(concrete)
     }
 
     neq_and_3 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(and(and(psi, phi), not(phi)))
-        \replacewith(false)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(and(and(psi, phi), not(phi)))
+      \replacewith(false)
+      \rulesets(concrete)
     }
 
     neq_and_4 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(and(and(psi, not(phi)), phi))
-        \replacewith(false)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(and(and(psi, not(phi)), phi))
+      \replacewith(false)
+      \rulesets(concrete)
     }
 
     neq_or {
-        \schemaVar phi: Formula;
-        \find(or(phi, not(phi)))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(or(phi, not(phi)))
+      \replacewith(true)
+      \rulesets(concrete)
     }
 
     neq_or_2 {
-        \schemaVar phi: Formula;
-        \find(or(not(phi), phi))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \find(or(not(phi), phi))
+      \replacewith(true)
+      \rulesets(concrete)
     }
 
     neq_or_3 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(or(or(psi, phi), not(phi)))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(or(or(psi, phi), not(phi)))
+      \replacewith(true)
+      \rulesets(concrete)
     }
 
     neq_or_4 {
-        \schemaVar phi: Formula;
-        \schemaVar psi: Formula;
-        \find(or(or(psi, not(phi)), phi))
-        \replacewith(true)
-        \rulesets(concrete)
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(or(or(psi, not(phi)), phi))
+      \replacewith(true)
+      \rulesets(concrete)
+    }
+
+    nnf_imp2or {
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(imp(phi, psi))
+      \replacewith(or(not(phi), psi))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    nnf_notOr {
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(not(or(phi, psi)))
+      \replacewith(and(not(phi), not(psi)))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    nnf_notAnd {
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(not(and(phi, psi)))
+      \replacewith(or(not(phi), not(psi)))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    nnf_notEqv {
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(not(equiv(phi, psi)))
+      \replacewith(equiv(phi, not(psi)))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    commute_and {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \find(and(a, b))
+      \replacewith(and(b, a))
+      \rulesets(conjNormalForm, cnf_andComm)
+    }
+
+    commute_and_2 {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(and(a, b), c))
+      \replacewith(and(and(a, c), b))
+      \rulesets(conjNormalForm, cnf_andComm)
+    }
+
+    commute_or {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \find(or(a, b))
+      \replacewith(or(b, a))
+      \rulesets(conjNormalForm, cnf_orComm)
+    }
+
+    commute_or_2 {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(or(a, b), c))
+      \replacewith(or(or(a, c), b))
+      \rulesets(conjNormalForm, cnf_orComm)
+    }
+
+    // Putting things in CNF
+    // noninteractive
+    shift_paren_and {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(a, and(b, c)))
+      \replacewith(and(and(a, b), c))
+      \rulesets(conjNormalForm, cnf_andAssoc)
+    }
+
+    shift_paren_or {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(a, or(b, c)))
+      \replacewith(or(or(a, b), c))
+      \rulesets(conjNormalForm, cnf_orAssoc)
+    }
+
+    cnf_rightDist {
+      \schemaVar a: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(a, and(b, c)))
+      \replacewith(and(or(a, b), or(c, a)))
+      \rulesets(conjNormalForm, cnf_dist)
+    }
+
+    cnf_eqv {
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(equiv(phi, psi))
+      \replacewith(and(or(phi, not(psi)), or(not(phi), psi)))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
     }
   }
 }

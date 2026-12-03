@@ -25,6 +25,11 @@
     delta { top }
     // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
     elim_quantifier { top }
+    moveQuantToLeft { top }
+    distrQuantifier { top }
+    pullOutQuantifierAll { top }
+    pullOutQuantifierUnifying { top }
+    pullOutQuantifierEx { top }
   }
 
   \rules {
@@ -64,6 +69,23 @@
       \rulesets(delta)
     }
 
+    instAll {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar t: S;
+      \assumes(all<S>(b) ==>)
+      \find(t)
+      \add(subst(t, b) ==>)
+    }
+    instEx {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar t: S;
+      \assumes(==> exists<S>(b))
+      \find(t)
+      \add(==> subst(t, b))
+    }
+
     // simplification: a quantifier whose variable is unused
     all_unused {
       \sortVar S;
@@ -81,6 +103,196 @@
       \varcond(\notFreeIn(b))
       \replacewith(b)
       \rulesets(elim_quantifier)
+    }
+
+    nnf_ex2all {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \find(==> exists<S>(phi))
+      \replacewith(all<S>(phi) ==>)
+      \rulesets(moveQuantToLeft, notHumanReadable)
+    }
+
+    nnf_notAll {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \find(not(all<S>(phi)))
+      \replacewith(exists<S>(not(phi)))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    nnf_notEx {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \find(not(exists<S>(phi)))
+      \replacewith(all<S>(not(phi)))
+      \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    // Distribute quantifiers
+    // noninteractive
+    distr_forallAnd {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(all<S>(and(phi, psi)))
+      \replacewith(and(all<S>(phi), all<S>(psi)))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    distr_existsOr {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(exists<S>(or(phi, psi)))
+      \replacewith(or(exists<S>(phi), exists<S>(psi)))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    distr_forallOr1 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(all<S>(or(phi, psi)))
+      \varcond(\notFreeIn(psi))
+      \replacewith(or(all<S>(phi), psi))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    distr_forallOr2 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(all<S>(or(phi, psi)))
+      \varcond(\notFreeIn(phi))
+      \replacewith(or(phi, all<S>(psi)))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    distr_existsAnd1 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(exists<S>(and(phi, psi)))
+      \varcond(\notFreeIn(psi))
+      \replacewith(and(exists<S>(phi), psi))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    distr_existsAnd2 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \find(exists<S>(and(phi, psi)))
+      \varcond(\notFreeIn(phi))
+      \replacewith(and(phi, exists<S>(psi)))
+      \rulesets(distrQuantifier, notHumanReadable)
+    }
+
+    all_pull_out0 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(all<S>(b), c))
+      \varcond(\notFreeIn(c))
+      \replacewith(all<S>(and(b, c)))
+      \rulesets(pullOutQuantifierAll)
+    }
+
+    all_pull_out1 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(c, all<S>(b)))
+      \varcond(\notFreeIn(c))
+      \replacewith(all<S>(and(c, b)))
+      \rulesets(pullOutQuantifierAll)
+    }
+
+    all_pull_out2 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(all<S>(b), c))
+      \varcond(\notFreeIn(c))
+      \replacewith(all<S>(or(b, c)))
+      \rulesets(pullOutQuantifierAll)
+    }
+
+    all_pull_out3 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(c, all<S>(b)))
+      \varcond(\notFreeIn(c))
+      \replacewith(all<S>(or(c, b)))
+      \rulesets(pullOutQuantifierAll)
+    }
+
+    all_pull_out4 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(all<S>(b), all<S>(c)))
+      \replacewith(all<S>(and(b, c)))
+      \rulesets(pullOutQuantifierAll, pullOutQuantifierUnifying)
+    }
+
+    ex_pull_out0 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(exists<S>(b), c))
+      \varcond(\notFreeIn(c))
+      \replacewith(exists<S>(and(b, c)))
+      \rulesets(pullOutQuantifierEx)
+    }
+
+    ex_pull_out1 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(and(c, exists<S>(b)))
+      \varcond(\notFreeIn(c))
+      \replacewith(exists<S>(and(c, b)))
+      \rulesets(pullOutQuantifierEx)
+    }
+
+    ex_pull_out2 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(exists<S>(b), c))
+      \varcond(\notFreeIn(c))
+      \replacewith(exists<S>(or(b, c)))
+      \rulesets(pullOutQuantifierEx)
+    }
+
+    ex_pull_out3 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(c, exists<S>(b)))
+      \varcond(\notFreeIn(c))
+      \replacewith(exists<S>(or(c, b)))
+      \rulesets(pullOutQuantifierEx)
+    }
+
+    ex_pull_out4 {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(or(exists<S>(b), exists<S>(c)))
+      \replacewith(exists<S>(or(b, c)))
+      \rulesets(pullOutQuantifierEx, pullOutQuantifierUnifying)
+    }
+
+    equivAllRight {
+      \sortVar S;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(==> equiv(all<S>(b), all<S>(c)))
+      \add(==> all<S>(equiv(b, c)))
     }
   }
 }

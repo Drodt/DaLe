@@ -3,8 +3,73 @@
 
 \theory IfThenElse {
   \use Prop::*;
+  \use Eq::*;
   
   \operators {
     \rigid ifThenElse<S>(Formula, S, S) -> S;
+  }
+
+  \rules {
+    ifthenelse_to_or_left {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar b: S;
+      \schemaVar c: S;
+      \schemaVar t: S;
+      \find(eq(ifThenElse<S>(phi, b, c), t))
+      \replacewith(and(or(not(phi), eq(b, t)), or(phi, eq(c, t))))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
+
+    ifthenelse_to_or_left2 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar b: S;
+      \schemaVar c: S;
+      \schemaVar t: S;
+      \find(not(eq(ifThenElse<S>(phi, b, c), t)))
+      \replacewith(and(or(not(phi), not(eq(b, t))), or(phi, not(eq(c, t)))))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
+
+    ifthenelse_to_or_right {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar b: S;
+      \schemaVar c: S;
+      \schemaVar t: S;
+      \find(eq(t, ifThenElse<S>(phi, b, c)))
+      \replacewith(and(or(not(phi), eq(t, b)), or(phi, eq(t, c))))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
+
+    ifthenelse_to_or_right2 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar b: S;
+      \schemaVar c: S;
+      \schemaVar t: S;
+      \find(not(eq(t, ifThenElse<S>(phi, b, c))))
+      \replacewith(and(or(not(phi), not(eq(t, b))), or(phi, not(eq(t, c)))))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
+
+    ifthenelse_to_or_for {
+      \schemaVar phi: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(ifThenElse(phi, b, c))
+      \replacewith(and(or(not(phi), b), or(phi, c)))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
+
+    ifthenelse_to_or_for2 {
+      \schemaVar phi: Formula;
+      \schemaVar b: Formula;
+      \schemaVar c: Formula;
+      \find(not(ifThenElse(phi, b, c)))
+      \replacewith(and(or(not(phi), not(b)), or(phi, not(c))))
+      \rulesets(conjNormalForm, cnf_expandIfThenElse, notHumanReadable)
+    }
   }
 }

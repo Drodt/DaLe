@@ -2,7 +2,7 @@
 // `\use std::Bool::*;`). Within the library, theories name each other by their bare names.
 
 \theory Bool {
-  \use Prop::{Formula, not, equiv, true, false, PREFER, concrete};
+  \use Prop::*;
   \use Eq::{eq, apply_equations};
   \use IfThenElse::ifThenElse;
 
@@ -119,6 +119,17 @@
       \schemaVar c: Formula;
       \find(eq(b, ifThenElse(c, TRUE, FALSE)))
       \replacewith(equiv(eq(b, TRUE), c))
+    }
+
+    ifEqualsTRUE {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar x: S;
+      \schemaVar y: S;
+
+      \find(eq(ifThenElse(phi, x, y), TRUE))
+      \replacewith(or(and(phi, eq(x, TRUE)), and(not(phi), eq(y, TRUE))))
+      \rulesets(simplify)
     }
   }
 }
