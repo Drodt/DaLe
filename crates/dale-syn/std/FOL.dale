@@ -21,22 +21,97 @@
     \rigid \subst subst<S, T>{S: 1}(S, T) -> T;
   }
 
+  \costs {
+    const TYPE: Cost = -6000;
+    const CNF_CONVERSION: Cost = -150;
+    const CNF_RESTRUCTURE: Cost = -35;
+    const QUANTIFIER_DISTRIBUTION: Cost = -300;
+    const PULL_OUT_QUANTIFIER: Cost = -20;
+    const PULL_OUT_QUANTIFIER_REVERSE: Cost = -40;
+
+    fn is_quantifier(t: Term<Formula>) -> Bool { 
+      has_op(t, all) || has_op(t, exists) 
+    }
+
+    fn below_quantifier() -> Bool {
+      any(x in super_terms(find): is_quantifier(x)) 
+    }
+
+    fn only_below_quan_and_or() -> Bool {
+      all(x in super_terms(find): is_quantifier(x) || has_op(x, and) || has_op(x, or))
+    }
+
+    fn is_qcs(t: Term<Formula>) -> Bool { 
+      is_clause_set(matrix(t))
+    }
+
+    fn pull_out_allowed() -> Bool {
+      below_quantifier() && only_below_quan_and_or() && is_qcs(sub(find, 0)) && is_qcs(sub(find, 1))
+    }
+  }
+
   \rulesets {
     // Instantiating quantifiers; not automatic yet (the instance `t` is supplied from outside).
     gamma { top }
+
     // Skolemization: non-branching, so as cheap as the other decomposition rules.
-    delta { top }
+    delta { TYPE }
+
     // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
-    elim_quantifier { top }
-    moveQuantToLeft { top }
-    distrQuantifier { top }
-    pullOutQuantifierAll { top }
-    pullOutQuantifierUnifying { top }
-    pullOutQuantifierEx { top }
+    elim_quantifier { PREFER - 500 }
+
+    moveQuantToLeft { DEFAULT - 50 }
+
+    distrQuantifier { 
+      let distributable = is_qcs(find) && !(has_op(find, all) && has_op(sub(find, 0), or))
+        && eliminable_quantifier(find, all, exists, eq, not, and, or);
+      let splittable = all(x in super_terms(find): is_quantifier(x))
+        && splittable_quantified(find_formula, all, exists, and, or)
+        && ((find_in_antec && has_op(sub(find, 0), and)) || (!find_in_antec && has_op(sub(find, 0), or)));
+      if distributable || splittable { 
+        QUANTIFIER_DISTRIBUTION 
+      } else {
+        top
+      }
+    }
+
+    pullOutQuantifierAll { 
+      if !pull_out_allowed() {
+        top
+      } else {
+        if find_in_antec { 
+          PULL_OUT_QUANTIFIER 
+        } else { 
+          PULL_OUT_QUANTIFIER_REVERSE
+        }
+      }
+    }
+
+    pullOutQuantifierUnifying { PULL_OUT_QUANTIFIER }
+
+    pullOutQuantifierEx {
+      if !pull_out_allowed() {
+        top
+      } else {
+        if find_in_antec { 
+          PULL_OUT_QUANTIFIER_REVERSE 
+        } else {
+          PULL_OUT_QUANTIFIER
+        }
+      }
+    }
+
     // Evaluating a substitution that is not in a rule template (in the problem): KeY's
     // `CostBand.SUBST`, between `concrete` and the decomposition rules.
     try_apply_subst { -10000 }
-    apply_equations_andOr { top }
+
+    apply_equations_andOr(l: Term<Any>, r: Term<Any>) {
+      if term_smaller_than(r, l) { 
+        CNF_CONVERSION 
+      } else { 
+        top 
+      }
+    }
   }
 
   \rules {
@@ -338,7 +413,7 @@
 
       \find(and(eq(a, b), eq(a, c)))
       \replacewith(and(eq(c, b), eq(a, c)))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_and_gen1 {
@@ -352,7 +427,7 @@
 
       \find(and(and(phi, eq(a, b)), eq(a, c)))
       \replacewith(and(and(phi, eq(c, b)), eq(a, c)))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_and_gen2 {
@@ -364,7 +439,7 @@
       \schemaVar c: T;
       \find(and(not(eq(a, b)), eq(a, c)))
       \replacewith(and(not(eq(c, b)), eq(a, c)))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_and_gen3 {
@@ -377,7 +452,7 @@
       \schemaVar c: T;
       \find(and(and(phi, not(eq(a, b))), eq(a, c)))
       \replacewith(and(and(phi, not(eq(c, b))), eq(a, c)))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_or_gen0 {
@@ -389,7 +464,7 @@
       \schemaVar c: T;
       \find(or(eq(a, b), not(eq(a, c))))
       \replacewith(or(eq(c, b), not(eq(a, c))))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_or_gen1 {
@@ -402,7 +477,7 @@
       \schemaVar c: T;
       \find(or(or(phi, eq(a, b)), not(eq(a, c))))
       \replacewith(or(or(phi, eq(c, b)), not(eq(a, c))))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_or_gen2 {
@@ -414,7 +489,7 @@
       \schemaVar c: T;
       \find(or(not(eq(a, b)), not(eq(a, c))))
       \replacewith(or(not(eq(c, b)), not(eq(a, c))))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     applyEq_or_gen3 {
@@ -427,7 +502,7 @@
       \schemaVar c: T;
       \find(or(or(phi, not(eq(a, b))), not(eq(a, c))))
       \replacewith(or(or(phi, not(eq(c, b))), not(eq(a, c))))
-      \rulesets(apply_equations_andOr)
+      \rulesets(apply_equations_andOr(a, c))
     }
 
     eqTermCut {

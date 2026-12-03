@@ -61,6 +61,20 @@
         top
       }
     }
+
+    fn lit(t: Term<Formula>) -> Bool { 
+      is_literal(t, not, and, or, imp, equiv)
+    }
+
+    // a left-nested `or` of literals (KeY's clause)
+    fn is_clause(t: Term<Formula>) -> Bool { 
+      all(x in left_spine(t, or): lit(x)) 
+    }
+    
+    // a left-nested `and` of clauses (KeY's clauseSet)
+    fn is_clause_set(t: Term<Formula>) -> Bool { 
+      all(x in left_spine(t, and): is_clause(x))
+    }
   }
 
   \rulesets {
