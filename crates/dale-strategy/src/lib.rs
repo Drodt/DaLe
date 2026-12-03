@@ -23,6 +23,14 @@
 //! Still to come:
 //! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
 //!   them.
+//! * TODO: KeY's other two strategy phases. A KeY strategy has three feature dispatchers: the
+//!   cost (`computeCost`, which [`CostModel`] covers), the *approval* (`isApprovedApp`, checked
+//!   again right before an application is carried out, e.g. `cut_direct`'s "no better cut
+//!   position" by `cutPriority`, or `beta`'s splitting options) and the *instantiation*
+//!   (`instantiateApp`, which supplies the free schema variables of a candidate and costs each
+//!   choice, e.g. the instances of `gamma` from the trigger-based term generators). Neither
+//!   exists here: an approval-only veto can be written as a `guard` in the cost (as for
+//!   `apply_equations`), and the instantiation phase is the hook of the previous point.
 //!
 //! # Choosing a candidate
 //!

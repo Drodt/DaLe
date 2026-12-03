@@ -26,8 +26,10 @@
     }
 
     // The first `\assumes` formula is an equation `eq(s, t)` with `t` smaller than `s`, and the
-    // find is not in that formula.
+    // find is not in that formula. Not twice at the same place with the same equation (KeY's
+    // `EqNonDuplicateAppFeature`; otherwise `applyEq` can rewrite the same term without end).
     apply_equations {
+      guard eq_no_duplicate_app;
       let e = assumes(0);
       if different_assumes_and_find && term_smaller_than(sub(e, 1), sub(e, 0)) {
         ORDERED_REWRITING

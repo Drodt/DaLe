@@ -31,18 +31,24 @@
 //! Of the `sequent` and `history` stages (step 5): `count_occurrences(t)` (how often `t` occurs
 //! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
 //! `succ_formulas()`, and the guards `no_duplicate_app` (veto if the rule was applied on the
-//! branch with the same instantiation at the same find) and `no_duplicate_app_mod_pos` (the
-//! same, at any find). A rule whose cost needs one of them is *volatile*
+//! branch with the same instantiation at the same find), `eq_no_duplicate_app` (the same; see
+//! below) and `no_duplicate_app_mod_pos` (the same, at any find).
+//!
+//! KeY's `NonDuplicateAppFeature` compares the find by the identity of its sequent formula, so
+//! a formula that was removed and added again counts as new; `EqNonDuplicateAppFeature` compares
+//! it by the formula's term. Sequent formulas here are terms of a hash-consing pool and have no
+//! identity apart from that, so both guards are the term comparison of
+//! `EqNonDuplicateAppFeature`: `no_duplicate_app` vetoes slightly more than KeY's. A rule whose cost needs one of them is *volatile*
 //! ([`CostModel::is_volatile`]): its cost is computed on every goal.
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the other term
 //! orders (`atoms_smaller_than`, `monomials_smaller_than`),
 //! `is_polynomial`, `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
-//! `branch_mult_count`, `relevant_formulas` and the guard `eq_no_duplicate_app`.
+//! `branch_mult_count` and `relevant_formulas`.
 //!
-//! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`,
-//! `relevant_formulas` and `eq_no_duplicate_app` need a definition first (and the first two a
+//! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`
+//! and `relevant_formulas` need a definition first (and the first two a
 //! way to name rules or rulesets in a cost expression, which the resolver does not have).
 //! TODO: the monomial and atom orders (KeY: `MonomialsSmallerThanFeature`, ...), once
 //! a theory has rules that need them.
@@ -317,7 +323,11 @@ impl<'t> Compiler<'t> {
             for g in d.guards.iter().rev() {
                 let n = g.segments.last().map_or("?", |s| self.name(s.ident.name));
                 let pass = match n {
-                    "no_duplicate_app" => CExpr::Call(B::NotApplied, Box::new([])),
+                    // formulas have no identity apart from their term, so KeY's
+                    // `NonDuplicateAppFeature` and `EqNonDuplicateAppFeature` coincide
+                    "no_duplicate_app" | "eq_no_duplicate_app" => {
+                        CExpr::Call(B::NotApplied, Box::new([]))
+                    }
                     "no_duplicate_app_mod_pos" => CExpr::Call(B::NotAppliedModPos, Box::new([])),
                     n => CExpr::Unsupported(format!("the guard `{n}`")),
                 };

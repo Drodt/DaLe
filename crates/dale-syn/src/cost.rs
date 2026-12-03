@@ -279,7 +279,10 @@ pub static BUILTINS: &[Builtin] = &[
     b("all", &[Any], Bool, Stage::TACLET),
 ];
 
-/// The vetoes usable in a ruleset's `guard` clauses (not part of the cost value).
+/// The vetoes usable in a ruleset's `guard` clauses (not part of the cost value). KeY's
+/// `NonDuplicateAppFeature` (`no_duplicate_app`) and `EqNonDuplicateAppFeature`
+/// (`eq_no_duplicate_app`) differ in how they compare the find formula (by identity, by term);
+/// DaLe's formulas are terms, so the two are the same here.
 pub static GUARDS: &[&str] = &[
     "no_duplicate_app",
     "no_duplicate_app_mod_pos",

@@ -101,8 +101,8 @@ pub(crate) enum B {
     /// `count_occurrences(t)`: how often `t` occurs as a subterm in the formulas of the sequent
     /// (`sequent` stage).
     CountOccurrences,
-    /// The guard `no_duplicate_app` passes: the rule was not applied on the branch with the
-    /// same instantiation at the same find (`history` stage).
+    /// The guard `no_duplicate_app` (or `eq_no_duplicate_app`) passes: the rule was not applied
+    /// on the branch with the same instantiation at the same find (`history` stage).
     NotApplied,
     /// The guard `no_duplicate_app_mod_pos` passes: the same, at any find.
     NotAppliedModPos,

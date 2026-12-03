@@ -590,10 +590,6 @@ fn unsupported_builtins_make_rules_manual_with_a_message() {
         ),
         ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
-            "probe { guard eq_no_duplicate_app; 0 }",
-            "the guard `eq_no_duplicate_app`",
-        ),
-        (
             "probe { sum(x in relevant_formulas(find): 1) }",
             "`relevant_formulas`",
         ),
@@ -781,6 +777,11 @@ fn history_guards() {
         // the same find only
         (
             "no_duplicate_app",
+            ["A0[] p0 = top", "A1[0] p0 = 1", "S0[] p0 = 1"],
+        ),
+        // the same: formulas are compared by their terms anyway
+        (
+            "eq_no_duplicate_app",
             ["A0[] p0 = top", "A1[0] p0 = 1", "S0[] p0 = 1"],
         ),
         // the same instantiation (`b` is `p0`) anywhere

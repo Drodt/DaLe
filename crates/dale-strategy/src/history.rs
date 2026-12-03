@@ -1,6 +1,6 @@
 //! What a goal knows about the path from the root to it: the rule applications on its branch.
-//! Read by the costs of the `history` stage (the guards `no_duplicate_app` and
-//! `no_duplicate_app_mod_pos`), and kept only if the cost model needs it
+//! Read by the costs of the `history` stage (the guards `no_duplicate_app`,
+//! `eq_no_duplicate_app` and `no_duplicate_app_mod_pos`), and kept only if the cost model needs it
 //! ([`CostModel::needs_history`](crate::CostModel::needs_history)).
 //!
 //! The branch's steps form a persistent list, newest first: a child shares its parent's list and

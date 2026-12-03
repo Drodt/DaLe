@@ -60,7 +60,7 @@
     // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
     elim_quantifier { PREFER - 500 }
 
-    moveQuantToLeft { DEFAULT - 50 }
+    moveQuantToLeft { PREFER - 50 }
 
     override Prop::negationNormalForm {
       if below_binder {
@@ -183,7 +183,10 @@
 
     // Evaluating a substitution that is not in a rule template (in the problem): KeY's
     // `CostBand.SUBST`, between `concrete` and the decomposition rules.
-    try_apply_subst { -10000 }
+    try_apply_subst {
+      guard eq_no_duplicate_app;
+      -10000
+    }
 
     apply_equations_andOr(l: Term<Any>, r: Term<Any>) {
       if term_smaller_than(r, l) { 
