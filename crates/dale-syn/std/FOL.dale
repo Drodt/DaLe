@@ -62,6 +62,86 @@
 
     moveQuantToLeft { DEFAULT - 50 }
 
+    override Prop::negationNormalForm {
+      if below_binder {
+        PREFER + scale(find_depth, 10.0)
+      } else {
+        top 
+      }
+    }
+
+    override Prop::conjNormalForm {
+      if find_in_antec || not_below_quantifier {
+        CNF_CONVERSION + scale(find_depth, 20.0)
+      } else {
+        top
+      }
+    }
+
+    override Prop::cnf_expandIfThenElse {
+      if below_quantifier() && only_below_quan_and_or()
+        && ((find_in_antec && any(x in super_terms(find): has_op(x, all)))
+          || (!find_in_antec && any(x in super_terms(find): has_op(x, exists)))) {
+        0
+      } else {
+        top
+      }
+    }
+
+    override Prop::cnf_orAssoc(a: Term<Formula>, b: Term<Formula>, c: Term<Formula>) {
+      if is_clause(a) && is_clause(b) && lit(c) { 
+        CNF_RESTRUCTURE - 45
+      } else {
+        top 
+      }
+    }
+
+    override Prop::cnf_andAssoc(a: Term<Formula>, b: Term<Formula>, c: Term<Formula>) {
+      if is_clause_set(a) && is_clause_set(b) && is_clause(c) {
+        CNF_RESTRUCTURE + 25
+      } else {
+        top 
+      }
+    }
+
+    override Prop::cnf_dist(l: Term<Formula>, r0: Term<Formula>, r1: Term<Formula>) {
+      if !(is_clause_set(r0) && is_clause_set(r1)) {
+        top
+      } else {
+        if is_clause(l) {
+          CNF_RESTRUCTURE - 15
+        } else {
+          if is_clause_set(l) { 
+            CNF_RESTRUCTURE 
+          } else { 
+            top 
+          } 
+        }
+      }
+    }
+
+    // commute_or passes (a, b, b): the residue check is then implied by the clause check on `r`
+    override Prop::cnf_orComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
+      if is_clause(r) && is_clause_set(res)
+        && (has_op(l, and) || (lit(l) && literals_smaller_than(r, l))) { 
+        -100 
+      } else {
+        top
+      }
+    }
+
+    override Prop::cnf_andComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
+      if is_clause(l) && is_clause_set(r) && is_clause_set(res) && clauses_smaller_than(r, l) {
+        if !lit(l) && all(x in left_spine(r, and): !lit(x)) { 
+          100 
+        } else { 
+          -60 
+        }
+      } else {
+        top
+      }
+    }
+
     distrQuantifier { 
       let distributable = is_qcs(find) && !(has_op(find, all) && has_op(sub(find, 0), or))
         && eliminable_quantifier(find, all, exists, eq, not, and, or);

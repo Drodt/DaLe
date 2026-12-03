@@ -136,15 +136,25 @@
 
     conjNormalForm { top }
 
-    cnf_andComm { top }
+    cnf_andComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
+      top
+    }
 
-    cnf_orComm { top }
+    cnf_orComm(l: Term<Formula>, r: Term<Formula>, res: Term<Formula>) {
+      top
+    }
 
-    cnf_andAssoc { top }
+    cnf_andAssoc(a: Term<Formula>, b: Term<Formula>, c: Term<Formula>) {
+      top
+    }
 
-    cnf_orAssoc { top }
+    cnf_orAssoc(a: Term<Formula>, b: Term<Formula>, c: Term<Formula>) { 
+      top 
+    }
 
-    cnf_dist { top }
+    cnf_dist(l: Term<Formula>, r0: Term<Formula>, r1: Term<Formula>) { 
+      top 
+    }
 
     cnf_expandIfThenElse { top }
   }
@@ -624,7 +634,7 @@
       \schemaVar b: Formula;
       \find(and(a, b))
       \replacewith(and(b, a))
-      \rulesets(conjNormalForm, cnf_andComm)
+      \rulesets(conjNormalForm, cnf_andComm(a, b))
     }
 
     commute_and_2 {
@@ -633,7 +643,7 @@
       \schemaVar c: Formula;
       \find(and(and(a, b), c))
       \replacewith(and(and(a, c), b))
-      \rulesets(conjNormalForm, cnf_andComm)
+      \rulesets(conjNormalForm, cnf_andComm(a, b, c))
     }
 
     commute_or {
@@ -641,7 +651,7 @@
       \schemaVar b: Formula;
       \find(or(a, b))
       \replacewith(or(b, a))
-      \rulesets(conjNormalForm, cnf_orComm)
+      \rulesets(conjNormalForm, cnf_orComm(a, b))
     }
 
     commute_or_2 {
@@ -650,7 +660,7 @@
       \schemaVar c: Formula;
       \find(or(or(a, b), c))
       \replacewith(or(or(a, c), b))
-      \rulesets(conjNormalForm, cnf_orComm)
+      \rulesets(conjNormalForm, cnf_orComm(b, c))
     }
 
     // Putting things in CNF
@@ -661,7 +671,7 @@
       \schemaVar c: Formula;
       \find(and(a, and(b, c)))
       \replacewith(and(and(a, b), c))
-      \rulesets(conjNormalForm, cnf_andAssoc)
+      \rulesets(conjNormalForm, cnf_andAssoc(a, b, c))
     }
 
     shift_paren_or {
@@ -670,7 +680,7 @@
       \schemaVar c: Formula;
       \find(or(a, or(b, c)))
       \replacewith(or(or(a, b), c))
-      \rulesets(conjNormalForm, cnf_orAssoc)
+      \rulesets(conjNormalForm, cnf_orAssoc(a, b, c))
     }
 
     cnf_rightDist {
@@ -679,7 +689,7 @@
       \schemaVar c: Formula;
       \find(or(a, and(b, c)))
       \replacewith(and(or(a, b), or(c, a)))
-      \rulesets(conjNormalForm, cnf_dist)
+      \rulesets(conjNormalForm, cnf_dist(a, b, c))
     }
 
     cnf_eqv {
