@@ -176,6 +176,17 @@ const CONNS: &[Ty] = &[Op, Op, Op, Op, Op];
 /// (`allowed_cut_position`, `cut_positions`) descend through, in this order.
 const CUT_CONNS: &[Ty] = &[Op, Op, Op, Op];
 
+/// A term and the operators `all`, `exists`, `eq`, `not`, `and`, `or` that
+/// `eliminable_quantifier` looks at, in this order.
+const QUANT: &[Ty] = &[Term, Op, Op, Op, Op, Op, Op];
+
+/// A formula and the operators `all`, `exists`, `and`, `or` of `splittable_quantified`.
+const SPLIT: &[Ty] = &[Term, Op, Op, Op, Op];
+
+/// Two terms and the operators of [`QUANT`]: the literal and clause orders, which prefer
+/// eliminable definitions (KeY's `LiteralsSmallerThanFeature`, `ClausesSmallerThanFeature`).
+const QUANT2: &[Ty] = &[Term, Term, Op, Op, Op, Op, Op, Op];
+
 use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 
 /// The builtin catalogue (without everything that deals with programs).
@@ -188,6 +199,16 @@ use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 /// describe the subformulas of the find formula reachable through the branching (beta)
 /// connectives only, i.e. the positions where `cut_direct` splits the same way as `beta`. A
 /// theory usually wraps them in `fn`s of its `\costs`.
+///
+/// The shape of normal forms: the generator `left_spine(t, op)` yields the operands of the
+/// left-nested `op` chain `t` (`op(op(x1, x2), x3)` gives `x1, x2, x3`), so `all(x in
+/// left_spine(t, or): is_literal(x, ..))` is KeY's `clause`; `matrix(t)` is `t` without its
+/// leading unary binders (quantifiers). The quantifier analyses take the operators `all, exists,
+/// eq, not, and, or`: `eliminable_quantifier(t, ..)` (KeY's `EliminableQuantifierTF`) and the
+/// orders `literals_smaller_than(a, b, ..)` and `clauses_smaller_than(a, b, ..)`, which read the
+/// position of the find (an equation defining a quantified variable there is bigger);
+/// `splittable_quantified(f, all, exists, and, or)` is KeY's
+/// `SplittableQuantifiedFormulaFeature`.
 pub static BUILTINS: &[Builtin] = &[
     // The application: find, instantiations, matched \assumes
     b("find", &[], Term, Stage::APP),
@@ -210,13 +231,17 @@ pub static BUILTINS: &[Builtin] = &[
     b("term_smaller_than", &[Term, Term], Bool, Stage::APP),
     b("atoms_smaller_than", &[Term, Term], Bool, Stage::APP),
     b("monomials_smaller_than", &[Term, Term], Bool, Stage::APP),
-    b("literals_smaller_than", &[Term, Term], Bool, Stage::APP),
+    b("literals_smaller_than", QUANT2, Bool, Stage::FORMULA),
+    b("clauses_smaller_than", QUANT2, Bool, Stage::FORMULA),
     b("contains", &[Term, Term], Bool, Stage::APP),
     b("eq", &[Term, Term], Bool, Stage::APP),
     b("is_polynomial", &[Term], Bool, Stage::APP),
     variadic("is_literal", &[Term, Op], Op, Bool, Stage::APP),
     variadic("is_atom", &[Term], Op, Bool, Stage::APP),
     b("has_op", &[Term, Op], Bool, Stage::APP),
+    b("matrix", &[Term], Term, Stage::APP),
+    b("eliminable_quantifier", QUANT, Bool, Stage::APP),
+    b("splittable_quantified", SPLIT, Bool, Stage::APP),
     // Arithmetic on costs
     b("scale", &[Cost, Float], Cost, Stage::TACLET),
     b("min", &[Cost, Cost], Cost, Stage::TACLET),
@@ -240,6 +265,7 @@ pub static BUILTINS: &[Builtin] = &[
     b("branch_mult_count", &[Any], Int, Stage::HISTORY),
     // Generators, only usable as `x in generator: body`
     b("sub_terms", &[Term], Gen, Stage::APP),
+    b("left_spine", &[Term, Op], Gen, Stage::APP),
     b("super_terms", &[Term], Gen, Stage::FORMULA),
     b("cut_positions", CUT_CONNS, Gen, Stage::FORMULA),
     b("sequent_formulas", &[], Gen, Stage::SEQUENT),

@@ -68,6 +68,7 @@ mod hash;
 mod history;
 mod parallel;
 mod prover;
+mod quant;
 mod rebuild;
 
 pub use agenda::Agenda;

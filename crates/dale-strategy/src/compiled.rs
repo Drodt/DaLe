@@ -19,11 +19,14 @@
 //! `find_formula`, `assumes`, `sub`, `inst`, `is_instantiated`, `matched_assumes`,
 //! `different_assumes_and_find`, `different_replacewith_and_find`, `find_depth`,
 //! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
-//! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]), `scale`, `min`,
+//! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]),
+//! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `eliminable_quantifier`,
+//! `splittable_quantified` (see the `quant` module), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
 //! `count_max_d_path`, `count_pos_d_path`,
 //! `pure_pos_d_path`, `allowed_cut_position`, and `sum` / `any` / `all` over `sub_terms(t)`,
-//! `super_terms(find)` and `cut_positions(not, and, or, imp)`.
+//! `left_spine(t, op)` (with a constant `op`), `super_terms(find)` and
+//! `cut_positions(not, and, or, imp)`.
 //!
 //! Of the `sequent` and `history` stages (step 5): `count_occurrences(t)` (how often `t` occurs
 //! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
@@ -34,14 +37,14 @@
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the other term
-//! orders (`atoms_smaller_than`, `monomials_smaller_than`, `literals_smaller_than`),
+//! orders (`atoms_smaller_than`, `monomials_smaller_than`),
 //! `is_polynomial`, `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
 //! `branch_mult_count`, `relevant_formulas` and the guard `eq_no_duplicate_app`.
 //!
 //! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`,
 //! `relevant_formulas` and `eq_no_duplicate_app` need a definition first (and the first two a
 //! way to name rules or rulesets in a cost expression, which the resolver does not have).
-//! TODO: the monomial, atom and literal orders (KeY: `MonomialsSmallerThanFeature`, ...), once
+//! TODO: the monomial and atom orders (KeY: `MonomialsSmallerThanFeature`, ...), once
 //! a theory has rules that need them.
 
 use std::collections::HashMap;
@@ -558,6 +561,18 @@ impl<'t> Compiler<'t> {
             };
             // The generator reads the find formula, not an argument.
             (CExpr::Lit(Val::Bool(true)), Gen::CutPositions(c))
+        } else if gname == "left_spine" {
+            let [CallArg::Expr(t), CallArg::Expr(o)] = gargs else {
+                return CExpr::Lit(Val::Err);
+            };
+            let garg = self.expr(t);
+            match self.expr(o).as_lit() {
+                Some(Val::Op(op)) => (garg, Gen::LeftSpine(op)),
+                Some(_) => return CExpr::Lit(Val::Err),
+                None => {
+                    return CExpr::Unsupported("`left_spine` of a non-constant operator".into());
+                }
+            }
         } else {
             let garg = match gargs {
                 [CallArg::Expr(e)] => self.expr(e),
@@ -688,6 +703,11 @@ impl<'t> Compiler<'t> {
             "is_literal" => call(B::IsLiteral, args),
             "has_op" => call(B::HasOp, args),
             "term_smaller_than" => call(B::TermSmaller, args),
+            "literals_smaller_than" => call(B::LiteralsSmaller, args),
+            "clauses_smaller_than" => call(B::ClausesSmaller, args),
+            "matrix" => call(B::Matrix, args),
+            "eliminable_quantifier" => call(B::EliminableQuantifier, args),
+            "splittable_quantified" => call(B::SplittableQuantified, args),
             "scale" | "min" | "max" | "abs" => {
                 let b = match name {
                     "scale" => B::Scale,

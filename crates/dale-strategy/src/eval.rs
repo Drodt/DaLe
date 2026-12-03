@@ -25,6 +25,7 @@ use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
 use crate::history::FindAt;
+use crate::quant::{self, Focus, QuantOps};
 
 /// A value of the cost language.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +71,16 @@ pub(crate) enum B {
     HasOp,
     /// `term_smaller_than(a, b)`: `a` is smaller than `b` in the theory's term order.
     TermSmaller,
+    /// `literals_smaller_than(a, b, all, exists, eq, not, and, or)` (see [`crate::quant`]).
+    LiteralsSmaller,
+    /// `clauses_smaller_than(a, b, all, exists, eq, not, and, or)`.
+    ClausesSmaller,
+    /// `matrix(t)`: `t` without its leading unary binders.
+    Matrix,
+    /// `eliminable_quantifier(t, all, exists, eq, not, and, or)`.
+    EliminableQuantifier,
+    /// `splittable_quantified(f, all, exists, and, or)`.
+    SplittableQuantified,
     Scale,
     Min,
     Max,
@@ -102,6 +113,8 @@ pub(crate) enum B {
 pub(crate) enum Gen {
     /// `sub_terms(t)`: the arguments of `t`, from the first.
     SubTerms,
+    /// `left_spine(t, op)`: the operands of the left-nested `op` chain `t`, from the left.
+    LeftSpine(OpDeclId),
     /// `super_terms(find)`: the terms above the find term, from its parent up to the formula.
     SuperTerms,
     /// `cut_positions(not, and, or, imp)`: the subformulas of the find formula reachable through
@@ -797,6 +810,10 @@ impl<'a, 'c> Ev<'a, 'c> {
                 Val::Term(t) => self.pool().subs_of(t).into(),
                 _ => return Val::Err,
             },
+            Gen::LeftSpine(op) => match self.eval(arg) {
+                Val::Term(t) => quant::left_spine(self.pool(), t, op),
+                _ => return Val::Err,
+            },
             Gen::SuperTerms => {
                 if matches!(self.at, At::None) {
                     return Val::Err;
@@ -910,6 +927,40 @@ impl<'a, 'c> Ev<'a, 'c> {
                 (Some(a), Some(b)) => Val::Bool(self.order.less(pool, a, b)),
                 _ => Val::Err,
             },
+            B::Matrix => opt(term(0).map(|t| Val::Term(quant::matrix(pool, t)))),
+            B::EliminableQuantifier => {
+                match (
+                    term(0),
+                    ops(&vs[1..]).as_deref().and_then(QuantOps::from_ops),
+                ) {
+                    (Some(t), Some(q)) => Val::Bool(q.eliminable_quantifier(pool, t)),
+                    _ => Val::Err,
+                }
+            }
+            B::SplittableQuantified => opt((|| {
+                let t = term(0)?;
+                let ops = ops(&vs[1..])?;
+                QuantOps::splittable_quantified(pool, &ops, t).map(Val::Bool)
+            })()),
+            B::LiteralsSmaller | B::ClausesSmaller => {
+                let (Some(x), Some(y), Some(q)) = (
+                    term(0),
+                    term(1),
+                    ops(&vs[2..]).as_deref().and_then(QuantOps::from_ops),
+                ) else {
+                    return Val::Err;
+                };
+                let ancestors = self.ancestors();
+                let focus = Focus {
+                    ancestors: &ancestors,
+                    find: self.find_term(),
+                };
+                Val::Bool(if b == B::LiteralsSmaller {
+                    q.literals_less(pool, self.order, x, y, &focus)
+                } else {
+                    q.clauses_less(pool, self.order, x, y, &focus)
+                })
+            }
             B::HasOp => match (term(0), vs.get(1)) {
                 (Some(t), Some(Val::Op(op))) => Val::Bool(pool[pool.op_of(t)].decl() == *op),
                 _ => Val::Err,

@@ -889,3 +889,189 @@ fn equations_are_applied_from_the_bigger_side() {
         ["S0[0] FALSE = top", "S1[0] FALSE = top"]
     );
 }
+
+/// [`probe_theory`] with `std::FOL` and `std::Eq`, the constants `c`, `d` and the predicate `q`.
+fn fol_probe(costs: &str, rulesets: &str, rule: &str, refs: &str, seq: &str) -> Theory {
+    load(
+        &format!(
+            "\\use std::FOL::*; \\use std::Eq::*;\n\\functions {{ c -> Any; d -> Any; }}\n\\predicates {{ q(Any); }}\n\\costs {{ {costs} }}\n\\rulesets {{ {rulesets} }}\n\\rules {{ probeRule {{ {rule} \\rulesets({refs}) }} }}"
+        ),
+        &format!("\\use std::FOL::*; \\use std::Eq::*; {seq}"),
+    )
+}
+
+/// The value of `expr` (with the `fn`s `costs`) at every formula subterm of `seq` where it is not 0.
+fn fol_on_subterms(costs: &str, expr: &str, seq: &str) -> Vec<String> {
+    let th = fol_probe(
+        costs,
+        &format!("probe {{ {expr} }}"),
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        seq,
+    );
+    assert!(CompiledCosts::new(&th).diags().is_empty());
+    costs_of(&th)
+        .into_iter()
+        .filter(|s| !s.ends_with(" = 0"))
+        .collect()
+}
+
+/// KeY's clause shapes, written with `left_spine` and `matrix`.
+const CLAUSE_FNS: &str = "
+    fn t_lit(t: Term<Formula>) -> Bool { is_literal(t, not, and, or, imp, equiv) }
+    fn t_clause(t: Term<Formula>) -> Bool { all(x in left_spine(t, or): t_lit(x)) }
+    fn t_clause_set(t: Term<Formula>) -> Bool { all(x in left_spine(t, and): t_clause(x)) }";
+
+#[test]
+fn left_spine_and_matrix() {
+    let got = fol_on_subterms(
+        CLAUSE_FNS,
+        "(if t_clause(find) { 1 } else { 0 }) + (if t_clause_set(find) { 10 } else { 0 }) \
+         + (if t_clause_set(matrix(find)) { 100 } else { 0 }) + sum(x in left_spine(find, or): 1000)",
+        "==> or(or(p0, not(p1)), p2), or(p0, or(p1, p2)), and(or(p0, p1), p2), \
+         all<Any>(exists<Any>(and(p0, or(q(var(0)), q(var(1))))))",
+    );
+    assert_eq!(
+        got,
+        [
+            // a left-nested disjunction of literals is a clause (set), the right-nested one not
+            "S0[0, 0] p0 = 1111",
+            "S0[0, 1, 0] p1 = 1111",
+            "S0[0, 1] not(p1) = 1111",
+            "S0[0] or(p0, not(p1)) = 2111",
+            "S0[1] p2 = 1111",
+            "S0[] or(or(p0, not(p1)), p2) = 3111",
+            "S1[0] p0 = 1111",
+            "S1[1, 0] p1 = 1111",
+            "S1[1, 1] p2 = 1111",
+            "S1[1] or(p1, p2) = 2111",
+            "S1[] or(p0, or(p1, p2)) = 2000",
+            "S2[0, 0] p0 = 1111",
+            "S2[0, 1] p1 = 1111",
+            "S2[0] or(p0, p1) = 2111",
+            "S2[1] p2 = 1111",
+            "S2[] and(or(p0, p1), p2) = 1110",
+            // the matrix below the quantifier prefix is a clause set
+            "S3[0, 0, 0] p0 = 1111",
+            "S3[0, 0, 1, 0] q(var<Any>[0]) = 1111",
+            "S3[0, 0, 1, 1] q(var<Any>[1]) = 1111",
+            "S3[0, 0, 1] or(q(var<Any>[0]), q(var<Any>[1])) = 2111",
+            "S3[0, 0] and(p0, or(q(var<Any>[0]), q(var<Any>[1]))) = 1110",
+            "S3[0] exists<Any>(and(p0, or(q(var<Any>[0]), q(var<Any>[1])))) = 1100",
+            "S3[] all<Any>(exists<Any>(and(p0, or(q(var<Any>[0]), q(var<Any>[1]))))) = 1100",
+        ]
+    );
+}
+
+#[test]
+fn eliminable_and_splittable_quantifiers() {
+    let got = fol_on_subterms(
+        "",
+        "(if eliminable_quantifier(find, all, exists, eq, not, and, or) { 1 } else { 0 }) \
+         + (if splittable_quantified(find, all, exists, and, or) { 10 } else { 0 })",
+        // 0, 1: fixed by an equation on every path (for `all`: a negated one), but not splittable
+        // since both sides share the variable; 2, 3: splittable; 4: the outer quantifier has
+        // another quantifier below, the inner one is fixed by `var(1)`
+        "==> exists<Any>(and(eq(var(0), c), q(var(0)))), \
+         all<Any>(or(not(eq(var(0), c)), q(var(0)))), \
+         all<Any>(and(q(var(0)), q(c))), \
+         exists<Any>(or(q(var(0)), q(var(0)))), \
+         all<Any>(exists<Any>(and(eq(var(0), var(1)), q(var(0)))))",
+    );
+    assert_eq!(
+        got,
+        [
+            // an `and` without a prefix shares no existential variable (KeY's analysis of a
+            // subformula: variables bound outside count as universal)
+            "S0[0] and(eq(var<Any>[0], c), q(var<Any>[0])) = 10",
+            "S0[] exists<Any>(and(eq(var<Any>[0], c), q(var<Any>[0]))) = 1",
+            "S1[] all<Any>(or(not(eq(var<Any>[0], c)), q(var<Any>[0]))) = 1",
+            "S2[0] and(q(var<Any>[0]), q(c)) = 10",
+            "S2[] all<Any>(and(q(var<Any>[0]), q(c))) = 10",
+            "S3[] exists<Any>(or(q(var<Any>[0]), q(var<Any>[0]))) = 10",
+            "S4[0, 0] and(eq(var<Any>[0], var<Any>[1]), q(var<Any>[0])) = 10",
+            "S4[0] exists<Any>(and(eq(var<Any>[0], var<Any>[1]), q(var<Any>[0]))) = 1",
+        ]
+    );
+    // an `eq` whose other side mentions the variable defines nothing; in the antecedent the
+    // `or` of an `exists` is not splittable when the sides share a universal variable
+    let got = fol_on_subterms(
+        "",
+        "(if eliminable_quantifier(find, all, exists, eq, not, and, or) { 1 } else { 0 }) \
+         + (if splittable_quantified(find, all, exists, and, or) { 10 } else { 0 })",
+        "exists<Any>(and(eq(var(0), var(0)), q(var(0)))), all<Any>(exists<Any>(or(q(var(1)), q(var(1))))) ==>",
+    );
+    assert_eq!(
+        got,
+        ["A0[0] and(eq(var<Any>[0], var<Any>[0]), q(var<Any>[0])) = 10"]
+    );
+}
+
+/// The cost of a rule swapping `op(a, b)` when `order(b, a)` holds (KeY's `cnf_orComm` /
+/// `cnf_andComm`), at every match.
+fn swap_costs(op: &str, order: &str, seq: &str) -> Vec<String> {
+    let th = fol_probe(
+        "",
+        &format!(
+            "probe(l: Term<Formula>, r: Term<Formula>) {{ \
+               if {order}(r, l, all, exists, eq, not, and, or) {{ 1 }} else {{ 0 }} }}"
+        ),
+        &format!(
+            "\\schemaVar a: Formula; \\schemaVar b: Formula; \\find({op}(a, b)) \\replacewith({op}(b, a))"
+        ),
+        "probe(a, b)",
+        seq,
+    );
+    assert!(CompiledCosts::new(&th).diags().is_empty());
+    costs_of(&th)
+}
+
+#[test]
+fn literals_smaller_than() {
+    let c = |seq: &str| swap_costs("or", "literals_smaller_than", seq);
+    // the term order without negations
+    assert_eq!(
+        c("==> or(q(d), q(c)), or(q(c), not(q(d)))"),
+        ["S0[] or(q(d), q(c)) = 1", "S1[] or(q(c), not(q(d))) = 0"]
+    );
+    // literals with bound variables come before closed ones
+    assert_eq!(
+        c("==> all<Any>(or(q(c), q(var(0)))), all<Any>(or(q(var(0)), q(c)))"),
+        [
+            "S0[0] or(q(c), q(var<Any>[0])) = 1",
+            "S1[0] or(q(var<Any>[0]), q(c)) = 0",
+        ]
+    );
+    // an eliminable definition of the quantified variable comes last
+    assert_eq!(
+        c(
+            "==> all<Any>(or(not(eq(var(0), c)), q(var(0)))), all<Any>(or(q(var(0)), not(eq(var(0), c))))"
+        ),
+        [
+            "S0[0] or(not(eq(var<Any>[0], c)), q(var<Any>[0])) = 1",
+            "S1[0] or(q(var<Any>[0]), not(eq(var<Any>[0], c))) = 0",
+        ]
+    );
+    // every disjunct of one side against every one of the other
+    assert_eq!(
+        c("==> or(or(q(d), q(d)), q(c))"),
+        [
+            "S0[0] or(q(d), q(d)) = 0",
+            "S0[] or(or(q(d), q(d)), q(c)) = 1"
+        ]
+    );
+}
+
+#[test]
+fn clauses_smaller_than() {
+    let c = |seq: &str| swap_costs("and", "clauses_smaller_than", seq);
+    // literals before disjunctions, literals by the literal order
+    assert_eq!(
+        c("==> and(or(q(c), q(d)), q(d)), and(q(d), or(q(c), q(d))), and(q(d), q(c))"),
+        [
+            "S0[] and(or(q(c), q(d)), q(d)) = 1",
+            "S1[] and(q(d), or(q(c), q(d))) = 0",
+            "S2[] and(q(d), q(c)) = 1",
+        ]
+    );
+}
