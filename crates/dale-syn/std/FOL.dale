@@ -36,6 +36,7 @@
     // Evaluating a substitution that is not in a rule template (in the problem): KeY's
     // `CostBand.SUBST`, between `concrete` and the decomposition rules.
     try_apply_subst { -10000 }
+    apply_equations_andOr { top }
   }
 
   \rules {
@@ -325,6 +326,108 @@
       \replacewith(subst<S, T>(sk, b))
       \add(eq(sk, t) ==>)
       \rulesets(simplify)
+    }
+
+    applyEq_and_gen0 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+
+      \find(and(eq(a, b), eq(a, c)))
+      \replacewith(and(eq(c, b), eq(a, c)))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_and_gen1 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+
+      \find(and(and(phi, eq(a, b)), eq(a, c)))
+      \replacewith(and(and(phi, eq(c, b)), eq(a, c)))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_and_gen2 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(and(not(eq(a, b)), eq(a, c)))
+      \replacewith(and(not(eq(c, b)), eq(a, c)))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_and_gen3 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(and(and(phi, not(eq(a, b))), eq(a, c)))
+      \replacewith(and(and(phi, not(eq(c, b))), eq(a, c)))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_or_gen0 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(or(eq(a, b), not(eq(a, c))))
+      \replacewith(or(eq(c, b), not(eq(a, c))))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_or_gen1 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(or(or(phi, eq(a, b)), not(eq(a, c))))
+      \replacewith(or(or(phi, eq(c, b)), not(eq(a, c))))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_or_gen2 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(or(not(eq(a, b)), not(eq(a, c))))
+      \replacewith(or(not(eq(c, b)), not(eq(a, c))))
+      \rulesets(apply_equations_andOr)
+    }
+
+    applyEq_or_gen3 {
+      \sortVar R;
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \schemaVar a: R;
+      \schemaVar b: S;
+      \schemaVar c: T;
+      \find(or(or(phi, not(eq(a, b))), not(eq(a, c))))
+      \replacewith(or(or(phi, not(eq(c, b))), not(eq(a, c))))
+      \rulesets(apply_equations_andOr)
     }
   }
 }

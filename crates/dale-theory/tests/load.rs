@@ -57,7 +57,7 @@ fn std_signature() {
     // every rule is loaded, `cut` (no \find) too
     let skipped: Vec<String> = th.skipped.iter().map(|d| th.render(d)).collect();
     assert!(skipped.is_empty(), "{skipped:?}");
-    assert_eq!(th.rules.len(), 125);
+    assert_eq!(th.rules.len(), 133);
     let cut = th.rule_named("cut").unwrap();
     assert_eq!(th.index.no_find(), &[cut]);
     assert_eq!(th.index.no_find_plain(), &[cut]);
