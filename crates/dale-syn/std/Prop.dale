@@ -447,5 +447,109 @@
       \replacewith(b ==>);
       \add( ==> b)
     }
+
+    eq_imp {
+        \schemaVar phi: Formula;
+        \find(imp(phi, phi))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
+
+    eq_and {
+        \schemaVar phi: Formula;
+        \find(and(phi, phi))
+        \replacewith(phi)
+        \rulesets(concrete)
+    }
+
+    eq_and_2 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(and(and(psi, phi), phi))
+        \replacewith(and(psi, phi))
+        \rulesets(concrete)
+    }
+
+    eq_or {
+        \schemaVar phi: Formula;
+        \find(or(phi, phi))
+        \replacewith(phi)
+        \rulesets(concrete)
+    }
+
+    eq_or_2 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(or(or(psi, phi), phi))
+        \replacewith(or(psi, phi))
+        \rulesets(concrete)
+    }
+
+    eq_eq {
+        \schemaVar phi: Formula;
+        \find(equiv(phi, phi))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
+
+    neq_and {
+        \schemaVar phi: Formula;
+        \find(and(phi, not(phi)))
+        \replacewith(false)
+        \rulesets(concrete)
+    }
+
+    neq_and_2 {
+        \schemaVar phi: Formula;
+        \find(and(not(phi), phi))
+        \replacewith(false)
+        \rulesets(concrete)
+    }
+
+    neq_and_3 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(and(and(psi, phi), not(phi)))
+        \replacewith(false)
+        \rulesets(concrete)
+    }
+
+    neq_and_4 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(and(and(psi, not(phi)), phi))
+        \replacewith(false)
+        \rulesets(concrete)
+    }
+
+    neq_or {
+        \schemaVar phi: Formula;
+        \find(or(phi, not(phi)))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
+
+    neq_or_2 {
+        \schemaVar phi: Formula;
+        \find(or(not(phi), phi))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
+
+    neq_or_3 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(or(or(psi, phi), not(phi)))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
+
+    neq_or_4 {
+        \schemaVar phi: Formula;
+        \schemaVar psi: Formula;
+        \find(or(or(psi, not(phi)), phi))
+        \replacewith(true)
+        \rulesets(concrete)
+    }
   }
 }

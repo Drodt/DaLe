@@ -123,9 +123,9 @@ fn stop_on_failure_and_step_limit() {
         stop_on_failure: true,
         ..Config::default()
     };
-    let out = search("==> and(p0, imp(p1, p1))", &cfg);
+    let out = search("==> and(p0, imp(and(p1, p2), p1))", &cfg);
     assert!(!out.closed && out.stuck.len() == 1 && out.open() == 2);
-    let out = search("==> and(p0, imp(p1, p1))", &Config::default());
+    let out = search("==> and(p0, imp(and(p1, p2), p1))", &Config::default());
     assert!(out.stuck.len() == 1 && out.open() == 1);
     let out = proves("==> imp(imp(imp(p0, p1), p0), p0)", 2);
     assert!(out.out_of_steps && out.steps == 2 && !out.closed);
