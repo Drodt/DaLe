@@ -9,7 +9,100 @@
     \rigid ifThenElse<S>(Formula, S, S) -> S;
   }
 
+  \rulesets {
+    split_cond { top }
+  }
+
   \rules {
+    ifthenelse_true {
+      \sortVar S;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(ifThenElse<S>(true, then, els))
+      \replacewith(then)
+      \rulesets(concrete)
+    }
+
+    ifthenelse_false {
+      \sortVar S;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(ifThenElse<S>(false, then, els))
+      \replacewith(els)
+      \rulesets(concrete)
+    }
+
+    ifthenelse_negated {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(ifThenElse<S>(not(phi), then, els))
+      \replacewith(ifThenElse<S>(phi, els, then))
+      \rulesets(simplify)
+    }
+
+    ifthenelse_same_branches {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar then: S;
+      \find(ifThenElse<S>(phi, then, then))
+      \replacewith(then)
+      \rulesets(concrete)
+    }
+
+    ifthenelse_concrete {
+      \schemaVar phi: Formula;
+      \find(ifThenElse(phi, true, false))
+      \replacewith(phi)
+      \rulesets(concrete)
+    }
+
+    ifthenelse_concrete2 {
+      \schemaVar phi: Formula;
+      \find(ifThenElse(phi, false, true))
+      \replacewith(not(phi))
+      \rulesets(concrete)
+      \displayname "ifthenelse_concrete"
+    }
+
+    ifthenelse_concrete3 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(eq(ifThenElse(phi, then, els), then))
+      \replacewith(or(phi, eq(els, then)))
+      \rulesets(concrete)
+      \displayname "ifthenelse_concrete"
+    }
+
+    ifthenelse_concrete4 {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(eq(ifThenElse(phi, then, els), els))
+      \replacewith(or(phi, eq(then, els)))
+      \rulesets(concrete)
+      \displayname "ifthenelse_concrete"
+    }
+
+    ifthenelse_split {
+      \sortVar S;
+      \schemaVar phi: Formula;
+      \schemaVar then: S;
+      \schemaVar els: S;
+      \find(ifThenElse(phi, then, els))
+      "#phi TRUE":
+        \replacewith(then) 
+        \add(phi ==>);
+      "#phi FALSE":
+        \replacewith(els) 
+        \add(==> phi)
+      \rulesets(split_cond)
+    }
+
     ifthenelse_to_or_left {
       \sortVar S;
       \schemaVar phi: Formula;

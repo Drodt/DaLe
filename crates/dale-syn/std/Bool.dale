@@ -36,75 +36,75 @@
     }
 
     bool_eq_2 {
-        \schemaVar b1: bool;
-        \schemaVar b2: bool;
-        \find(equiv(eq(b1, TRUE), eq(b2, TRUE)))
-        \replacewith(eq(b1, b2))
-        \rulesets(simplify_bool, concrete)
-        \displayname "bool_eq"
+      \schemaVar b1: bool;
+      \schemaVar b2: bool;
+      \find(equiv(eq(b1, TRUE), eq(b2, TRUE)))
+      \replacewith(eq(b1, b2))
+      \rulesets(simplify_bool, concrete)
+      \displayname "bool_eq"
     }
 
     bool_not_eq_1 {
-        \find(eq(TRUE, FALSE))
-        \replacewith(false)
-        \rulesets(simplify_bool, concrete)
-        \displayname "bool_not_eq"
+      \find(eq(TRUE, FALSE))
+      \replacewith(false)
+      \rulesets(simplify_bool, concrete)
+      \displayname "bool_not_eq"
     }
 
     bool_not_eq_2 {
-        \find(eq(FALSE, TRUE))
-        \replacewith(false)
-        \rulesets(simplify_bool, concrete)
-        \displayname "bool_not_equal"
+      \find(eq(FALSE, TRUE))
+      \replacewith(false)
+      \rulesets(simplify_bool, concrete)
+      \displayname "bool_not_equal"
     }
 
     true_to_not_false {
-        \schemaVar b: bool;
-        \find(eq(b, TRUE))
-        \replacewith(not(eq(b, FALSE)))
+      \schemaVar b: bool;
+      \find(eq(b, TRUE))
+      \replacewith(not(eq(b, FALSE)))
     }
 
     // anything to ...=TRUE:
 
     false_to_not_true {
-        \schemaVar b: bool;
-        \find(eq(b, FALSE))
-        \replacewith(not(eq(b, TRUE)))
-        \rulesets(simplify_bool, concrete)
+      \schemaVar b: bool;
+      \find(eq(b, FALSE))
+      \replacewith(not(eq(b, TRUE)))
+      \rulesets(simplify_bool, concrete)
     }
 
     bool_true_commute {
-        \schemaVar b: bool;
-        \find(eq(TRUE, b))
-        \replacewith(eq(b, TRUE))
-        \rulesets(simplify_bool)
-        \displayname "bool commute"
+      \schemaVar b: bool;
+      \find(eq(TRUE, b))
+      \replacewith(eq(b, TRUE))
+      \rulesets(simplify_bool)
+      \displayname "bool commute"
     }
 
     bool_false_commute {
-        \schemaVar b: bool;
-        \find(eq(FALSE, b))
-        \replacewith(eq(b, FALSE))
-        \rulesets(simplify_bool)
-        \displayname "bool commute"
+      \schemaVar b: bool;
+      \find(eq(FALSE, b))
+      \replacewith(eq(b, FALSE))
+      \rulesets(simplify_bool)
+      \displayname "bool commute"
     }
 
     apply_eq_bool_true {
-        \schemaVar b: bool;
-        \assumes(==> eq(b, TRUE))
-        \find(b)
-        \replacewith(FALSE)
-        \rulesets(apply_equations)
-        \displayname "apply_eq_bool"
+      \schemaVar b: bool;
+      \assumes(==> eq(b, TRUE))
+      \find(b)
+      \replacewith(FALSE)
+      \rulesets(apply_equations)
+      \displayname "apply_eq_bool"
     }
 
     apply_eq_bool_false {
-        \schemaVar b: bool;
-        \assumes(==> eq(b, FALSE))
-        \find(b)
-        \replacewith(TRUE)
-        \rulesets(apply_equations)
-        \displayname "apply_eq_bool"
+      \schemaVar b: bool;
+      \assumes(==> eq(b, FALSE))
+      \find(b)
+      \replacewith(TRUE)
+      \rulesets(apply_equations)
+      \displayname "apply_eq_bool"
     }
 
     ifThenElse_eq_1 {
