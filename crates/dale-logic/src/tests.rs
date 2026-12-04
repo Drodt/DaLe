@@ -893,6 +893,55 @@ mod matching {
         assert!(!f.pool[t_outer].may_have_free(1) && f.pool[t_outer].may_have_free(0));
     }
 
+    /// What an `\add` uses must not mention binders around a term find (KeY's
+    /// `checkVarCondNotFreeIn`); in-place replacements may, and so may the rule's own binders.
+    #[test]
+    fn added_svs_must_not_mention_outer_binders() {
+        let mut f = fx();
+        let int = f.sort(f.int);
+        let s = Sequent::new();
+        let (p, three) = (f.c(f.p), f.c(f.three));
+        let v0 = f.var(int, 0);
+        // `uses` as found below a quantifier of the sequent formula: it mentions that binder
+        let uses = f.pool.mk_inferred(f.le, &[], &[v0, three]).unwrap();
+        // \find(phi) \replacewith(phi) \add(phi ==>), with and without the `\add`
+        let rule = |f: &mut Fx, add: bool| {
+            let mut r = rb(f, if add { "cut_like" } else { "in_place" });
+            let phi = r.declare_sv(f.names.intern("phi"), SvKind::Formula, SortReq::Any);
+            let pv = r.sv(phi).unwrap();
+            r.find_term(pv);
+            let tv = r.tmpl_sv(phi).unwrap();
+            let mut g = GoalTemplate::new(Replace::Term(tv));
+            if add {
+                g.add_ante.push(tv);
+            }
+            r.goal(g);
+            (r.finish().unwrap(), phi)
+        };
+        let (cut_like, phi) = rule(&mut f, true);
+        assert_eq!(cut_like.added_svs(), &[phi]);
+        assert!(matches(&f, &cut_like, &s, uses, &[phi]).is_empty());
+        assert_eq!(matches(&f, &cut_like, &s, p, &[phi]), vec![vec![p]]);
+        let (in_place, phi) = rule(&mut f, false);
+        assert!(in_place.added_svs().is_empty());
+        assert_eq!(matches(&f, &in_place, &s, uses, &[phi]), vec![vec![uses]]);
+        // \find(all(phi)) \add(phi ==>): the matcher lets `phi` mention the rule's own quantifier
+        // (applying then needs the template to put it below a binder again)
+        let mut r = rb(&mut f, "own_binder");
+        let phi = r.declare_sv(f.names.intern("phi"), SvKind::Formula, SortReq::Any);
+        let pv = r.sv(phi).unwrap();
+        let all = r.app(f.all, &[GenPat::Slot(0)], &[], &[pv]).unwrap();
+        r.find_term(all);
+        let tv = r.tmpl_sv(phi).unwrap();
+        let tall = r.tmpl_ground(p);
+        let mut g = GoalTemplate::new(Replace::Term(tall));
+        g.add_ante.push(tv);
+        r.goal(g);
+        let own = r.finish().unwrap();
+        let t_uses = f.all(int, uses).unwrap();
+        assert_eq!(matches(&f, &own, &s, t_uses, &[phi]), vec![vec![uses]]);
+    }
+
     #[test]
     fn different_binder_depths() {
         let mut f = fx();

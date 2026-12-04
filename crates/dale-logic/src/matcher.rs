@@ -503,7 +503,16 @@ fn term_steps(
         find_only,
     };
     let mark = b.mark();
-    let r = if cx.m(b, p, t, 0) {
+    // what an `\add` uses must not mention binders around the find
+    let added_closed = |b: &Bindings| {
+        rule.added_svs()
+            .iter()
+            .all(|sv| match b.svs[sv.0 as usize] {
+                Some((u, depth)) => pool[u].loose() <= depth,
+                None => true,
+            })
+    };
+    let r = if cx.m(b, p, t, 0) && (pool[t].is_closed() || added_closed(b)) {
         cx.steps(b, &[], 0, k)
     } else {
         ControlFlow::Continue(())

@@ -204,6 +204,9 @@ pub struct Rule {
     /// The Skolem schema variables, in declaration order; the position is the constant's
     /// [`SkolemId::index`](crate::SkolemId::index).
     pub(crate) skolems: Vec<SvId>,
+    /// The schema variables that occur in an `\add` template: what they match has to be closed
+    /// up to the pattern's own binders (see [`added_svs`](Self::added_svs)).
+    pub(crate) added: Vec<SvId>,
 }
 
 impl Rule {
@@ -248,6 +251,14 @@ impl Rule {
     }
     /// The Skolem schema variables ([`SvKind::Skolem`]), in declaration order: applying the rule
     /// instantiates the `k`-th with a fresh constant of index `k`.
+    /// The schema variables that occur in an `\add` template. For a term `\find` below binders of
+    /// the sequent formula, what they match must not mention those binders: the added formula
+    /// stands outside of them (KeY's `TacletApp.checkVarCondNotFreeIn`, for schema variables that
+    /// are not in the find's context). The matcher rejects such matches; the variables of the
+    /// rule's own pattern binders are fine.
+    pub fn added_svs(&self) -> &[SvId] {
+        &self.added
+    }
     pub fn skolem_svs(&self) -> &[SvId] {
         &self.skolems
     }
@@ -551,7 +562,29 @@ impl RuleBuilder {
                 return Err(PatternError::UnknownTemplate(*t));
             }
         }
+        let mut in_add = vec![false; self.svs.len()];
+        let mut todo: Vec<TmplId> = self
+            .goals
+            .iter()
+            .flat_map(|g| g.add_ante.iter().chain(&g.add_succ).copied())
+            .collect();
+        let mut visited = vec![false; self.tmpls.len()];
+        while let Some(t) = todo.pop() {
+            if std::mem::replace(&mut visited[t.0 as usize], true) {
+                continue;
+            }
+            match &self.tmpls[t.0 as usize] {
+                TmplNode::Sv(sv) => in_add[sv.0 as usize] = true,
+                TmplNode::Ground(_) => {}
+                TmplNode::App { args, .. } => todo.extend(args.iter().copied()),
+            }
+        }
+        let added = (0..self.svs.len() as u32)
+            .map(SvId)
+            .filter(|s| in_add[s.0 as usize])
+            .collect();
         Ok(Rule {
+            added,
             tmpls: self.tmpls,
             goals: self.goals,
             name: self.name,

@@ -311,3 +311,42 @@ fn no_duplicate_app_stops_repetition() {
         assert_eq!(n, 2);
     }
 }
+
+/// `cut_direct` with quantifiers, as in KeY: never on a formula that mentions the quantified
+/// variable (the matcher rejects it: the cut formula is added outside the quantifier), but on a
+/// closed atom inside a quantified clause set.
+#[test]
+fn cut_direct_below_quantifiers() {
+    let extra = "\\predicates { q(Any); r(Any); w; } \\functions { c -> Any; d -> Any; }";
+    let cuts = |seq: &str, threads: usize| {
+        let mut th = prop_problem_with(extra, &format!("\\use std::FOL::*; {seq}"));
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        assert!(costs.diags().is_empty(), "{:?}", costs.diags());
+        let cut = th.rule_named("cut_direct").unwrap();
+        let cfg = Config {
+            max_steps: 100,
+            check_agendas: true,
+            threads,
+            ..Config::default()
+        };
+        let out = prove_theory(&mut th, &costs, s, &cfg);
+        (0..out.tree.num_steps())
+            .map(|i| {
+                out.tree
+                    .step(dale_logic::StepId::from_usize(i))
+                    .application()
+            })
+            .filter(|a| a.rule == cut)
+            .map(|a| {
+                let f = a.inst.svs[0].unwrap();
+                th.pool.show_term(th.names(), f).to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    for threads in [1, 3] {
+        // panicked before: `cut_direct` on `q(var(0))`
+        assert!(cuts("all<Any>(q(var(0))), r(d) ==> q(c)", threads).is_empty());
+        assert_eq!(cuts("all<Any>(or(q(var(0)), w)) ==> r(c)", threads), ["w"]);
+    }
+}

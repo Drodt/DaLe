@@ -75,6 +75,18 @@
       }
     }
 
+    // KeY's `cut_direct` with quantifiers (`FOLStrategy.setupSplitting`): below a quantifier
+    // only in a quantified clause set, at `CUT_DIRECT_STANDARD` (KeY's default, without
+    // quantifier splitting). That the cut formula does not mention the quantified variables is
+    // checked by the matcher (the formula is added outside the quantifier).
+    override Prop::cut_direct {
+      if find_at_top_level || !allowed_cut_position(not, and, or, imp) || !Prop::cut_allowed(find) {
+        top
+      } else {
+        if !below_quantifier() || is_qcs(find_formula) { DEFAULT + 100 } else { top }
+      }
+    }
+
     override Prop::conjNormalForm {
       if find_in_antec || not_below_quantifier {
         CNF_CONVERSION + scale(find_depth, 20.0)
