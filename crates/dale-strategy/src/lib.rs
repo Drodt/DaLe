@@ -20,17 +20,19 @@
 //! 5), so the candidate applied is always the one with the least cost in the goal as it is. Each
 //! goal carries its branch's [`History`] if the cost model needs it.
 //!
+//! Rules with free schema variables ([`Rule::free_svs`](dale_logic::Rule::free_svs), e.g. `t` of
+//! `allLeft`, or `cut`) are instantiated by the cost model (KeY's *instantiation* phase,
+//! `instantiateApp`): their matches are kept as *bases*, and on every goal, before it chooses,
+//! [`CostModel::instances`] turns each base into instances, each with its own cost. An instance
+//! competes with the other candidates like any of them; the bases themselves are never applied.
+//!
 //! Still to come:
-//! * TODO: rules with free schema variables (`cut`), offered per goal through a hook that supplies
-//!   them.
-//! * TODO: KeY's other two strategy phases. A KeY strategy has three feature dispatchers: the
-//!   cost (`computeCost`, which [`CostModel`] covers), the *approval* (`isApprovedApp`, checked
-//!   again right before an application is carried out, e.g. `cut_direct`'s "no better cut
-//!   position" by `cutPriority`, or `beta`'s splitting options) and the *instantiation*
-//!   (`instantiateApp`, which supplies the free schema variables of a candidate and costs each
-//!   choice, e.g. the instances of `gamma` from the trigger-based term generators). Neither
-//!   exists here: an approval-only veto can be written as a `guard` in the cost (as for
-//!   `apply_equations`), and the instantiation phase is the hook of the previous point.
+//! * TODO: the instances of `gamma` themselves: a [`CostModel::instances`] for the compiled costs,
+//!   from triggers and the terms of the goal (as KeY's trigger-based term generators do).
+//! * TODO: KeY's *approval* phase (`isApprovedApp`, checked again right before an application is
+//!   carried out, e.g. `cut_direct`'s "no better cut position" by `cutPriority`, or `beta`'s
+//!   splitting options). An approval-only veto can be written as a `guard` in the cost (as for
+//!   `apply_equations`); instances need none, since they are computed anew on every goal.
 //!
 //! # Choosing a candidate
 //!
@@ -41,7 +43,8 @@
 //!    entered the sequent (KeY's `AgeFeature`). Older candidates win among equal costs, and a
 //!    candidate is not pushed back forever by a stream of cheaper new ones;
 //! 2. a tie-break that only depends on the candidate: the rule number, then the side, position
-//!    and term position of the `\find`, then the formulas of the `\assumes`.
+//!    and term position of the `\find`, then the formulas of the `\assumes`, then, for
+//!    instances, the order in which [`CostModel::instances`] offered them.
 //!
 //! Everything the choice reads belongs to the goal itself, so the proof does not depend on the
 //! order in which goals are worked on. That is what parallel search relies on.
@@ -51,9 +54,9 @@
 //!
 //! # What is automatic
 //!
-//! A rule is automatic if the cost model says so ([`CostModel::is_automatic`]) and it has no free
-//! schema variables (the strategy cannot supply them yet; this excludes `cut`). A candidate whose
-//! cost is [`Cost::TOP`] is never applied.
+//! A rule is automatic if the cost model says so ([`CostModel::is_automatic`]) and, if it has free
+//! schema variables, the model [instantiates](CostModel::instantiates) it. A candidate whose cost
+//! is [`Cost::TOP`] is never applied.
 //!
 //! # Costs
 //!
@@ -82,6 +85,6 @@ mod rebuild;
 pub use agenda::Agenda;
 pub use candidate::Candidate;
 pub use compiled::CompiledCosts;
-pub use cost::{Cost, CostCtx, CostModel, RulesetCosts};
+pub use cost::{Cost, CostCtx, CostModel, InstCtx, Instance, RulesetCosts};
 pub use history::{FindAt, History, StepRecord};
 pub use prover::{Config, Outcome, prove, prove_theory};

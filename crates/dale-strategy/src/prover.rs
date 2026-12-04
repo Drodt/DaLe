@@ -1,6 +1,8 @@
 //! The prover: depth-first over goals, best-first within a goal; sequential, or with parallel
 //! workers ([`Config::threads`], see the `parallel` module).
 
+use std::cmp::Ordering;
+
 use dale_logic::{
     NewFormulas, NodeId, ProofTree, Rule, RuleIndex, Sequent, Side, SortCheck, TermPool, ViewId,
     apply_rule_at,
@@ -10,7 +12,7 @@ use dale_theory::Theory;
 use crate::agenda::Agenda;
 use crate::cache::MatchCache;
 use crate::candidate::{Candidate, Env, side_ix};
-use crate::cost::CostModel;
+use crate::cost::{Cost, CostModel, InstCtx};
 use crate::history::{FindAt, History, StepRecord};
 use crate::rebuild;
 
@@ -121,7 +123,7 @@ pub fn prove<C: CostModel + Sync>(
 ) -> Outcome {
     // the strategy's own index, of the automatic rules only: the others cost nothing
     let index = RuleIndex::build_filtered(pool, rules, |r| {
-        rules[r as usize].free_svs().is_empty() && costs.is_automatic(r)
+        (rules[r as usize].free_svs().is_empty() || costs.instantiates(r)) && costs.is_automatic(r)
     });
     let sh = Shared {
         rules,
@@ -203,6 +205,68 @@ impl<C: CostModel> Shared<'_, C> {
         }
     }
 
+    /// The candidate to apply: `best`, or an instance of one of the open `bases` that is less by
+    /// [`Candidate::cmp_key`] (the instantiation phase, see [`CostModel::instances`]).
+    fn instantiate(
+        &self,
+        pool: &mut TermPool,
+        seq: &Sequent,
+        hist: &History,
+        mut best: Option<Candidate>,
+        bases: &[Candidate],
+    ) -> Option<Candidate> {
+        let mut out = Vec::new();
+        for base in bases {
+            let rule = &self.rules[base.rule as usize];
+            out.clear();
+            self.costs.instances(
+                pool,
+                &InstCtx {
+                    rule_id: base.rule,
+                    rule,
+                    seq,
+                    find: base.find.as_ref(),
+                    bindings: &base.bindings,
+                    hist,
+                },
+                &mut out,
+            );
+            let age = Cost(self.cfg.age_weight.saturating_mul(base.birth as i64));
+            for (k, inst) in out.iter().enumerate() {
+                if inst.cost.is_top() {
+                    continue;
+                }
+                let key = inst.cost + age;
+                // the cheap test first: most instances lose on the key alone
+                if best.as_ref().is_some_and(|b| key > b.key) {
+                    continue;
+                }
+                let mut bindings = base.bindings.clone();
+                let fits = inst
+                    .terms
+                    .iter()
+                    .all(|&(sv, t)| bindings.set(pool, rule, sv, t).is_ok())
+                    && rule.free_svs().iter().all(|&sv| bindings.get(sv).is_some());
+                if !fits {
+                    continue;
+                }
+                let c = Candidate {
+                    rule: base.rule,
+                    find: base.find.clone(),
+                    bindings,
+                    cost: inst.cost,
+                    birth: base.birth,
+                    key,
+                    instance: Some(k as u32),
+                };
+                if best.as_ref().is_none_or(|b| c.cmp_key(b) == Ordering::Less) {
+                    best = Some(c);
+                }
+            }
+        }
+        best
+    }
+
     /// Applies the best candidate of the open goal `g` of `tree`, whose root is at depth `depth0`
     /// of the whole proof. Returns the children, first branch first, or `None` if the goal has no
     /// candidate (it stays open).
@@ -215,20 +279,22 @@ impl<C: CostModel> Shared<'_, C> {
         depth0: u32,
     ) -> Option<Vec<Goal>> {
         let seq = tree.sequent(g.node).clone();
-        let best = {
+        let (best, bases) = {
             let env = self.env(pool);
             match &mut g.state {
                 State::Births(births) => {
-                    rebuild::best(rebuild::all_candidates(&env, &seq, births, &g.hist))
+                    rebuild::best(&env, rebuild::all_candidates(&env, &seq, births, &g.hist))
                 }
                 State::Agenda(ag) => {
                     if self.cfg.check_agendas {
                         check_agenda(&env, ag, &seq, &g.hist);
                     }
-                    ag.best(&env, &seq, &g.hist)
+                    let bases = ag.open_bases(&env, &seq, &g.hist);
+                    (ag.best(&env, &seq, &g.hist), bases)
                 }
             }
-        }?;
+        };
+        let best = self.instantiate(pool, &seq, &g.hist, best, &bases)?;
         let rule = &self.rules[best.rule as usize];
         // the depth of the goal in the whole proof identifies the Skolem constants of the step
         let node_depth = depth0 + tree.node(g.node).depth();
@@ -311,6 +377,7 @@ fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent, hist
         )
     };
     let mut got = ag.candidates(env, seq, hist);
+    got.extend(ag.open_bases(env, seq, hist));
     let mut want = rebuild::all_candidates(env, seq, &ag.births(), hist);
     got.sort_by(|a, b| a.cmp_key(b));
     want.sort_by(|a, b| a.cmp_key(b));

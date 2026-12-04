@@ -19,6 +19,10 @@ pub struct Candidate {
     pub birth: u32,
     /// `cost` plus the age term: what candidates are compared by first.
     pub key: Cost,
+    /// For an instance of a match of a rule with free schema variables
+    /// ([`CostModel::instances`](crate::CostModel::instances)), its place among the instances
+    /// of that match; `None` for the other candidates, and for the match itself.
+    pub instance: Option<u32>,
 }
 
 impl Candidate {
@@ -40,6 +44,7 @@ impl Candidate {
                 };
                 m(self).cmp(&m(o))
             })
+            .then(self.instance.cmp(&o.instance))
     }
 }
 
@@ -61,6 +66,15 @@ pub(crate) struct Env<'a, C> {
     pub index: &'a RuleIndex,
     pub costs: &'a C,
     pub age_weight: i64,
+}
+
+impl<C: crate::CostModel> Env<'_, C> {
+    /// Whether matches of `rule` are bases for instances rather than candidates: the rule has
+    /// free schema variables (so the cost model [instantiates](crate::CostModel::instantiates)
+    /// it, or it would not be in the index).
+    pub fn is_open(&self, rule: RuleId) -> bool {
+        !self.rules[rule as usize].free_svs().is_empty()
+    }
 }
 
 pub(crate) fn side_ix(side: Side) -> usize {

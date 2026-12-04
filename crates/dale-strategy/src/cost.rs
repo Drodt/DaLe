@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::Add;
 
-use dale_logic::{Bindings, PosInOccurrence, Rule, RuleId, Sequent, TermPool};
+use dale_logic::{Bindings, PosInOccurrence, Rule, RuleId, Sequent, SvId, TermIdx, TermPool};
 use dale_theory::Theory;
 
 use crate::history::History;
@@ -59,6 +59,28 @@ pub struct CostCtx<'a> {
     pub hist: Option<&'a History>,
 }
 
+/// What the instances of a rule's free schema variables can depend on: a match of the rule in
+/// its goal, with the free schema variables unbound (see [`CostModel::instances`]).
+pub struct InstCtx<'a> {
+    pub rule_id: RuleId,
+    pub rule: &'a Rule,
+    pub seq: &'a Sequent,
+    /// Where a term `\find` matched, as in [`CostCtx::find`].
+    pub find: Option<&'a PosInOccurrence>,
+    /// The match, without the free schema variables.
+    pub bindings: &'a Bindings,
+    /// The goal's branch (empty unless the model [needs it](CostModel::needs_history)).
+    pub hist: &'a History,
+}
+
+/// An instance of the free schema variables of a match ([`Rule::free_svs`]): a closed term for
+/// each, and the cost of the application with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Instance {
+    pub terms: Vec<(SvId, TermIdx)>,
+    pub cost: Cost,
+}
+
 /// Assigns costs to candidates.
 ///
 /// The cost of a candidate of a rule that is not [volatile](Self::is_volatile) is computed once,
@@ -87,6 +109,30 @@ pub trait CostModel {
     fn needs_history(&self) -> bool {
         false
     }
+
+    /// Whether the model supplies the free schema variables of `rule` ([`Rule::free_svs`])
+    /// through [`instances`](Self::instances). The strategy only considers a rule with free
+    /// schema variables if it does (and the rule [is automatic](Self::is_automatic)).
+    fn instantiates(&self, _rule: RuleId) -> bool {
+        false
+    }
+
+    /// The instantiation phase (KeY's `instantiateApp`): the instances of the free schema
+    /// variables of a match of a rule that the model [instantiates](Self::instantiates), each with
+    /// its cost, pushed to `out`. Called on every goal before it chooses, for every match whose
+    /// [`cost`](Self::cost) (computed with the free schema variables unbound) is not
+    /// [`Cost::TOP`]; that cost only decides whether the match is instantiated at all.
+    ///
+    /// An instance has to bind every free schema variable to a closed term that fits it
+    /// ([`Bindings::set`]); others are dropped, as are those of cost [`Cost::TOP`]. New terms, such
+    /// as a solved index, may be built in `pool`. The instances have to depend on the goal alone,
+    /// and come in the same order whenever they are asked for: among instances of equal cost of one
+    /// match, the earlier one is applied.
+    ///
+    /// Since instances are computed from the goal as it is when it chooses, an instance that a
+    /// former goal offered and that no longer fits is simply not offered again: this covers KeY's
+    /// approval of instantiated applications (`isApprovedApp`).
+    fn instances(&self, _pool: &mut TermPool, _cx: &InstCtx<'_>, _out: &mut Vec<Instance>) {}
 }
 
 /// A fixed cost per ruleset: the cost of a rule is the sum of the costs of its rulesets. A rule

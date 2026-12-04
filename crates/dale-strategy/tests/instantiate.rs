@@ -1,0 +1,258 @@
+//! The instantiation phase ([`CostModel::instances`]): `allLeft` and `exRight` of `std::FOL`,
+//! whose `t` no pattern binds, instantiated by a test model with the closed terms of the goal.
+
+mod common;
+
+use common::*;
+use dale_logic::{Bindings, NodeId, RuleId, SubtermWalk, TermIdx, TermPool};
+use dale_strategy::*;
+use dale_theory::Theory;
+
+/// [`RulesetCosts`] from [`TABLE`] (with `delta`), plus `gamma`: its rules are instantiated with
+/// every closed subterm of the goal's formulas, in the order of the sequent, each at `cost`, but
+/// not with an instance the branch already applied.
+struct Instantiating {
+    base: RulesetCosts,
+    gamma: Vec<RuleId>,
+    cost: Cost,
+}
+
+impl Instantiating {
+    fn new(th: &Theory, cost: Cost) -> Self {
+        let mut table = TABLE.to_vec();
+        table.push(("delta", Cost(-6000)));
+        let gamma = ["allLeft", "exRight"]
+            .iter()
+            .map(|n| th.rule_named(n).unwrap())
+            .collect();
+        Instantiating {
+            base: RulesetCosts::from_table(th, &table),
+            gamma,
+            cost,
+        }
+    }
+}
+
+impl CostModel for Instantiating {
+    fn is_automatic(&self, rule: RuleId) -> bool {
+        self.gamma.contains(&rule) || self.base.is_automatic(rule)
+    }
+
+    fn cost(&self, cx: &CostCtx<'_>) -> Cost {
+        if self.gamma.contains(&cx.rule_id) {
+            Cost::ZERO
+        } else {
+            self.base.cost(cx)
+        }
+    }
+
+    fn needs_history(&self) -> bool {
+        true
+    }
+
+    fn instantiates(&self, rule: RuleId) -> bool {
+        self.gamma.contains(&rule)
+    }
+
+    fn instances(&self, pool: &mut TermPool, cx: &InstCtx<'_>, out: &mut Vec<Instance>) {
+        let t = cx.rule.free_svs()[0];
+        let mut seen: Vec<TermIdx> = Vec::new();
+        let mut walk = SubtermWalk::default();
+        for &f in cx.seq.antecedent().iter().chain(cx.seq.succedent().iter()) {
+            walk.walk(pool, f, |s, _| {
+                if pool[s].loose() == 0 && !seen.contains(&s) {
+                    seen.push(s);
+                }
+                true
+            });
+        }
+        for s in seen {
+            let mut b: Bindings = cx.bindings.clone();
+            // terms of another sort are dropped by the strategy; here they are skipped to look
+            // into the history
+            if b.set(pool, cx.rule, t, s).is_err() || cx.hist.applied(cx.rule_id, &b, None) {
+                continue;
+            }
+            out.push(Instance {
+                terms: vec![(t, s)],
+                cost: self.cost,
+            });
+        }
+    }
+}
+
+const DECLS: &str =
+    "\\predicates { q(Any); r(Any); } \\functions { c -> Any; d -> Any; f(Any) -> Any; }";
+
+fn load(seq: &str) -> Theory {
+    prop_problem_with(DECLS, &format!("\\use std::FOL::*; {seq}"))
+}
+
+fn run(seq: &str, cfg: &Config) -> (Theory, Outcome) {
+    let mut th = load(seq);
+    let s = th.problem.clone().unwrap();
+    let costs = Instantiating::new(&th, Cost(1000));
+    let out = prove_theory(&mut th, &costs, s, cfg);
+    (th, out)
+}
+
+fn cfg() -> Config {
+    Config {
+        max_steps: 2000,
+        stop_on_failure: true,
+        ..Config::default()
+    }
+}
+
+/// The instances the proof applied, in the order of the steps: rule name and term.
+fn instances(th: &Theory, out: &Outcome) -> Vec<(String, String)> {
+    let gamma = Instantiating::new(th, Cost::ZERO).gamma;
+    (0..out.tree.num_steps())
+        .map(|i| {
+            out.tree
+                .step(dale_logic::StepId::from_usize(i))
+                .application()
+        })
+        .filter(|app| gamma.contains(&app.rule))
+        .map(|app| {
+            let r = &th.rules[app.rule as usize];
+            let t = app.inst.svs[r.free_svs()[0].0 as usize].unwrap();
+            (
+                th.name(th.info[app.rule as usize].name).to_string(),
+                th.pool.show_term(th.names(), t).to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn goals_that_need_an_instance_close() {
+    for seq in [
+        "all<Any>(q(var(0))) ==> q(c)",
+        "q(c) ==> exists<Any>(q(var(0)))",
+        "all<Any>(q(var(0))), r(c) ==> exists<Any>(q(var(0)))",
+        "all<Any>(imp(q(var(0)), r(f(var(0))))), q(c) ==> r(f(c))",
+        // two steps of a chain: the instance `f(c)` only exists once `c` is used
+        "all<Any>(imp(q(var(0)), q(f(var(0))))), q(c) ==> q(f(f(c)))",
+    ] {
+        for incremental in [true, false] {
+            let (th, out) = run(
+                seq,
+                &Config {
+                    incremental,
+                    check_agendas: incremental,
+                    ..cfg()
+                },
+            );
+            assert!(
+                out.closed,
+                "{seq} (incremental {incremental}): {} open, instances {:?}",
+                out.open(),
+                instances(&th, &out)
+            );
+        }
+    }
+}
+
+/// The test model only offers terms of the goal: without one of sort `Any` there is no instance
+/// (KeY would fall back to a fresh constant).
+#[test]
+fn no_term_no_instance() {
+    let (th, out) = run("==> exists<Any>(or(q(var(0)), not(q(var(0)))))", &cfg());
+    assert!(!out.closed && instances(&th, &out).is_empty());
+}
+
+/// Without the hook, the strategy does not consider the rules at all.
+#[test]
+fn rules_with_free_svs_need_the_hook() {
+    struct NoHook(Instantiating);
+    impl CostModel for NoHook {
+        fn is_automatic(&self, rule: RuleId) -> bool {
+            self.0.is_automatic(rule)
+        }
+        fn cost(&self, cx: &CostCtx<'_>) -> Cost {
+            self.0.cost(cx)
+        }
+    }
+    let mut th = load("all<Any>(q(var(0))) ==> q(c)");
+    let s = th.problem.clone().unwrap();
+    let costs = NoHook(Instantiating::new(&th, Cost(1000)));
+    let out = prove_theory(&mut th, &costs, s, &cfg());
+    assert!(!out.closed && out.steps == 0);
+}
+
+/// Among instances of equal cost the first one offered is applied, and an instance of cost
+/// `TOP`, or one that does not fit, is never applied.
+#[test]
+fn order_and_filtering_of_instances() {
+    // `d` comes before `c` in the sequent, so it is tried first; it does not help, and the
+    // history keeps it from being tried again, so `c` comes next
+    let (th, out) = run("all<Any>(q(var(0))), r(d) ==> q(c)", &cfg());
+    assert!(out.closed);
+    let got = instances(&th, &out);
+    assert_eq!(got[0].1, "d", "{got:?}");
+    assert!(got.iter().any(|(_, t)| t == "c"), "{got:?}");
+    // the formulas themselves (sort `Formula`) are offered too, and dropped by `Bindings::set`
+    assert!(
+        got.iter().all(|(_, t)| ["c", "d"].contains(&t.as_str())),
+        "{got:?}"
+    );
+}
+
+/// A cheaper closed candidate wins over an instance, a dearer one loses.
+#[test]
+fn instances_compete_with_other_candidates() {
+    let seq = "all<Any>(q(var(0))) ==> q(c), and(p0, p1)";
+    let first_rule = |cost: i64| {
+        let mut th = load(seq);
+        let s = th.problem.clone().unwrap();
+        let costs = Instantiating::new(&th, Cost(cost));
+        let out = prove_theory(&mut th, &costs, s, &cfg());
+        assert!(out.closed);
+        let app = out
+            .tree
+            .step(dale_logic::StepId::from_usize(0))
+            .application();
+        th.name(th.info[app.rule as usize].name).to_string()
+    };
+    // `andRight` is `beta`, cost 0
+    assert_eq!(first_rule(-1), "allLeft");
+    assert_ne!(first_rule(1), "allLeft");
+}
+
+/// The proof with instances is the same incrementally, from scratch and in parallel.
+#[test]
+fn proofs_agree_across_modes() {
+    let seq =
+        "all<Any>(imp(q(var(0)), q(f(var(0))))), q(c), and(p0, p1) ==> q(f(f(c))), and(p1, p0)";
+    let shape = |out: &Outcome, th: &Theory| {
+        let mut v = Vec::new();
+        for i in 0..out.tree.num_nodes() {
+            let n = NodeId::from_usize(i);
+            v.push((
+                th.pool
+                    .show_sequent(th.names(), out.tree.sequent(n))
+                    .to_string(),
+                out.tree.step_of(n).map(|s| s.application().rule),
+            ));
+        }
+        v
+    };
+    let mut want = None;
+    for (incremental, threads) in [(true, 1), (false, 1), (true, 4), (false, 3)] {
+        let (th, out) = run(
+            seq,
+            &Config {
+                incremental,
+                threads,
+                ..cfg()
+            },
+        );
+        assert!(out.closed, "incremental {incremental}, {threads} threads");
+        let got = shape(&out, &th);
+        match &want {
+            None => want = Some(got),
+            Some(w) => assert_eq!(&got, w, "incremental {incremental}, {threads} threads"),
+        }
+    }
+}

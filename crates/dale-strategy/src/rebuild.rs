@@ -14,7 +14,8 @@ use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
 use crate::history::History;
 
-/// Every match of an automatic rule in `seq` whose cost is not [`Cost::TOP`], each once; `hist` is
+/// Every match of an automatic rule in `seq` whose cost is not [`Cost::TOP`], each once (for a
+/// rule with free schema variables, the match without them: a base for instances); `hist` is
 /// the goal's history, for volatile costs. `births`
 /// gives, per side (`[antecedent, succedent]`) and position, the depth at which the formula entered
 /// the sequent.
@@ -56,6 +57,7 @@ pub(crate) fn all_candidates<C: CostModel>(
                 cost,
                 birth,
                 key,
+                instance: None,
             });
         };
     // one `Bindings` per rule, created when first needed and reused
@@ -114,7 +116,13 @@ pub(crate) fn all_candidates<C: CostModel>(
     ag
 }
 
-/// The candidate to apply: the least by [`Candidate::cmp_key`].
-pub(crate) fn best(cands: Vec<Candidate>) -> Option<Candidate> {
-    cands.into_iter().min_by(|a, b| a.cmp_key(b))
+/// The candidate to apply among `cands` (from [`all_candidates`]): the least by
+/// [`Candidate::cmp_key`] of those that are not [open](Env::is_open); and the open ones, the bases
+/// for instances.
+pub(crate) fn best<C: CostModel>(
+    env: &Env<'_, C>,
+    cands: Vec<Candidate>,
+) -> (Option<Candidate>, Vec<Candidate>) {
+    let (open, closed): (Vec<_>, Vec<_>) = cands.into_iter().partition(|c| env.is_open(c.rule));
+    (closed.into_iter().min_by(|a, b| a.cmp_key(b)), open)
 }

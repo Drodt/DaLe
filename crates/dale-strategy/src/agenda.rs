@@ -62,6 +62,10 @@
 //! TODO: recompute only the volatile candidates whose inputs changed, if theories with many of
 //! them make this slow.
 //!
+//! The matches of rules with free schema variables are kept apart too, with their cost (which
+//! only decides whether they are kept): they are the bases for instances
+//! ([`Agenda::open_bases`], [`CostModel::instances`]), which the prover computes on every goal.
+//!
 //! [`rebuild::all_candidates`]: crate::rebuild::all_candidates
 
 use std::cmp::Ordering;
@@ -115,6 +119,9 @@ struct Cand {
     birth: u32,
     key: Cost,
     volatile: bool,
+    /// The rule has free schema variables: the candidate is a base for instances
+    /// ([`Agenda::open_bases`]), never applied itself.
+    open: bool,
     find_place: Option<Place>,
     matched_places: SmallVec<[Place; 2]>,
 }
@@ -197,6 +204,9 @@ pub struct Agenda {
     heap: BinaryHeap<HeapItem>,
     /// The candidates of volatile rules, by id (also dropped ones, until compacted or copied).
     volatile: Vec<u32>,
+    /// The candidates of rules with free schema variables, by id (also dropped ones, until
+    /// compacted or copied).
+    open: Vec<u32>,
     finds: Vec<Option<Arc<FindMatch>>>,
     /// The candidates and find matches that use a formula (also dropped ones, until compacted).
     by_formula: FxMap<Formula, SmallVec<[Item; 4]>>,
@@ -242,6 +252,12 @@ impl Clone for Agenda {
             heap: BinaryHeap::from(heap),
             volatile: self
                 .volatile
+                .iter()
+                .copied()
+                .filter(|&id| self.cands[id as usize].is_some())
+                .collect(),
+            open: self
+                .open
                 .iter()
                 .copied()
                 .filter(|&id| self.cands[id as usize].is_some())
@@ -522,7 +538,30 @@ impl Agenda {
         self.cands
             .iter()
             .flatten()
+            .filter(|c| !c.open)
             .filter_map(|c| {
+                if c.volatile {
+                    fresh(env, c, seq, hist)
+                } else {
+                    Some(resolve(c, seq))
+                }
+            })
+            .collect()
+    }
+
+    /// The matches of rules with free schema variables whose cost (with those unbound) is not
+    /// [`Cost::TOP`] in this goal, with positions in `seq`: the bases for instances
+    /// ([`CostModel::instances`]), in the order they were found.
+    pub(crate) fn open_bases<C: CostModel>(
+        &self,
+        env: &Env<'_, C>,
+        seq: &Sequent,
+        hist: &History,
+    ) -> Vec<Candidate> {
+        self.open
+            .iter()
+            .filter_map(|&id| {
+                let c = self.cands[id as usize].as_ref()?;
                 if c.volatile {
                     fresh(env, c, seq, hist)
                 } else {
@@ -996,6 +1035,7 @@ impl Agenda {
             .map(|(s, f, p)| PosInOccurrence::new(*s, index_of(bx.seq, *s, *f), p.clone()));
         // the cost of a volatile rule's candidate is computed on every goal instead
         let volatile = env.costs.is_volatile(rule);
+        let open = env.is_open(rule);
         let cost = if volatile {
             Cost::ZERO
         } else {
@@ -1025,13 +1065,16 @@ impl Agenda {
             birth,
             key,
             volatile,
+            open,
             find_place,
             matched_places,
         });
         let id = self.cands.len() as u32;
         self.index_cand(id, &cand);
         self.cands.push(Some(cand.clone()));
-        if volatile {
+        if open {
+            self.open.push(id);
+        } else if volatile {
             self.volatile.push(id);
         } else {
             self.heap.push(HeapItem { id, cand });
@@ -1066,9 +1109,12 @@ impl Agenda {
         self.dormant.clear();
         let mut heap = Vec::with_capacity(cands.len());
         self.volatile.clear();
+        self.open.clear();
         for (id, c) in cands.into_iter().enumerate() {
             self.index_cand(id as u32, &c);
-            if c.volatile {
+            if c.open {
+                self.open.push(id as u32);
+            } else if c.volatile {
                 self.volatile.push(id as u32);
             } else {
                 heap.push(HeapItem {
@@ -1166,5 +1212,6 @@ fn resolve(c: &Cand, seq: &Sequent) -> Candidate {
         cost: c.cost,
         birth: c.birth,
         key: c.key,
+        instance: None,
     }
 }
