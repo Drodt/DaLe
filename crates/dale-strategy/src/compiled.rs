@@ -319,8 +319,10 @@ impl<'t> Compiler<'t> {
         for d in chain {
             let params: Vec<DefId> = d.params.iter().map(|p| p.id).collect();
             let mut e = self.with_params(&params, args.clone(), |c| c.expr(d.body));
-            // a guard vetoes: the cost is `top` unless it passes
-            for g in d.guards.iter().rev() {
+            // a guard vetoes: the cost is `top` unless it passes (nothing to veto if it is `top`
+            // anyway)
+            let top = matches!(e, CExpr::Lit(Val::Cost(c)) if c.is_top());
+            for g in d.guards.iter().rev().filter(|_| !top) {
                 let n = g.segments.last().map_or("?", |s| self.name(s.ident.name));
                 let pass = match n {
                     // formulas have no identity apart from their term, so KeY's

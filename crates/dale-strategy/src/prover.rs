@@ -12,7 +12,7 @@ use dale_theory::Theory;
 use crate::agenda::Agenda;
 use crate::cache::MatchCache;
 use crate::candidate::{Candidate, Env, side_ix};
-use crate::cost::{Cost, CostModel, InstCtx};
+use crate::cost::{Cost, CostCtx, CostModel, InstCtx};
 use crate::history::{FindAt, History, StepRecord};
 use crate::rebuild;
 
@@ -207,6 +207,9 @@ impl<C: CostModel> Shared<'_, C> {
 
     /// The candidate to apply: `best`, or an instance of one of the open `bases` that is less by
     /// [`Candidate::cmp_key`] (the instantiation phase, see [`CostModel::instances`]).
+    /// An instance of a [volatile](CostModel::is_volatile) rule is only taken if the rule's cost,
+    /// with the instance bound, is not [`Cost::TOP`] (KeY's approval of instantiated
+    /// applications).
     fn instantiate(
         &self,
         pool: &mut TermPool,
@@ -232,6 +235,7 @@ impl<C: CostModel> Shared<'_, C> {
                 &mut out,
             );
             let age = Cost(self.cfg.age_weight.saturating_mul(base.birth as i64));
+            let volatile = self.costs.is_volatile(base.rule);
             for (k, inst) in out.iter().enumerate() {
                 if inst.cost.is_top() {
                     continue;
@@ -248,6 +252,24 @@ impl<C: CostModel> Shared<'_, C> {
                     .all(|&(sv, t)| bindings.set(pool, rule, sv, t).is_ok())
                     && rule.free_svs().iter().all(|&sv| bindings.get(sv).is_some());
                 if !fits {
+                    continue;
+                }
+                // the approval: the cost of a volatile rule (its guards, e.g. `no_duplicate_app`)
+                // is evaluated again with the instance bound, and vetoes it if it is `TOP`
+                if volatile
+                    && self
+                        .costs
+                        .cost(&CostCtx {
+                            pool,
+                            rule_id: base.rule,
+                            rule,
+                            seq,
+                            find: base.find.as_ref(),
+                            bindings: &bindings,
+                            hist: Some(hist),
+                        })
+                        .is_top()
+                {
                     continue;
                 }
                 let c = Candidate {

@@ -129,9 +129,11 @@ pub trait CostModel {
     /// and come in the same order whenever they are asked for: among instances of equal cost of one
     /// match, the earlier one is applied.
     ///
-    /// Since instances are computed from the goal as it is when it chooses, an instance that a
-    /// former goal offered and that no longer fits is simply not offered again: this covers KeY's
-    /// approval of instantiated applications (`isApprovedApp`).
+    /// The instances of a [volatile](Self::is_volatile) rule also pass through [`cost`](Self::cost),
+    /// with the instance bound (and the history): one whose cost is [`Cost::TOP`] there is dropped.
+    /// This is KeY's approval of instantiated applications (`isApprovedApp`): a guard such as
+    /// `no_duplicate_app` in the rule's `\rulesets` keeps an instance the branch already applied
+    /// from being applied again. (With the free schema variables unbound, such a guard passes.)
     fn instances(&self, _pool: &mut TermPool, _cx: &InstCtx<'_>, _out: &mut Vec<Instance>) {}
 }
 

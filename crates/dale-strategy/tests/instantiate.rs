@@ -256,3 +256,107 @@ fn proofs_agree_across_modes() {
         }
     }
 }
+
+/// The theory's own costs for `gamma` (the others from [`TABLE`]), with `gamma` instantiated by
+/// every closed term of the goal, without looking at the history: the guard `no_duplicate_app`
+/// of `gamma` has to keep an instance from being applied again.
+struct Compiled {
+    costs: CompiledCosts,
+    base: RulesetCosts,
+    gamma: Vec<RuleId>,
+}
+
+impl CostModel for Compiled {
+    fn is_automatic(&self, rule: RuleId) -> bool {
+        if self.gamma.contains(&rule) {
+            self.costs.is_automatic(rule)
+        } else {
+            self.base.is_automatic(rule)
+        }
+    }
+    fn cost(&self, cx: &CostCtx<'_>) -> Cost {
+        if self.gamma.contains(&cx.rule_id) {
+            self.costs.cost(cx)
+        } else {
+            self.base.cost(cx)
+        }
+    }
+    fn is_volatile(&self, rule: RuleId) -> bool {
+        self.gamma.contains(&rule) && self.costs.is_volatile(rule)
+    }
+    fn needs_history(&self) -> bool {
+        self.costs.needs_history()
+    }
+    fn instantiates(&self, rule: RuleId) -> bool {
+        self.gamma.contains(&rule)
+    }
+    fn instances(&self, pool: &mut TermPool, cx: &InstCtx<'_>, out: &mut Vec<Instance>) {
+        let t = cx.rule.free_svs()[0];
+        let mut seen: Vec<TermIdx> = Vec::new();
+        let mut walk = SubtermWalk::default();
+        for &f in cx.seq.antecedent().iter().chain(cx.seq.succedent().iter()) {
+            walk.walk(pool, f, |s, _| {
+                if pool[s].loose() == 0 && !seen.contains(&s) {
+                    seen.push(s);
+                }
+                true
+            });
+        }
+        out.extend(seen.into_iter().map(|s| Instance {
+            terms: vec![(t, s)],
+            cost: Cost(1000),
+        }));
+    }
+}
+
+/// The approval: `gamma`'s guard, evaluated with the instance bound, vetoes the instances the
+/// branch already applied. Without the guard the first instance is applied again and again.
+#[test]
+fn the_gamma_guard_vetoes_repeated_instances() {
+    let run = |gamma: &str, threads: usize| {
+        let extra = format!("{DECLS} \\rulesets {{ override std::FOL::gamma {{ {gamma} }} }}");
+        let mut th = prop_problem_with(
+            &extra,
+            "\\use std::FOL::*; all<Any>(q(var(0))), r(d) ==> q(c)",
+        );
+        let s = th.problem.clone().unwrap();
+        let gamma = ["allLeft", "exRight"]
+            .iter()
+            .map(|n| th.rule_named(n).unwrap())
+            .collect();
+        let costs = Compiled {
+            costs: CompiledCosts::new(&th),
+            base: RulesetCosts::from_table(&th, &TABLE),
+            gamma,
+        };
+        let cfg = Config {
+            max_steps: 200,
+            threads,
+            check_agendas: true,
+            ..Config::default()
+        };
+        let out = prove_theory(&mut th, &costs, s, &cfg);
+        let got = instances(&th, &out);
+        (out, got)
+    };
+    let (out, got) = run("1000", 1);
+    assert!(
+        out.out_of_steps && got.iter().all(|(_, t)| t == "d"),
+        "{got:?}"
+    );
+    for threads in [1, 4] {
+        let (out, got) = run("guard no_duplicate_app; 1000", threads);
+        assert!(out.closed, "{threads} threads: {got:?}");
+        let ts: Vec<&str> = got.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(ts, ["d", "c"]);
+    }
+}
+
+/// The guard of the theory itself: `gamma` stays `top`, so nothing is instantiated yet.
+#[test]
+fn std_gamma_is_not_automatic_yet() {
+    let th = load("==> p0");
+    let costs = CompiledCosts::new(&th);
+    let all_left = th.rule_named("allLeft").unwrap();
+    assert!(!costs.is_automatic(all_left));
+}

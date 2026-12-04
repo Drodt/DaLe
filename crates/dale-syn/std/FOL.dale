@@ -52,7 +52,12 @@
 
   \rulesets {
     // Instantiating quantifiers; not automatic yet (the instance `t` is supplied from outside).
-    gamma { top }
+    // The guard is KeY's approval of instances: an instance the branch already applied is not
+    // applied again (it is evaluated with `t` bound, see `CostModel::instances`).
+    gamma {
+      guard no_duplicate_app;
+      top
+    }
 
     // Skolemization: non-branching, so as cheap as the other decomposition rules.
     delta { TYPE }
