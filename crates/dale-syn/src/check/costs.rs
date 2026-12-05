@@ -221,6 +221,28 @@ impl<'ir> Checker<'ir> {
         let param_tys: Vec<CTy<'ir>> = x.params.iter().map(|p| self.cost_ty(&p.ty)).collect();
         let (t, s) = self.cost_expr(x.body);
         self.expect(x.body.id, t, CTy::Cost);
+        if let Some(i) = x.instantiate {
+            let is_term_param = matches!(
+                i.var.kind,
+                ExprKind::Path(Path {
+                    res: Res::Def(DefKind::CostParam, _),
+                    ..
+                })
+            ) && matches!(self.cost_expr(i.var).0, CTy::Term(_));
+            if !is_term_param {
+                self.errors.push(CheckErr::InstantiateVar(i.var.id));
+            }
+            let (tg, _) = self.cost_expr(i.generator);
+            if tg != CTy::Gen && tg != CTy::Err {
+                self.errors.push(CheckErr::CostTypeMismatch(
+                    i.generator.id,
+                    Ty::Gen,
+                    tg.kind(),
+                ));
+            }
+            let (tc, _) = self.cost_expr(i.cost);
+            self.expect(i.cost.id, tc, CTy::Cost);
+        }
 
         if let Some((_, asserted)) = x.stage {
             if !s.le(asserted) {

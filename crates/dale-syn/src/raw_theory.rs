@@ -417,7 +417,20 @@ pub struct RuleSetDecl {
     /// The stage the author asserts for the body (checked after name resolution).
     pub stage: Option<Ident>,
     pub guards: Vec<Guard>,
+    /// `instantiate t from gen { cost }`: how the rule's free schema variable is instantiated.
+    pub instantiate: Option<Instantiate>,
+    /// The cost; with `instantiate`, the cost of the match with the free schema variable unbound.
     pub body: Expr,
+}
+
+/// `instantiate t from gen { cost }` in a ruleset: the instances of the free schema variable that
+/// the rule passes as parameter `t`, from the generator `gen`, each with the cost `cost`.
+#[derive(Debug, Clone)]
+pub struct Instantiate {
+    pub span: Span,
+    pub var: Expr,
+    pub generator: Expr,
+    pub cost: Expr,
 }
 
 /// A ruleset declaration that refers to a ruleset of a used theory instead of introducing a new one.

@@ -60,12 +60,13 @@
   }
 
   \rulesets {
-    // Instantiating quantifiers; not automatic yet (the instance `t` is supplied from outside).
-    // The guard is KeY's approval of instances: an instance the branch already applied is not
-    // applied again (it is evaluated with `t` bound, see `CostModel::instances`).
-    gamma {
+    // Instantiating quantifiers. Instances of `t` come from matching the triggers of the
+    // quantified formula against the terms of the goal (see `dale_strategy::matching`). The guard
+    // is KeY's approval of instances: an instance the branch already applied is not applied again
+    // (it is evaluated with `t` bound, see `CostModel::instances`).
+    gamma(t: Term<Any>) {
       guard no_duplicate_app;
-      top
+      instantiate t from triggers(find) { 1000 }
     }
 
     // Skolemization: non-branching, so as cheap as the other decomposition rules.
@@ -230,7 +231,7 @@
       \schemaVar t: S;
       \find(all<S>(b) ==>)
       \add(subst(t, b) ==>)
-      \rulesets(gamma)
+      \rulesets(gamma(t))
     }
 
     exRight {
@@ -239,7 +240,7 @@
       \schemaVar t: S;
       \find(==> exists<S>(b))
       \add(==> subst(t, b))
-      \rulesets(gamma)
+      \rulesets(gamma(t))
     }
 
     allRight {

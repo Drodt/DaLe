@@ -143,6 +143,8 @@ pub enum CheckErr {
     RuleSetArgMismatch(IrId, DefId, usize),
     /// (extension, base): `extend` / `override` with a different parameter list.
     ExtendParamMismatch(DefId, DefId),
+    /// The variable of `instantiate t from ...` is not a term parameter of the ruleset.
+    InstantiateVar(IrId),
 }
 
 impl CheckErr {
@@ -201,6 +203,9 @@ impl CheckErr {
             CheckErr::ExtendParamMismatch(..) => {
                 "Parameter list differs from the extended ruleset".to_string()
             }
+            CheckErr::InstantiateVar(..) => {
+                "`instantiate` needs a `Term` parameter of the ruleset".to_string()
+            }
         }
     }
 
@@ -228,6 +233,7 @@ impl CheckErr {
             | CheckErr::CostConstNotConstant(i, ..)
             | CheckErr::RuleSetArity(i, ..)
             | CheckErr::RuleSetArgMismatch(i, ..)
+            | CheckErr::InstantiateVar(i)
             | CheckErr::FormulaUsedOutsideOperator(_, i) => Some(*i),
             _ => None,
         }

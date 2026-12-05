@@ -104,7 +104,7 @@ fn std_triggers() {
     assert_eq!(names(&tr.falsity), ["false"]);
     let mut forbidden = names(&tr.forbidden);
     forbidden.sort();
-    assert_eq!(forbidden, ["eq", "geq", "leq"]);
+    assert_eq!(forbidden, ["eq", "geq", "gt", "leq", "lt"]);
     assert_eq!(tr.branches.len(), 1);
     assert_eq!(&*tr.branches[0].1, &[1, 2]);
 }

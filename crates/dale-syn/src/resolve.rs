@@ -871,6 +871,11 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
             for g in &x.guards {
                 this.visit_guard(g);
             }
+            if let Some(i) = &x.instantiate {
+                this.visit_expr(&i.var);
+                this.visit_expr(&i.generator);
+                this.visit_expr(&i.cost);
+            }
             this.visit_expr(&x.body);
         });
 

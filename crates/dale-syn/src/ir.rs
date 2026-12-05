@@ -474,7 +474,20 @@ pub struct RuleSetDecl<'ir> {
     pub stage: Option<(Span, Stage)>,
     /// Vetoes (builtin guards, e.g. `no_duplicate_app`) that are not part of the cost.
     pub guards: &'ir [Path<'ir>],
+    /// `instantiate t from gen { cost }`: how the rule's free schema variable is instantiated.
+    pub instantiate: Option<Instantiate<'ir>>,
+    /// The cost; with `instantiate`, the cost of the match with the free schema variable unbound.
     pub body: &'ir Expr<'ir>,
+}
+
+/// `instantiate t from gen { cost }` of a ruleset: the parameter `t` (the rule passes its free
+/// schema variable), the generator of instances and the cost of each.
+#[derive(Debug, Clone, Copy)]
+pub struct Instantiate<'ir> {
+    pub span: Span,
+    pub var: &'ir Expr<'ir>,
+    pub generator: &'ir Expr<'ir>,
+    pub cost: &'ir Expr<'ir>,
 }
 
 #[derive(Debug, Clone, Copy)]

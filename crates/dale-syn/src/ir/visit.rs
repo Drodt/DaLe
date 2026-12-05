@@ -405,6 +405,11 @@ pub fn visit_rule_set_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a RuleSetD
     for g in x.guards {
         v.visit_path(g);
     }
+    if let Some(inst) = &x.instantiate {
+        v.visit_expr(inst.var);
+        v.visit_expr(inst.generator);
+        v.visit_expr(inst.cost);
+    }
     v.visit_expr(x.body);
 }
 

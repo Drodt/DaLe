@@ -406,6 +406,56 @@ mod tests {
     }
 
     #[test]
+    fn instantiate_clauses_are_checked() {
+        let ok = check_src(&prop_theory(
+            "",
+            r#"gi(t: Term<Any>) {
+                 guard no_duplicate_app;
+                 instantiate t from triggers(find) { 1000 }
+               }
+               gj(t: Term<Any>) { instantiate t from triggers(find) { 10 } 5 }"#,
+            "gi(x), gj(x)",
+        ));
+        assert!(ok.is_empty(), "{ok:?}");
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gi(t: Term<Any>) { instantiate find from triggers(find) { 1 } }"#,
+            "gi(x)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::InstantiateVar(_)]),
+            "{errs:?}"
+        );
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gi(t: Term<Any>, k: Int) { instantiate k from triggers(find) { 1 } }"#,
+            "gi(x, 1)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::InstantiateVar(_)]),
+            "{errs:?}"
+        );
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gi(t: Term<Any>) { instantiate t from triggers(find) { 1 < 2 } }"#,
+            "gi(x)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gi(t: Term<Any>) { instantiate t from find { 1 } }"#,
+            "gi(x)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
     fn ruleset_arguments_are_checked() {
         let costs = "";
         let rulesets = r#"p(t: Term<Formula>, k: Int) { if is_literal(t, not) { k } else { 0 } }"#;

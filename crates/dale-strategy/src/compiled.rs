@@ -41,6 +41,12 @@
 //! `EqNonDuplicateAppFeature`: `no_duplicate_app` vetoes slightly more than KeY's. A rule whose cost needs one of them is *volatile*
 //! ([`CostModel::is_volatile`]): its cost is computed on every goal.
 //!
+//! A ruleset with `instantiate t from triggers(src) { cost }` supplies the free schema variable
+//! that `t` stands for ([`CostModel::instances`]): the terms that matching the triggers of `src`
+//! (a quantified formula, usually `find`) against the goal yields, the first variable only (see
+//! the [`matching`](crate::matching) module), each with the cost of the rule plus `cost`, both
+//! with `t` bound. A rule may have one such clause and no other free schema variable.
+//!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the other term
 //! orders (`atoms_smaller_than`, `monomials_smaller_than`),
@@ -56,7 +62,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dale_logic::{Find, Replace, Rule, RuleId, SvId, TermOrder};
+use dale_logic::{Bindings, Find, Replace, Rule, RuleId, SvId, TermIdx, TermOrder, TermPool};
 use dale_syn::cost as catalogue;
 use dale_syn::ir::{
     self, BinOp, CallArg, CostItemKind, Def, DefId, DefKind, Expr, ExprKind, ItemKind, Res,
@@ -64,8 +70,11 @@ use dale_syn::ir::{
 };
 use dale_theory::{Diag, Theory};
 
-use crate::cost::{Cost, CostCtx, CostModel};
+use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
 use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, Val};
+use crate::hash::FxSet;
+use crate::matching::InstCache;
+use crate::triggers::{Trigger, TriggerOps};
 
 /// How the strategy treats a rule.
 #[derive(Clone, Debug)]
@@ -92,13 +101,51 @@ pub struct CompiledCosts {
     diags: Vec<Diag>,
     /// Some cost reads the history.
     history: bool,
+    /// Per rule: how its free schema variable is instantiated (`instantiate`).
+    inst: Vec<Option<InstSpec>>,
+    /// The roles of operators in trigger selection.
+    trigger_ops: Arc<TriggerOps>,
+}
+
+/// The context of a cost for `cx` with `bindings`.
+fn cost_ctx<'a>(cx: &'a InstCtx<'a>, pool: &'a TermPool, bindings: &'a Bindings) -> CostCtx<'a> {
+    CostCtx {
+        pool,
+        rule_id: cx.rule_id,
+        rule: cx.rule,
+        seq: cx.seq,
+        find: cx.find,
+        bindings,
+        hist: Some(cx.hist),
+    }
+}
+
+/// An `instantiate t from triggers(src) { cost }` of a rule's ruleset.
+#[derive(Clone, Debug)]
+struct InstSpec {
+    /// The free schema variable `t` stands for.
+    sv: SvId,
+    /// The formula whose triggers are matched.
+    source: CExpr,
+    /// The cost of an instance, on top of the cost of the rule (both with `t` bound).
+    cost: CExpr,
+    /// The locals of `source` and `cost`.
+    slots: u32,
 }
 
 impl CompiledCosts {
     /// Compiles the costs of every rule of `th`.
     pub fn new(th: &Theory) -> Self {
         let mut c = Compiler::new(th);
-        let rules: Vec<RuleCost> = (0..th.rules.len()).map(|r| c.rule(r)).collect();
+        let mut inst = Vec::with_capacity(th.rules.len());
+        let rules: Vec<RuleCost> = (0..th.rules.len())
+            .map(|r| {
+                let cost = c.rule(r);
+                let spec = c.inst.take();
+                inst.push(spec.filter(|_| !matches!(cost, RuleCost::Manual)));
+                cost
+            })
+            .collect();
         let history = rules.iter().any(|r| match r {
             RuleCost::Expr { expr, .. } => expr.reads().history,
             _ => false,
@@ -108,6 +155,8 @@ impl CompiledCosts {
             order: th.order.clone(),
             diags: c.diags,
             history,
+            inst,
+            trigger_ops: Arc::new(TriggerOps::new(&th.triggers)),
         }
     }
 
@@ -151,6 +200,74 @@ impl CostModel for CompiledCosts {
     fn needs_history(&self) -> bool {
         self.history
     }
+
+    fn instantiates(&self, rule: RuleId) -> bool {
+        matches!(self.inst.get(rule as usize), Some(Some(_)))
+    }
+
+    fn instances(
+        &self,
+        pool: &mut TermPool,
+        cache: &mut InstCache,
+        cx: &InstCtx<'_>,
+        out: &mut Vec<Instance>,
+    ) {
+        let Some(Some(spec)) = self.inst.get(cx.rule_id as usize) else {
+            return;
+        };
+        let Val::Term(src) =
+            Ev::new(&cost_ctx(cx, pool, cx.bindings), &self.order, spec.slots).eval(&spec.source)
+        else {
+            return;
+        };
+        let Some(set) = cache.triggers(pool, &self.trigger_ops, src) else {
+            return;
+        };
+        let first = set.first_var();
+        if set.universal & first == 0 {
+            return;
+        }
+        let var = set.prefix - 1;
+        // the terms, trigger by trigger, formula by formula
+        let mut terms: Vec<TermIdx> = Vec::new();
+        let mut seen = FxSet::default();
+        for tr in &set.triggers {
+            let elements = match tr {
+                Trigger::Uni(u) => std::slice::from_ref(u),
+                Trigger::Multi { elements, .. } => &elements[..],
+            };
+            // TODO: triggers with existential variables need unification
+            for e in elements
+                .iter()
+                .filter(|e| e.vars & first != 0 && !e.needs_unify)
+            {
+                for (_, f) in cx.seq.iter() {
+                    for &t in cache.matches(pool, e.term, var, f).iter() {
+                        if seen.insert(t) {
+                            terms.push(t);
+                        }
+                    }
+                }
+            }
+        }
+        for t in terms {
+            let mut b = cx.bindings.clone();
+            if b.set(pool, cx.rule, spec.sv, t).is_err() {
+                continue;
+            }
+            let c = cost_ctx(cx, pool, &b);
+            let base = self.cost(&c);
+            if base.is_top() {
+                continue;
+            }
+            let extra = eval::to_cost(Ev::new(&c, &self.order, spec.slots).eval(&spec.cost))
+                .unwrap_or(Cost::TOP);
+            out.push(Instance {
+                terms: vec![(spec.sv, t)],
+                cost: base + extra,
+            });
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -172,6 +289,8 @@ struct Compiler<'t> {
     env: HashMap<DefId, CExpr>,
     slots: u32,
     depth: u32,
+    /// The rule's `instantiate`, once compiled.
+    inst: Option<InstSpec>,
 }
 
 /// A value that can be used in place of its expression without evaluating it twice.
@@ -221,6 +340,7 @@ impl<'t> Compiler<'t> {
             env: HashMap::new(),
             slots: 0,
             depth: 0,
+            inst: None,
         }
     }
 
@@ -261,6 +381,9 @@ impl<'t> Compiler<'t> {
                 None => e,
                 Some(t) => self.bin(BinOp::Add, t, e),
             });
+        }
+        if let Some(i) = &mut self.inst {
+            i.slots = self.slots;
         }
         self.rule = None;
         self.env.clear();
@@ -319,6 +442,11 @@ impl<'t> Compiler<'t> {
         for d in chain {
             let params: Vec<DefId> = d.params.iter().map(|p| p.id).collect();
             let mut e = self.with_params(&params, args.clone(), |c| c.expr(d.body));
+            if let Some(i) = &d.instantiate
+                && let Some(err) = self.instantiate(&params, &args, i)
+            {
+                e = CExpr::Unsupported(err);
+            }
             // a guard vetoes: the cost is `top` unless it passes (nothing to veto if it is `top`
             // anyway)
             let top = matches!(e, CExpr::Lit(Val::Cost(c)) if c.is_top());
@@ -345,6 +473,55 @@ impl<'t> Compiler<'t> {
             sum = Some(e);
         }
         sum.unwrap_or(CExpr::Lit(Val::Err))
+    }
+
+    /// Compiles `instantiate t from triggers(src) { cost }` into [`Compiler::inst`]; the reason
+    /// if the strategy cannot do it.
+    fn instantiate(
+        &mut self,
+        params: &[DefId],
+        args: &[CExpr],
+        i: &'static ir::Instantiate<'static>,
+    ) -> Option<String> {
+        let (rule, _) = self.rule.expect("costs are compiled per rule");
+        let var = self.with_params(params, args.to_vec(), |c| c.expr(i.var));
+        let sv = match var {
+            CExpr::Sv(sv) if rule.is_free(sv) => sv,
+            _ => {
+                return Some(
+                    "`instantiate` with something other than a free schema variable of the rule"
+                        .into(),
+                );
+            }
+        };
+        if rule.free_svs().len() > 1 {
+            return Some("`instantiate` for a rule with more than one free schema variable".into());
+        }
+        if self.inst.is_some() {
+            return Some("two `instantiate`s for the same rule".into());
+        }
+        let ExprKind::Call(p, [CallArg::Expr(src)]) = i.generator.kind else {
+            return Some("an `instantiate` generator other than `triggers(t)`".into());
+        };
+        let triggers = matches!(p.res, Res::Builtin(s) if self.name(s) == "triggers");
+        if !triggers {
+            return Some("an `instantiate` generator other than `triggers(t)`".into());
+        }
+        let source = self.with_params(params, args.to_vec(), |c| c.expr(src));
+        let cost = self.with_params(params, args.to_vec(), |c| c.expr(i.cost));
+        let mut names = Vec::new();
+        source.unsupported(&mut names);
+        cost.unsupported(&mut names);
+        if let Some(n) = names.into_iter().next() {
+            return Some(n);
+        }
+        self.inst = Some(InstSpec {
+            sv,
+            source,
+            cost,
+            slots: 0,
+        });
+        None
     }
 
     /// Binds `params` to `args` (through `let` slots where an argument is not trivial) while

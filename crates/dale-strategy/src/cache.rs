@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::agenda::{Bufs, ChildBufs, determined};
+use crate::matching::InstCache;
 use dale_logic::{
     Bindings, Rule, RuleId, RuleIndex, Sequent, TermIdx, TermPool, match_term, match_term_find,
 };
@@ -65,6 +66,8 @@ pub(crate) struct MatchCache {
     /// The agendas' buffers.
     pub bufs: Bufs,
     pub child_bufs: ChildBufs,
+    /// The instantiation phase's cache.
+    pub inst: InstCache,
 }
 
 impl MatchCache {
@@ -87,6 +90,7 @@ impl MatchCache {
     pub fn forget_terms(&mut self) {
         self.entries.clear();
         self.matches.clear();
+        self.inst.forget_terms();
     }
 
     /// A Bloom filter of the formulas that the keyed matches ([`TermMatch::keyed`]) at `t` or

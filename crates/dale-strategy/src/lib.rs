@@ -26,10 +26,15 @@
 //! [`CostModel::instances`] turns each base into instances, each with its own cost. An instance
 //! competes with the other candidates like any of them; the bases themselves are never applied.
 //!
+//! The compiled costs instantiate a rule whose ruleset says `instantiate t from triggers(find)
+//! { cost }` (std's `gamma`): the triggers of the quantified formula ([`triggers::select`]) are
+//! matched against the closed terms of the goal ([`matching`]), as KeY's trigger-based term
+//! generators do, one variable per step.
+//!
 //! Still to come:
-//! * TODO: the instances of `gamma` themselves: a [`CostModel::instances`] for the compiled costs,
-//!   from triggers and the terms of the goal (as KeY's trigger-based term generators do). The
-//!   triggers are selected by [`triggers::select`]; matching them is still to come.
+//! * TODO: for `gamma`: unification of triggers with existential variables, instances for
+//!   `exRight` (whose formula is existential), theory support (KeY's `*TheorySupport`), and
+//!   remembering the instances of the inner variables of `all x. all y. phi`.
 //! * TODO: KeY's *approval* phase (`isApprovedApp`, checked again right before an application is
 //!   carried out, e.g. `cut_direct`'s "no better cut position" by `cutPriority`, or `beta`'s
 //!   splitting options). An approval-only veto can be written as a `guard` in the cost (as for
@@ -78,6 +83,7 @@ mod cost;
 mod eval;
 mod hash;
 mod history;
+pub mod matching;
 mod parallel;
 mod prover;
 mod quant;
@@ -89,4 +95,5 @@ pub use candidate::Candidate;
 pub use compiled::CompiledCosts;
 pub use cost::{Cost, CostCtx, CostModel, InstCtx, Instance, RulesetCosts};
 pub use history::{FindAt, History, StepRecord};
+pub use matching::InstCache;
 pub use prover::{Config, Outcome, prove, prove_theory};

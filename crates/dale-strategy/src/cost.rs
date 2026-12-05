@@ -7,6 +7,7 @@ use dale_logic::{Bindings, PosInOccurrence, Rule, RuleId, Sequent, SvId, TermIdx
 use dale_theory::Theory;
 
 use crate::history::History;
+use crate::matching::InstCache;
 
 /// The cost of a rule application: smaller is preferred. [`Cost::TOP`] is infinite: such an
 /// application is never chosen. Addition saturates and `TOP` absorbs everything.
@@ -134,7 +135,17 @@ pub trait CostModel {
     /// This is KeY's approval of instantiated applications (`isApprovedApp`): a guard such as
     /// `no_duplicate_app` in the rule's `\rulesets` keeps an instance the branch already applied
     /// from being applied again. (With the free schema variables unbound, such a guard passes.)
-    fn instances(&self, _pool: &mut TermPool, _cx: &InstCtx<'_>, _out: &mut Vec<Instance>) {}
+    ///
+    /// `cache` belongs to the worker (and its pool): what the model keeps there between goals
+    /// must be a function of the terms alone.
+    fn instances(
+        &self,
+        _pool: &mut TermPool,
+        _cache: &mut InstCache,
+        _cx: &InstCtx<'_>,
+        _out: &mut Vec<Instance>,
+    ) {
+    }
 }
 
 /// A fixed cost per ruleset: the cost of a rule is the sum of the costs of its rulesets. A rule

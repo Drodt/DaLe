@@ -14,6 +14,7 @@ use crate::cache::MatchCache;
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx};
 use crate::history::{FindAt, History, StepRecord};
+use crate::matching::InstCache;
 use crate::rebuild;
 
 /// Settings of a proof search.
@@ -213,6 +214,7 @@ impl<C: CostModel> Shared<'_, C> {
     fn instantiate(
         &self,
         pool: &mut TermPool,
+        inst_cache: &mut InstCache,
         seq: &Sequent,
         hist: &History,
         mut best: Option<Candidate>,
@@ -224,6 +226,7 @@ impl<C: CostModel> Shared<'_, C> {
             out.clear();
             self.costs.instances(
                 pool,
+                inst_cache,
                 &InstCtx {
                     rule_id: base.rule,
                     rule,
@@ -316,7 +319,7 @@ impl<C: CostModel> Shared<'_, C> {
                 }
             }
         };
-        let best = self.instantiate(pool, &seq, &g.hist, best, &bases)?;
+        let best = self.instantiate(pool, &mut cache.inst, &seq, &g.hist, best, &bases)?;
         let rule = &self.rules[best.rule as usize];
         // the depth of the goal in the whole proof identifies the Skolem constants of the step
         let node_depth = depth0 + tree.node(g.node).depth();

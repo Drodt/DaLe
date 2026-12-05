@@ -272,6 +272,8 @@ pub static BUILTINS: &[Builtin] = &[
     b("antec_formulas", &[], Gen, Stage::SEQUENT),
     b("succ_formulas", &[], Gen, Stage::SEQUENT),
     b("relevant_formulas", &[Any], Gen, Stage::SEQUENT),
+    // The instances of a quantified formula from its triggers (only in `instantiate ... from`)
+    b("triggers", &[Term], Gen, Stage::SEQUENT),
     // Binders: `sum(x in gen: cost)`, `any(x in gen: bool)`, `all(x in gen: bool)`. The argument
     // list is checked specially.
     b("sum", &[Any], Cost, Stage::TACLET),

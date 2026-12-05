@@ -571,11 +571,11 @@ TermOrSeq: TermOrSeq = {
 
 StringValue: String = <l:r#""[^\n"]+""#> => l[1..l.len() - 1].into();
 
-// \rulesets { [extend|override] name[(params)] [\stage(s)] { [guard g;]* cost } }
+// \rulesets { [extend|override] name[(params)] [\stage(s)] { [guard g;]* [instantiate t from gen { cost }] cost } }
 // `extend` / `override` name the ruleset they change by a path: `extend Base::alpha { ... }`.
 RuleSetDecl: RuleSetDecl = {
     <start: @L> <name:Ident> <params:RuleSetParams?> <stage:StageAssert?>
-    "{" <guards:Guard*> <body:Expr> "}" <end: @R> => RuleSetDecl {
+    "{" <guards:Guard*> <body:RuleSetBody> "}" <end: @R> => RuleSetDecl {
         id: ctx.id(),
         span: ctx.span(start, end),
         ext: None,
@@ -584,10 +584,11 @@ RuleSetDecl: RuleSetDecl = {
         params: params.unwrap_or_default(),
         stage,
         guards,
-        body
+        instantiate: body.0,
+        body: body.1,
     },
     <start: @L> <ext:RuleSetExt> <base:Path> <params:RuleSetParams?> <stage:StageAssert?>
-    "{" <guards:Guard*> <body:Expr> "}" <end: @R> => RuleSetDecl {
+    "{" <guards:Guard*> <body:RuleSetBody> "}" <end: @R> => RuleSetDecl {
         id: ctx.id(),
         span: ctx.span(start, end),
         ext: Some(ext),
@@ -596,8 +597,30 @@ RuleSetDecl: RuleSetDecl = {
         params: params.unwrap_or_default(),
         stage,
         guards,
-        body
+        instantiate: body.0,
+        body: body.1,
     },
+}
+
+// The cost, or `instantiate t from gen { cost }` with an optional cost after it (the base cost of
+// the match with `t` unbound; 0 if left out).
+RuleSetBody: (Option<Instantiate>, Expr) = {
+    <body:Expr> => (None, body),
+    <i:Instantiate> <body:Expr?> <end: @R> => {
+        let body = body.unwrap_or_else(|| Expr { id: ctx.id(), span: ctx.span(end, end), kind: ExprKind::Int(0) });
+        (Some(i), body)
+    },
+}
+
+// `instantiate t from triggers(find) { 1000 }`: the instances of the rule's free schema variable
+// passed as parameter `t`, from a generator, each with its cost.
+Instantiate: Instantiate = {
+    <start: @L> "instantiate" <var:Expr> "from" <generator:Expr> "{" <cost:Expr> "}" <end: @R> => Instantiate {
+        span: ctx.span(start, end),
+        var,
+        generator,
+        cost,
+    }
 }
 
 RuleSetExt: RuleSetExt = {

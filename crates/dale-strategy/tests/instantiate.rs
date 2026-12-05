@@ -54,7 +54,13 @@ impl CostModel for Instantiating {
         self.gamma.contains(&rule)
     }
 
-    fn instances(&self, pool: &mut TermPool, cx: &InstCtx<'_>, out: &mut Vec<Instance>) {
+    fn instances(
+        &self,
+        pool: &mut TermPool,
+        _cache: &mut InstCache,
+        cx: &InstCtx<'_>,
+        out: &mut Vec<Instance>,
+    ) {
         let t = cx.rule.free_svs()[0];
         let mut seen: Vec<TermIdx> = Vec::new();
         let mut walk = SubtermWalk::default();
@@ -81,8 +87,7 @@ impl CostModel for Instantiating {
     }
 }
 
-const DECLS: &str =
-    "\\predicates { q(Any); r(Any); } \\functions { c -> Any; d -> Any; f(Any) -> Any; }";
+const DECLS: &str = "\\predicates { q(Any); r(Any); } \\functions { c -> Any; d -> Any; f(Any) -> Any; g(Any, Any) -> Any; }";
 
 fn load(seq: &str) -> Theory {
     prop_problem_with(DECLS, &format!("\\use std::FOL::*; {seq}"))
@@ -290,7 +295,13 @@ impl CostModel for Compiled {
     fn instantiates(&self, rule: RuleId) -> bool {
         self.gamma.contains(&rule)
     }
-    fn instances(&self, pool: &mut TermPool, cx: &InstCtx<'_>, out: &mut Vec<Instance>) {
+    fn instances(
+        &self,
+        pool: &mut TermPool,
+        _cache: &mut InstCache,
+        cx: &InstCtx<'_>,
+        out: &mut Vec<Instance>,
+    ) {
         let t = cx.rule.free_svs()[0];
         let mut seen: Vec<TermIdx> = Vec::new();
         let mut walk = SubtermWalk::default();
@@ -314,7 +325,9 @@ impl CostModel for Compiled {
 #[test]
 fn the_gamma_guard_vetoes_repeated_instances() {
     let run = |gamma: &str, threads: usize| {
-        let extra = format!("{DECLS} \\rulesets {{ override std::FOL::gamma {{ {gamma} }} }}");
+        let extra = format!(
+            "{DECLS} \\rulesets {{ override std::FOL::gamma(t: Term<Any>) {{ {gamma} }} }}"
+        );
         let mut th = prop_problem_with(
             &extra,
             "\\use std::FOL::*; all<Any>(q(var(0))), r(d) ==> q(c)",
@@ -352,11 +365,88 @@ fn the_gamma_guard_vetoes_repeated_instances() {
     }
 }
 
-/// The guard of the theory itself: `gamma` stays `top`, so nothing is instantiated yet.
+/// The theory's own costs, `gamma` included: its instances come from its `instantiate` clause.
+fn run_std(seq: &str) -> (Theory, Outcome, Vec<String>) {
+    let mut th = load(seq);
+    let s = th.problem.clone().unwrap();
+    let costs = CompiledCosts::new(&th);
+    let out = prove_theory(&mut th, &costs, s, &cfg());
+    let got = instances(&th, &out).into_iter().map(|(_, t)| t).collect();
+    (th, out, got)
+}
+
 #[test]
-fn std_gamma_is_not_automatic_yet() {
+fn std_gamma_is_automatic() {
     let th = load("==> p0");
     let costs = CompiledCosts::new(&th);
-    let all_left = th.rule_named("allLeft").unwrap();
-    assert!(!costs.is_automatic(all_left));
+    for r in ["allLeft", "exRight"] {
+        let r = th.rule_named(r).unwrap();
+        assert!(costs.is_automatic(r) && costs.instantiates(r));
+    }
+}
+
+/// Instances come from matching the triggers: `q(f(x))` yields `d` from `q(f(d))`, but nothing
+/// from `r(c)`.
+#[test]
+fn std_gamma_instances_come_from_triggers() {
+    let (_, out, got) = run_std("all<Any>(q(f(var(0)))), r(c) ==> q(f(d))");
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got, ["d"]);
+}
+
+/// A trigger below the top of a term (`f(x)` in `f(f(c))`), and a chain of instances.
+#[test]
+fn std_gamma_chains() {
+    let (_, out, got) = run_std("all<Any>(imp(q(var(0)), q(f(var(0))))), q(c) ==> q(f(f(c)))");
+    assert!(out.closed, "{got:?}");
+    assert!(got.iter().all(|t| t == "c" || t == "f(c)"), "{got:?}");
+}
+
+/// A prefix of two quantifiers is instantiated one at a time, the outer variable first.
+#[test]
+fn std_gamma_two_variables() {
+    let (_, out, got) = run_std("all<Any>(all<Any>(q(g(var(1), var(0))))) ==> q(g(c, d))");
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got, ["c", "d"]);
+}
+
+/// Terms below binders of the goal are matched if they are closed.
+#[test]
+fn std_gamma_matches_below_binders() {
+    let (_, out, got) = run_std("all<Any>(q(f(var(0)))) ==> exists<Any>(and(q(f(c)), r(var(0))))");
+    assert!(got.contains(&"c".to_string()), "{} {got:?}", out.closed);
+}
+
+/// Only universal formulas have triggers (KeY's gamma, too, instantiates the antecedent only):
+/// `exRight` gets no instances.
+#[test]
+fn std_ex_right_gets_no_instances() {
+    let (_, out, got) = run_std("q(c) ==> exists<Any>(q(var(0)))");
+    assert!(!out.closed && got.is_empty(), "{got:?}");
+}
+
+/// With the theory's own costs, too, the instances are the same in every mode (the trigger and
+/// match caches belong to a worker and its pool).
+#[test]
+fn std_gamma_agrees_across_modes() {
+    let seq =
+        "all<Any>(imp(q(var(0)), q(f(var(0))))), q(c), and(p0, p1) ==> q(f(f(c))), and(p1, p0)";
+    let mut want = None;
+    for (incremental, threads) in [(true, 1), (false, 1), (true, 4), (false, 3)] {
+        let mut th = load(seq);
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        let cfg = Config {
+            incremental,
+            threads,
+            ..cfg()
+        };
+        let out = prove_theory(&mut th, &costs, s, &cfg);
+        assert!(out.closed, "incremental {incremental}, {threads} threads");
+        let got = instances(&th, &out);
+        match &want {
+            None => want = Some(got),
+            Some(w) => assert_eq!(&got, w, "incremental {incremental}, {threads} threads"),
+        }
+    }
 }

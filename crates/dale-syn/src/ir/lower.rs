@@ -793,6 +793,12 @@ impl<'ir> LowerCtx<'ir> {
         let guards = self
             .arena
             .alloc_from_iter(r.guards.iter().map(|g| self.lower_path(&g.path, g.id)));
+        let instantiate = r.instantiate.as_ref().map(|i| Instantiate {
+            span: self.lower_span(&i.span),
+            var: self.arena.alloc(self.lower_expr(&i.var)),
+            generator: self.arena.alloc(self.lower_expr(&i.generator)),
+            cost: self.arena.alloc(self.lower_expr(&i.cost)),
+        });
         let body = self.arena.alloc(self.lower_expr(&r.body));
         RuleSetDecl {
             id,
@@ -803,6 +809,7 @@ impl<'ir> LowerCtx<'ir> {
             params,
             stage,
             guards,
+            instantiate,
             body,
         }
     }
