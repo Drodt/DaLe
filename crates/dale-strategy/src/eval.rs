@@ -25,7 +25,9 @@ use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
 use crate::history::FindAt;
+use crate::predict;
 use crate::quant::{self, Focus, QuantOps};
+use crate::triggers::TriggerOps;
 
 /// A value of the cost language.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +103,9 @@ pub(crate) enum B {
     /// `count_occurrences(t)`: how often `t` occurs as a subterm in the formulas of the sequent
     /// (`sequent` stage).
     CountOccurrences,
+    /// `predict_instance(f, t)`: the predicted cost of instantiating the universal formula `f`
+    /// with `t` (see the `predict` module; `sequent` stage).
+    PredictInstance,
     /// The guard `no_duplicate_app` (or `eq_no_duplicate_app`) passes: the rule was not applied
     /// on the branch with the same instantiation at the same find (`history` stage).
     NotApplied,
@@ -180,7 +185,7 @@ impl CExpr {
     pub(crate) fn reads(&self) -> Reads {
         let mut r = Reads::default();
         self.walk(&mut |e| match e {
-            CExpr::Call(B::CountOccurrences, _) => r.sequent = true,
+            CExpr::Call(B::CountOccurrences | B::PredictInstance, _) => r.sequent = true,
             CExpr::Call(B::NotApplied | B::NotAppliedModPos, _) => r.history = true,
             CExpr::Fold {
                 generator: Gen::SequentFormulas | Gen::AntecFormulas | Gen::SuccFormulas,
@@ -638,6 +643,8 @@ type Walk = (Option<TermIdx>, Option<(TermIdx, u16)>);
 pub(crate) struct Ev<'a, 'c> {
     cx: &'a CostCtx<'c>,
     order: &'a TermOrder,
+    /// The roles of operators in quantifier instantiation (for `predict_instance`).
+    roles: &'a TriggerOps,
     at: At<'a>,
     /// The number of `\find` formulas at the start of `bindings.matched()`.
     nfind: usize,
@@ -647,7 +654,12 @@ pub(crate) struct Ev<'a, 'c> {
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
-    pub(crate) fn new(cx: &'a CostCtx<'c>, order: &'a TermOrder, slots: u32) -> Self {
+    pub(crate) fn new(
+        cx: &'a CostCtx<'c>,
+        order: &'a TermOrder,
+        roles: &'a TriggerOps,
+        slots: u32,
+    ) -> Self {
         let (at, nfind) = match cx.rule.find() {
             Find::Term(_) => (
                 cx.find
@@ -668,6 +680,7 @@ impl<'a, 'c> Ev<'a, 'c> {
         Ev {
             cx,
             order,
+            roles,
             at,
             nfind,
             locals: SmallVec::from_elem(Val::Err, slots as usize),
@@ -1045,6 +1058,12 @@ impl<'a, 'c> Ev<'a, 'c> {
                         .sum::<u64>() as i64,
                 ),
                 None => Val::Err,
+            },
+            B::PredictInstance => match (term(0), term(1)) {
+                (Some(f), Some(t)) => {
+                    predict::predict(pool, self.roles, self.cx.seq, f, t).map_or(Val::Err, Val::Int)
+                }
+                _ => Val::Err,
             },
             B::NotApplied | B::NotAppliedModPos => {
                 let cx = self.cx;

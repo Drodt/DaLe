@@ -45,6 +45,14 @@
       is_clause_set(matrix(t))
     }
 
+    // KeY's `InstantiationCostScalerFeature` on the predicted cost of an instance (see
+    // `dale_strategy::predict`): an instance that closes the goal comes first, one that only adds
+    // facts next, one that splits after those, by how much it splits; a useless one never.
+    // TODO: `top` for splitting instances when splitting is off (strategy options, step 8).
+    fn instance_cost(p: Int) -> Cost {
+      if p < 0 { top } else { if p == 0 { -3000 } else { if p == 1 { 0 } else { p + 200 } } }
+    }
+
     fn pull_out_allowed() -> Bool {
       below_quantifier() && only_below_quan_and_or() && is_qcs(sub(find, 0)) && is_qcs(sub(find, 1))
     }
@@ -60,13 +68,15 @@
   }
 
   \rulesets {
-    // Instantiating quantifiers. Instances of `t` come from matching the triggers of the
-    // quantified formula against the terms of the goal (see `dale_strategy::matching`). The guard
-    // is KeY's approval of instances: an instance the branch already applied is not applied again
-    // (it is evaluated with `t` bound, see `CostModel::instances`).
+    // Instantiating quantifiers (KeY's `gamma` in `FOLStrategy`): only quantified clause sets.
+    // Instances of `t` come from matching the triggers of the quantified formula against the
+    // terms of the goal (see `dale_strategy::matching`). The guard is KeY's approval of
+    // instances: an instance the branch already applied is not applied again (it is evaluated
+    // with `t` bound, see `CostModel::instances`).
     gamma(t: Term<Any>) {
       guard no_duplicate_app;
-      instantiate t from triggers(find) { 1000 }
+      instantiate t from triggers(find) { instance_cost(predict_instance(find, t)) }
+      if is_qcs(find) { DEFAULT + 10 } else { top }
     }
 
     // Skolemization: non-branching, so as cheap as the other decomposition rules.

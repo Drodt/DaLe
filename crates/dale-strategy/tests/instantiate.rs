@@ -462,3 +462,22 @@ fn std_gamma_agrees_across_modes() {
         }
     }
 }
+
+/// The predicted cost ranks the instances (KeY's E2): `d` closes the goal (both literals of the
+/// instance are refuted: cost -3000), `c` would only add `r(c)` (cost 0), so `d` comes first
+/// although `c` is found first.
+#[test]
+fn std_gamma_prefers_the_closing_instance() {
+    let (_, out, got) = run_std("all<Any>(or(not(q(var(0))), r(var(0)))), q(c), q(d) ==> r(d)");
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got, ["d"]);
+}
+
+/// An instance whose clauses the goal already proves is useless and never applied: `c` makes
+/// `q(c)` true. `d` adds `q(d)`, after which nothing is left to do.
+#[test]
+fn std_gamma_drops_useless_instances() {
+    let (_, out, got) = run_std("all<Any>(or(q(var(0)), r(var(0)))), q(c) ==> r(d)");
+    assert!(!out.closed);
+    assert_eq!(got, ["d"]);
+}

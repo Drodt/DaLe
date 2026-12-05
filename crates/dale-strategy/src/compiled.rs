@@ -28,7 +28,8 @@
 //! `left_spine(t, op)` (with a constant `op`), `super_terms(find)` and
 //! `cut_positions(not, and, or, imp)`.
 //!
-//! Of the `sequent` and `history` stages (step 5): `count_occurrences(t)` (how often `t` occurs
+//! Of the `sequent` and `history` stages (step 5): `predict_instance(f, t)` (see the `predict`
+//! module), `count_occurrences(t)` (how often `t` occurs
 //! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
 //! `succ_formulas()`, and the guards `no_duplicate_app` (veto if the rule was applied on the
 //! branch with the same instantiation at the same find), `eq_no_duplicate_app` (the same; see
@@ -184,7 +185,7 @@ impl CostModel for CompiledCosts {
             RuleCost::Manual => Cost::TOP,
             RuleCost::Const(c) => *c,
             RuleCost::Expr { expr, slots, .. } => {
-                let v = Ev::new(cx, &self.order, *slots).eval(expr);
+                let v = Ev::new(cx, &self.order, &self.trigger_ops, *slots).eval(expr);
                 eval::to_cost(v).unwrap_or(Cost::TOP)
             }
         }
@@ -215,9 +216,13 @@ impl CostModel for CompiledCosts {
         let Some(Some(spec)) = self.inst.get(cx.rule_id as usize) else {
             return;
         };
-        let Val::Term(src) =
-            Ev::new(&cost_ctx(cx, pool, cx.bindings), &self.order, spec.slots).eval(&spec.source)
-        else {
+        let Val::Term(src) = Ev::new(
+            &cost_ctx(cx, pool, cx.bindings),
+            &self.order,
+            &self.trigger_ops,
+            spec.slots,
+        )
+        .eval(&spec.source) else {
             return;
         };
         let Some(set) = cache.triggers(pool, &self.trigger_ops, src) else {
@@ -260,8 +265,10 @@ impl CostModel for CompiledCosts {
             if base.is_top() {
                 continue;
             }
-            let extra = eval::to_cost(Ev::new(&c, &self.order, spec.slots).eval(&spec.cost))
-                .unwrap_or(Cost::TOP);
+            let extra = eval::to_cost(
+                Ev::new(&c, &self.order, &self.trigger_ops, spec.slots).eval(&spec.cost),
+            )
+            .unwrap_or(Cost::TOP);
             out.push(Instance {
                 terms: vec![(spec.sv, t)],
                 cost: base + extra,
@@ -884,6 +891,7 @@ impl<'t> Compiler<'t> {
             "count_pos_d_path" => call(B::CountPosDPath, args),
             "pure_pos_d_path" => call(B::PurePosDPath, args),
             "count_occurrences" => call(B::CountOccurrences, args),
+            "predict_instance" => call(B::PredictInstance, args),
             "allowed_cut_position" if seq_find => lit(Val::Bool(true)),
             "allowed_cut_position" => call(B::AllowedCutPosition, args),
             "contains" => call(B::Contains, args),

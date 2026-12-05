@@ -259,6 +259,7 @@ pub static BUILTINS: &[Builtin] = &[
     b("allowed_cut_position", CUT_CONNS, Bool, Stage::FORMULA),
     // The sequent
     b("count_occurrences", &[Term], Int, Stage::SEQUENT),
+    b("predict_instance", &[Term, Term], Int, Stage::SEQUENT),
     // The proof history
     b("introduced_symbol_by", &[Any], Bool, Stage::HISTORY),
     b("formula_added_by_rule", &[Any], Bool, Stage::HISTORY),

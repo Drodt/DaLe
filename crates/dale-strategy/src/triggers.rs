@@ -35,13 +35,15 @@ use dale_theory::TriggerDecls;
 
 use crate::hash::FxMap;
 
-const UNIVERSAL: u16 = 1;
-const EXISTENTIAL: u16 = 1 << 1;
-const CONJUNCTION: u16 = 1 << 2;
-const DISJUNCTION: u16 = 1 << 3;
-const NEGATION: u16 = 1 << 4;
+pub(crate) const UNIVERSAL: u16 = 1;
+pub(crate) const EXISTENTIAL: u16 = 1 << 1;
+pub(crate) const CONJUNCTION: u16 = 1 << 2;
+pub(crate) const DISJUNCTION: u16 = 1 << 3;
+pub(crate) const NEGATION: u16 = 1 << 4;
 const FORBIDDEN: u16 = 1 << 5;
 const OPAQUE: u16 = 1 << 6;
+pub(crate) const TRUTH: u16 = 1 << 7;
+pub(crate) const FALSITY: u16 = 1 << 8;
 
 /// The most variables a prefix may have: masks are exact below this many.
 const MAX_VARS: u32 = 62;
@@ -67,6 +69,8 @@ impl TriggerOps {
             (&d.negation, NEGATION),
             (&d.forbidden, FORBIDDEN),
             (&d.opaque, OPAQUE),
+            (&d.truth, TRUTH),
+            (&d.falsity, FALSITY),
         ] {
             for &o in list {
                 *flags.entry(o).or_default() |= f;
@@ -79,7 +83,8 @@ impl TriggerOps {
         }
     }
 
-    fn has(&self, pool: &TermPool, t: TermIdx, f: u16) -> bool {
+    /// Whether the operator of `t` has one of the roles `f`.
+    pub(crate) fn has(&self, pool: &TermPool, t: TermIdx, f: u16) -> bool {
         self.flags.get(&decl(pool, t)).is_some_and(|&g| g & f != 0)
     }
 }
@@ -198,7 +203,13 @@ pub fn select(pool: &mut TermPool, ops: &TriggerOps, formula: TermIdx) -> Option
 
 /// The operands of the nested applications of the operators with role `role` in `t`, from the
 /// left (KeY's `TriggerUtils.iteratorByOperator`).
-fn flatten(pool: &TermPool, ops: &TriggerOps, t: TermIdx, role: u16, out: &mut Vec<TermIdx>) {
+pub(crate) fn flatten(
+    pool: &TermPool,
+    ops: &TriggerOps,
+    t: TermIdx,
+    role: u16,
+    out: &mut Vec<TermIdx>,
+) {
     if ops.has(pool, t, role) {
         for &s in pool.subs_of(t) {
             flatten(pool, ops, s, role, out);

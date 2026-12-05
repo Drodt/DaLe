@@ -102,6 +102,7 @@ mod hash;
 mod history;
 pub mod matching;
 mod parallel;
+mod predict;
 mod prover;
 mod quant;
 mod rebuild;
