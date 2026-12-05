@@ -39,9 +39,11 @@
     }
   }
 
-  // An equation is no trigger (KeY's `EqualityTheorySupport`): its arguments are.
+  // An equation is no trigger (KeY's `EqualityTheorySupport`): its arguments are. `t = t`
+  // holds when the cost of an instance is predicted.
   \triggers {
     \forbidden eq;
+    \equality eq;
   }
 
   \rules {

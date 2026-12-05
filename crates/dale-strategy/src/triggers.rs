@@ -44,6 +44,7 @@ const FORBIDDEN: u16 = 1 << 5;
 const OPAQUE: u16 = 1 << 6;
 pub(crate) const TRUTH: u16 = 1 << 7;
 pub(crate) const FALSITY: u16 = 1 << 8;
+pub(crate) const EQUALITY: u16 = 1 << 9;
 
 /// The most variables a prefix may have: masks are exact below this many.
 const MAX_VARS: u32 = 62;
@@ -71,6 +72,7 @@ impl TriggerOps {
             (&d.opaque, OPAQUE),
             (&d.truth, TRUTH),
             (&d.falsity, FALSITY),
+            (&d.equality, EQUALITY),
         ] {
             for &o in list {
                 *flags.entry(o).or_default() |= f;

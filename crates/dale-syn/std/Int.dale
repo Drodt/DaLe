@@ -51,7 +51,13 @@
 
   // Inequations are no triggers (KeY's `IntegerTheorySupport`, after `lt`/`gt` are normalised to
   // `leq`/`geq`): their arguments are.
+  // The arithmetic, for deciding literals when the cost of an instance is predicted (KeY's
+  // `HandleArith`) and for solving triggers.
   \triggers {
     \forbidden leq, geq, lt, gt;
+    \comparisons leq, lt, geq, gt;
+    \arithmetic add, sub, mul, neg;
+    \numerals Z, num, negLit;
+    \digits _0, _1, _2, _3, _4, _5, _6, _7, _8, _9;
   }
 }

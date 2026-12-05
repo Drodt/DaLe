@@ -13,21 +13,23 @@
 //! * otherwise the product of the sizes of the clauses that are left (`1`: only units, which the
 //!   instance adds as new facts; `n > 1`: it splits).
 //!
-//! Literals are decided syntactically: `\truth` and `\falsity` decide themselves, and a literal
+//! Literals are decided syntactically: `\truth` and `\falsity` decide themselves, an `\equality`
+//! with equal sides holds (KeY's `EqualityTheorySupport.decideStrippedSelf`), and a literal
 //! equal to an assumed one up to negations is proved or refuted by it (KeY's
 //! `EqualityTheorySupport.decideFromAxiom`). The matrix is not instantiated in the pool: its
 //! literals are compared with `x` read as `t` (only the first variable of the prefix is
 //! instantiated, as in KeY; literals with the other variables are never decided).
 //!
 //! TODO: theory decisions of literals (KeY's `decideStrippedSelf` / `decideFromAxiom` of the
-//! theory supports: `t = t`, integer inequalities, ...), declared by the theories (step 6).
+//! theory supports: integer comparisons, ...), from the theories' roles (step 6).
 //! TODO: KeY normalises the literals modulo the goal's equations (its `Congruence`); here they
 //! are compared syntactically.
 
 use dale_logic::{Sequent, Side, TermIdx, TermPool};
 
 use crate::triggers::{
-    self, CONJUNCTION, DISJUNCTION, EXISTENTIAL, FALSITY, NEGATION, TRUTH, TriggerOps, UNIVERSAL,
+    self, CONJUNCTION, DISJUNCTION, EQUALITY, EXISTENTIAL, FALSITY, NEGATION, TRUTH, TriggerOps,
+    UNIVERSAL,
 };
 
 /// A literal without its negations: a term of the goal, or of the matrix (`pat`).
@@ -119,6 +121,12 @@ fn decide(pool: &TermPool, ops: &TriggerOps, sub: &Sub, l: Lit, assumed: &[Lit])
     }
     if ops.has(pool, l.atom, FALSITY) {
         return Some(l.neg);
+    }
+    if ops.has(pool, l.atom, EQUALITY) {
+        let s = pool.subs_of(l.atom);
+        if same(pool, sub, (s[0], l.pat), (s[1], l.pat), 0) {
+            return Some(!l.neg);
+        }
     }
     assumed
         .iter()

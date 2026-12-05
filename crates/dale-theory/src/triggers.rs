@@ -13,8 +13,25 @@
 //!   \preferEnclosing seqGet(1);    // a trigger, and so is the term around it
 //!   \branches ifThenElse(1, 2);    // a literal is read once per branch
 //!   \opaque box;                   // never looked into
+//!   \equality eq;                  // `t = t` holds
+//!   \comparisons leq, lt, geq, gt; // <=, <, >=, > on integers
+//!   \arithmetic add, sub, mul, neg; // the polynomial operators
+//!   \numerals Z, num, negLit;      // number literal, end of digits, negative digits
+//!   \digits _0, _1, _2, _3, _4, _5, _6, _7, _8, _9; // by value
 //! }
 //! ```
+//!
+//! The last five are what the strategy knows of the theories when it predicts the cost of an
+//! instance (deciding literals) and, later, when it solves a trigger against a term.
+//!
+//! TODO (heaps, once there is a heap theory; KeY's `HeapArrayTheorySupport`):
+//! * a verdict that depends on an argument, not only on the operator: a read of `created`
+//!   (`select(_, _, created)`) is no trigger. That needs a pattern rather than a role;
+//! * derived triggers: a read of a quantified variable matches over any heap (KeY replaces the
+//!   heap by a metavariable). Since triggers are matched, a role marking an argument position as
+//!   ignored when matching would do;
+//! * direct instances: for a read at `arr(j)` with quantified `j`, the indices that stores into
+//!   the same object write are instances of `j` (no trigger contains them).
 //!
 //! Every theory declares the roles of the operators it knows of, usually its own; the
 //! declarations of all theories add up. An operator may have a role only once per role.
@@ -48,6 +65,15 @@ pub struct TriggerDecls {
     /// With the argument positions that are the branches.
     pub branches: Vec<(OpDeclId, Box<[u32]>)>,
     pub opaque: Vec<OpDeclId>,
+    pub equality: Vec<OpDeclId>,
+    /// `<=`, `<`, `>=`, `>`.
+    pub comparisons: Vec<[OpDeclId; 4]>,
+    /// `+`, `-`, `*`, unary `-`.
+    pub arithmetic: Vec<[OpDeclId; 4]>,
+    /// The number literal, the end of its digits, the negation of its digits.
+    pub numerals: Vec<[OpDeclId; 3]>,
+    /// The digits `0` to `9`.
+    pub digits: Vec<[OpDeclId; 10]>,
 }
 
 impl TriggerDecls {
@@ -135,18 +161,30 @@ pub(crate) fn lower_triggers(
                             Some(ps.into_boxed_slice())
                         }
                     };
+                    // the arity the role needs, by position in the declaration
+                    let k = d.ops.iter().position(|x| std::ptr::eq(x, o)).unwrap_or(0);
+                    let want: Option<usize> = match d.kind {
+                        TriggerKind::Quantifiers | TriggerKind::Negation | TriggerKind::Digits => {
+                            Some(1)
+                        }
+                        TriggerKind::Conjunction
+                        | TriggerKind::Disjunction
+                        | TriggerKind::Equality
+                        | TriggerKind::Comparisons => Some(2),
+                        TriggerKind::Truth => Some(0),
+                        TriggerKind::Arithmetic => Some(if k == 3 { 1 } else { 2 }),
+                        TriggerKind::Numerals => Some(if k == 1 { 0 } else { 1 }),
+                        _ => None,
+                    };
                     let shape_ok = match d.kind {
                         TriggerKind::Quantifiers => arity == 1 && decl.bind.is_some(),
-                        TriggerKind::Conjunction | TriggerKind::Disjunction => arity == 2,
-                        TriggerKind::Negation => arity == 1,
-                        TriggerKind::Truth => arity == 0,
-                        _ => true,
+                        _ => want.is_none_or(|w| arity == w),
                     };
                     if !shape_ok {
-                        let shape = match d.kind {
-                            TriggerKind::Quantifiers => "a quantifier (one argument, binding)",
-                            TriggerKind::Conjunction | TriggerKind::Disjunction => "binary",
-                            TriggerKind::Negation => "unary",
+                        let shape = match (d.kind, want) {
+                            (TriggerKind::Quantifiers, _) => "a quantifier (one argument, binding)",
+                            (_, Some(2)) => "binary",
+                            (_, Some(1)) => "unary",
                             _ => "a constant",
                         };
                         bad(what(&format!("must be {shape} here")));
@@ -157,16 +195,33 @@ pub(crate) fn lower_triggers(
                 if !ok {
                     continue;
                 }
-                let pairs = matches!(d.kind, TriggerKind::Quantifiers | TriggerKind::Truth);
-                if pairs && found.len() != 2 {
-                    let which = if d.kind == TriggerKind::Truth {
-                        "`\\truth` names true and false"
-                    } else {
-                        "`\\quantifiers` names the universal and the existential quantifier"
-                    };
+                let fixed = match d.kind {
+                    TriggerKind::Quantifiers => Some((
+                        2,
+                        "`\\quantifiers` names the universal and the existential quantifier",
+                    )),
+                    TriggerKind::Truth => Some((2, "`\\truth` names true and false")),
+                    TriggerKind::Comparisons => {
+                        Some((4, "`\\comparisons` names `<=`, `<`, `>=` and `>`"))
+                    }
+                    TriggerKind::Arithmetic => Some((
+                        4,
+                        "`\\arithmetic` names addition, subtraction, multiplication and negation",
+                    )),
+                    TriggerKind::Numerals => Some((
+                        3,
+                        "`\\numerals` names the number literal, the end of its digits and their negation",
+                    )),
+                    TriggerKind::Digits => Some((10, "`\\digits` names the digits 0 to 9")),
+                    _ => None,
+                };
+                if let Some((n, which)) = fixed
+                    && found.len() != n
+                {
                     diags.push(Diag::new(Some(d.span), format!("{which}, in this order")));
                     continue;
                 }
+                let ids: Vec<OpDeclId> = found.iter().map(|(o, _)| *o).collect();
                 let plain = |f: &[(OpDeclId, Option<Box<[u32]>>)]| -> Vec<OpDeclId> {
                     f.iter().map(|(o, _)| *o).collect()
                 };
@@ -185,6 +240,11 @@ pub(crate) fn lower_triggers(
                     TriggerKind::Forbidden => out.forbidden.extend(plain(&found)),
                     TriggerKind::Opaque => out.opaque.extend(plain(&found)),
                     TriggerKind::PreferEnclosing => out.prefer_enclosing.extend(found),
+                    TriggerKind::Equality => out.equality.extend(ids),
+                    TriggerKind::Comparisons => out.comparisons.push(ids.try_into().unwrap()),
+                    TriggerKind::Arithmetic => out.arithmetic.push(ids.try_into().unwrap()),
+                    TriggerKind::Numerals => out.numerals.push(ids.try_into().unwrap()),
+                    TriggerKind::Digits => out.digits.push(ids.try_into().unwrap()),
                     TriggerKind::Branches => out.branches.extend(
                         found
                             .into_iter()
@@ -196,7 +256,7 @@ pub(crate) fn lower_triggers(
     }
     // one role per operator and role
     let mut seen: FxMap<(u8, OpDeclId), ()> = FxMap::default();
-    let lists: [(u8, Vec<OpDeclId>); 11] = [
+    let lists: [(u8, Vec<OpDeclId>); 16] = [
         (0, out.universal.clone()),
         (1, out.existential.clone()),
         (2, out.conjunction.clone()),
@@ -208,6 +268,11 @@ pub(crate) fn lower_triggers(
         (8, out.prefer_enclosing.iter().map(|(o, _)| *o).collect()),
         (9, out.branches.iter().map(|(o, _)| *o).collect()),
         (10, out.opaque.clone()),
+        (11, out.equality.clone()),
+        (12, out.comparisons.iter().flatten().copied().collect()),
+        (13, out.arithmetic.iter().flatten().copied().collect()),
+        (14, out.numerals.iter().flatten().copied().collect()),
+        (15, out.digits.iter().flatten().copied().collect()),
     ];
     for (k, l) in lists {
         for o in l {

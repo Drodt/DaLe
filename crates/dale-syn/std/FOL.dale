@@ -65,6 +65,7 @@
     \disjunction or;
     \negation not;
     \truth true, false;
+    \equality equiv;
   }
 
   \rulesets {

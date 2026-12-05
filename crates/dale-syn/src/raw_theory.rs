@@ -125,6 +125,19 @@ pub enum TriggerKind {
     Branches,
     /// `\\opaque box;`: never looked into.
     Opaque,
+    /// `\\equality eq, equiv;`: binary; `t = t` holds (for the cost prediction of instances).
+    Equality,
+    /// `\\comparisons leq, lt, geq, gt;`: the integer comparisons `<=`, `<`, `>=`, `>` (in this
+    /// order).
+    Comparisons,
+    /// `\\arithmetic add, sub, mul, neg;`: the operators of polynomials (in this order).
+    Arithmetic,
+    /// `\\numerals Z, num, negLit;`: the number literal `Z(...)`, the end of its digits and
+    /// the negation of its digits (in this order).
+    Numerals,
+    /// `\\digits _0, _1, ..., _9;`: the digits of number literals, by value; the outermost is
+    /// the last digit (as in KeY: `Z(_1(_2(num)))` is 21).
+    Digits,
 }
 
 /// A `\\triggers` declaration: a role and the operators that have it.

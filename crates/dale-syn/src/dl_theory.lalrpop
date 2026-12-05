@@ -143,6 +143,11 @@ TriggerKind: TriggerKind = {
     "\\preferEnclosing" => TriggerKind::PreferEnclosing,
     "\\branches" => TriggerKind::Branches,
     "\\opaque" => TriggerKind::Opaque,
+    "\\equality" => TriggerKind::Equality,
+    "\\comparisons" => TriggerKind::Comparisons,
+    "\\arithmetic" => TriggerKind::Arithmetic,
+    "\\numerals" => TriggerKind::Numerals,
+    "\\digits" => TriggerKind::Digits,
 }
 
 // `op` or `op(1, 2)`: an operator, with argument positions where the kind takes them

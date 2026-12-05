@@ -13,9 +13,11 @@ const T: &str = r#"
   }
   \functions {
     \rigid \boundVar var<S>(NUMBER) -> S;
-    a -> s; f(s) -> s; g(s, s) -> s;
+    a -> s; f(s) -> s; g(s, s) -> s; h(s, s) -> s; k(s, s) -> s; m(s) -> s;
+    z(s) -> s; d0(s) -> s; d1(s) -> s; d2(s) -> s; d3(s) -> s; d4(s) -> s;
+    d5(s) -> s; d6(s) -> s; d7(s) -> s; d8(s) -> s; d9(s) -> s;
   }
-  \predicates { p(s); }
+  \predicates { p(s); le(s, s); lt(s, s); ge(s, s); gt(s, s); }
 "#;
 
 fn load(decls: &str) -> Result<Theory, LoadError> {
@@ -60,6 +62,25 @@ fn declarations_are_collected() {
 }
 
 #[test]
+fn theory_roles_are_collected() {
+    let th = load(
+        "\\triggers {
+           \\equality g; \\comparisons le, lt, ge, gt; \\arithmetic g, h, k, f;
+           \\numerals z, a, m; \\digits d0, d1, d2, d3, d4, d5, d6, d7, d8, d9;
+         }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let op = |n: &str| th.ops_named(n)[0];
+    let tr = &th.triggers;
+    assert_eq!(tr.equality, [op("g")]);
+    assert_eq!(tr.comparisons, [[op("le"), op("lt"), op("ge"), op("gt")]]);
+    assert_eq!(tr.arithmetic, [[op("g"), op("h"), op("k"), op("f")]]);
+    assert_eq!(tr.numerals, [[op("z"), op("a"), op("m")]]);
+    assert_eq!(tr.digits.len(), 1);
+    assert_eq!(tr.digits[0][9], op("d9"));
+}
+
+#[test]
 fn malformed_declarations_are_rejected() {
     for (decls, msg) in [
         (
@@ -75,6 +96,11 @@ fn malformed_declarations_are_rejected() {
         ("\\branches ite(3);", "has no argument 3"),
         ("\\branches ite(1, 1);", "lists argument 1 twice"),
         ("\\forbidden p(0);", "takes no argument positions here"),
+        ("\\equality f;", "must be binary"),
+        ("\\comparisons le, lt, ge;", "names `<=`, `<`, `>=` and `>`"),
+        ("\\arithmetic g, h, k, g;", "must be unary"),
+        ("\\numerals z, f, m;", "must be a constant"),
+        ("\\digits d0, d1;", "names the digits 0 to 9"),
         (
             "\\forbidden p; \\forbidden p;",
             "the same trigger role twice",
@@ -107,4 +133,11 @@ fn std_triggers() {
     assert_eq!(forbidden, ["eq", "geq", "gt", "leq", "lt"]);
     assert_eq!(tr.branches.len(), 1);
     assert_eq!(&*tr.branches[0].1, &[1, 2]);
+    let mut eqs = names(&tr.equality);
+    eqs.sort();
+    assert_eq!(eqs, ["eq", "equiv"]);
+    assert_eq!(names(&tr.comparisons[0]), ["leq", "lt", "geq", "gt"]);
+    assert_eq!(names(&tr.arithmetic[0]), ["add", "sub", "mul", "neg"]);
+    assert_eq!(names(&tr.numerals[0]), ["Z", "num", "negLit"]);
+    assert_eq!(names(&tr.digits[0])[3], "_3");
 }

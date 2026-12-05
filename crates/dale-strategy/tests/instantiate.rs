@@ -367,7 +367,10 @@ fn the_gamma_guard_vetoes_repeated_instances() {
 
 /// The theory's own costs, `gamma` included: its instances come from its `instantiate` clause.
 fn run_std(seq: &str) -> (Theory, Outcome, Vec<String>) {
-    let mut th = load(seq);
+    let mut th = prop_problem_with(
+        DECLS,
+        &format!("\\use std::FOL::*; \\use std::Eq::*; {seq}"),
+    );
     let s = th.problem.clone().unwrap();
     let costs = CompiledCosts::new(&th);
     let out = prove_theory(&mut th, &costs, s, &cfg());
@@ -480,4 +483,14 @@ fn std_gamma_drops_useless_instances() {
     let (_, out, got) = run_std("all<Any>(or(q(var(0)), r(var(0)))), q(c) ==> r(d)");
     assert!(!out.closed);
     assert_eq!(got, ["d"]);
+}
+
+/// `\equality`: an instance that makes a literal `t = t` is useless for its clause (KeY's
+/// `EqualityTheorySupport.decideStrippedSelf`): `c` makes `c = c | q(c)` true, `d` leaves the
+/// unit `d = c`.
+#[test]
+fn std_gamma_decides_reflexive_equations() {
+    let (_, _, got) = run_std("all<Any>(or(eq(var(0), c), q(var(0)))) ==> q(c), q(d)");
+    assert!(!got.contains(&"c".to_string()), "{got:?}");
+    assert!(got.contains(&"d".to_string()), "{got:?}");
 }
