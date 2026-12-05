@@ -379,10 +379,11 @@ fn run_std(seq: &str) -> (Theory, Outcome, Vec<String>) {
 fn std_gamma_is_automatic() {
     let th = load("==> p0");
     let costs = CompiledCosts::new(&th);
-    for r in ["allLeft", "exRight"] {
-        let r = th.rule_named(r).unwrap();
-        assert!(costs.is_automatic(r) && costs.instantiates(r));
-    }
+    let all_left = th.rule_named("allLeft").unwrap();
+    assert!(costs.is_automatic(all_left) && costs.instantiates(all_left));
+    // `nnf_ex2all` moves an existential formula of the succedent to the antecedent
+    let ex_right = th.rule_named("exRight").unwrap();
+    assert!(!costs.is_automatic(ex_right));
 }
 
 /// Instances come from matching the triggers: `q(f(x))` yields `d` from `q(f(d))`, but nothing
@@ -417,12 +418,23 @@ fn std_gamma_matches_below_binders() {
     assert!(got.contains(&"c".to_string()), "{} {got:?}", out.closed);
 }
 
-/// Only universal formulas have triggers (KeY's gamma, too, instantiates the antecedent only):
-/// `exRight` gets no instances.
+/// An existential formula of the succedent is instantiated after `nnf_ex2all` moved it to the
+/// antecedent (`exRight` is not automatic, as in KeY).
 #[test]
-fn std_ex_right_gets_no_instances() {
-    let (_, out, got) = run_std("q(c) ==> exists<Any>(q(var(0)))");
-    assert!(!out.closed && got.is_empty(), "{got:?}");
+fn std_succedent_exists_goes_through_the_antecedent() {
+    let (th, out, got) = run_std("q(c) ==> exists<Any>(q(var(0)))");
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got, ["c"]);
+    let rules: Vec<_> = (0..out.tree.num_steps())
+        .map(|i| {
+            let app = out
+                .tree
+                .step(dale_logic::StepId::from_usize(i))
+                .application();
+            th.name(th.info[app.rule as usize].name).to_string()
+        })
+        .collect();
+    assert!(rules.contains(&"nnf_ex2all".to_string()), "{rules:?}");
 }
 
 /// With the theory's own costs, too, the instances are the same in every mode (the trigger and

@@ -7,8 +7,8 @@
 //! so only its binding is kept. Matching is syntactic: a trigger matches a term that has its
 //! shape, with the same closed term wherever the same variable occurs.
 //!
-//! The candidates are the closed subterms of the goal's formulas, below binders too (as KeY's
-//! `TermsCollector`), but not the formulas themselves.
+//! The candidates are the closed subterms of the goal's formulas, the formulas themselves and
+//! subterms below binders included, so that a trigger `q(x)` matches the atom `q(c)`.
 //!
 //! [`InstCache`] keeps, per worker, the triggers of each quantified formula and, for each trigger
 //! and formula, the terms matching yields: both depend on the terms alone, so they are computed
@@ -78,7 +78,7 @@ impl InstCache {
     }
 }
 
-/// Pushes to `out` what matching `trigger` against each closed proper subterm of `formula` binds
+/// Pushes to `out` what matching `trigger` against each closed subterm of `formula` binds
 /// the variable with index `var` to, in the order of a pre-order walk, each term once.
 pub fn matches_in(
     pool: &TermPool,
@@ -89,7 +89,7 @@ pub fn matches_in(
 ) {
     let mut seen = FxSet::default();
     let mut found = FxSet::default();
-    let mut stack: Vec<TermIdx> = pool.subs_of(formula).iter().rev().copied().collect();
+    let mut stack: Vec<TermIdx> = vec![formula];
     let mut binding: Vec<(u32, TermIdx)> = Vec::new();
     while let Some(t) = stack.pop() {
         if !seen.insert(t) {

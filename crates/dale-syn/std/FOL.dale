@@ -240,7 +240,6 @@
       \schemaVar t: S;
       \find(==> exists<S>(b))
       \add(==> subst(t, b))
-      \rulesets(gamma(t))
     }
 
     allRight {
@@ -301,7 +300,7 @@
       \sortVar S;
       \schemaVar phi: Formula;
       \find(==> exists<S>(phi))
-      \replacewith(all<S>(phi) ==>)
+      \replacewith(all<S>(not(phi)) ==>)
       \rulesets(moveQuantToLeft, notHumanReadable)
     }
 
