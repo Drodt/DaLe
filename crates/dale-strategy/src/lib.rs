@@ -32,9 +32,26 @@
 //! generators do, one variable per step.
 //!
 //! Still to come:
-//! * TODO: for `gamma`: unification of triggers with existential variables, instances for
-//!   `exRight` (whose formula is existential), theory support (KeY's `*TheorySupport`), and
-//!   remembering the instances of the inner variables of `all x. all y. phi`.
+//! * TODO: for `gamma`, remembering the instances of the inner variables of `all x. all y. phi`,
+//!   so that the search does not start over for the instantiated formula.
+//! * TODO (gamma, unification): matching against other quantified formulas (KeY's
+//!   `TwoSidedMatching`) and triggers with existential variables
+//!   ([`UniTrigger::needs_unify`](triggers::UniTrigger::needs_unify), skipped for now). DaLe has
+//!   no metavariables: the de Bruijn variables of the other formula, or the existential prefix
+//!   variables, have to be treated as unifiable. After the regression tests E1–E4 run.
+//! * TODO (gamma, theory solving): solving at a failed position (KeY's `solveByTheory`, e.g.
+//!   `i + 1` against `t` gives `i := t - 1`). Theory knowledge, so supplied by the theories as
+//!   solving rules in `.dale` (keeps the Rust code free of operator names) rather than a Rust hook
+//!   per theory. Matters for Int, Seq and Heap triggers (E5, E6).
+//! * TODO (gamma, sorts): an instance whose sort is a supersort of the variable's sort is dropped
+//!   (by [`Bindings::set`](dale_logic::Bindings::set)); KeY casts it (`HeuristicInstantiation`).
+//!   If needed, a `\cast` trigger role.
+//! * TODO (gamma, origins): tag an [`Instance`] with how it was found (pattern, theory-matched,
+//!   solved, fallback), for KeY's surcharges (10000 for some origins) and its BEST / GOOD /
+//!   CLASSIC options; the surcharges belong to the cost prediction.
+//! * TODO (gamma, loop bound): nothing stops a matching loop (E3; KeY's loop test is inert).
+//!   Planned: generations, as in SMT solvers: an instance built from terms that earlier instances
+//!   introduced costs more (rather than a term-depth limit, or cost and age alone).
 //! * TODO: KeY's *approval* phase (`isApprovedApp`, checked again right before an application is
 //!   carried out, e.g. `cut_direct`'s "no better cut position" by `cutPriority`, or `beta`'s
 //!   splitting options). An approval-only veto can be written as a `guard` in the cost (as for
