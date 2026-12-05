@@ -191,6 +191,13 @@ pub fn visit_item_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ItemKind) {
                 }
             }
         }
+        ItemKind::Triggers(decls) => {
+            for d in *decls {
+                for o in d.ops {
+                    v.visit_path(&o.path);
+                }
+            }
+        }
         ItemKind::Problem(seq) => v.visit_seq(seq),
     }
 }

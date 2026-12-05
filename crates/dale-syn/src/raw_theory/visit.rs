@@ -62,6 +62,7 @@ create_visitor_traits! {
   rule_set_ref: RuleSetRef,
   rule_set_decl: RuleSetDecl,
   term_order_decl: TermOrderDecl,
+  trigger_decl: TriggerDecl,
   guard: Guard,
   cost_item: CostItem,
   cost_param: CostParam,
@@ -164,6 +165,11 @@ pub fn visit_item_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ItemKind) {
         ItemKind::TermOrder(decls) => {
             for d in decls {
                 v.visit_term_order_decl(d);
+            }
+        }
+        ItemKind::Triggers(decls) => {
+            for d in decls {
+                v.visit_trigger_decl(d);
             }
         }
         ItemKind::Problem(seq) => {
@@ -392,6 +398,13 @@ pub fn visit_term_order_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TermOr
         for p in g {
             v.visit_path(p);
         }
+    }
+}
+
+pub fn visit_trigger_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TriggerDecl) {
+    v.visit_id(&x.id);
+    for o in &x.ops {
+        v.visit_path(&o.path);
     }
 }
 

@@ -907,6 +907,15 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
         self.expected_ns = old_ns;
     }
 
+    fn visit_trigger_decl(&mut self, x: &'ast raw::TriggerDecl) {
+        let old_ns = self.expected_ns;
+        self.expected_ns = Namespace::OpNS;
+        for o in &x.ops {
+            self.visit_path(&o.path);
+        }
+        self.expected_ns = old_ns;
+    }
+
     fn visit_guard(&mut self, x: &'ast raw::Guard) {
         let seg = x.path.segments.last().expect("non-empty path");
         let res =

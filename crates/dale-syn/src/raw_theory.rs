@@ -95,8 +95,53 @@ pub enum ItemKind {
     Costs(Vec<CostItem>),
     /// `\\termorder { ... }`: the theory's part of the term order.
     TermOrder(Vec<TermOrderDecl>),
+    /// `\\triggers { ... }`: the roles of operators in the selection of triggers for quantifier
+    /// instantiation.
+    Triggers(Vec<TriggerDecl>),
     /// The sequent of a `\\problem`.
     Problem(Seq),
+}
+
+/// The role a `\\triggers` declaration gives its operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TriggerKind {
+    /// `\\quantifiers all, exists;`: the universal and the existential quantifier (in this order).
+    Quantifiers,
+    /// `\\conjunction and;`: splits a matrix into clauses.
+    Conjunction,
+    /// `\\disjunction or;`: splits a clause into literals.
+    Disjunction,
+    /// `\\negation not;`: stripped from a literal.
+    Negation,
+    /// `\\truth true, false;`: the formulas true and false (in this order).
+    Truth,
+    /// `\\forbidden eq;`: never a trigger.
+    Forbidden,
+    /// `\\preferEnclosing seqGet(1);`: a candidate at one of these argument positions (any, if
+    /// none are given) is a trigger, and so is the term enclosing it.
+    PreferEnclosing,
+    /// `\\branches ifThenElse(1, 2);`: a literal with such a term is read once per listed
+    /// argument, with the term replaced by that argument.
+    Branches,
+    /// `\\opaque box;`: never looked into.
+    Opaque,
+}
+
+/// A `\\triggers` declaration: a role and the operators that have it.
+#[derive(Debug, Clone)]
+pub struct TriggerDecl {
+    pub id: NodeId,
+    pub span: Span,
+    pub kind: TriggerKind,
+    pub ops: Vec<TriggerOp>,
+}
+
+/// An operator of a `\\triggers` declaration, with argument positions if given.
+#[derive(Debug, Clone)]
+pub struct TriggerOp {
+    pub span: Span,
+    pub path: Path,
+    pub args: Option<Vec<i64>>,
 }
 
 /// What a `\\termorder` declaration orders.

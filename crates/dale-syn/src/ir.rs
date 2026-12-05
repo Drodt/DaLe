@@ -6,7 +6,7 @@ use dale_util::symbol::Symbol;
 
 use crate::{check::Sort, cost::Stage, resolve::PerNS};
 
-pub use crate::raw_theory::{BinOp, RuleSetExt, SchemaVarKind, TermOrderKind, UnOp};
+pub use crate::raw_theory::{BinOp, RuleSetExt, SchemaVarKind, TermOrderKind, TriggerKind, UnOp};
 
 pub mod lower;
 pub mod visit;
@@ -243,6 +243,8 @@ pub enum ItemKind<'ir> {
     Costs(&'ir [CostItem<'ir>]),
     /// `\\termorder { ... }`.
     TermOrder(&'ir [TermOrderDecl<'ir>]),
+    /// `\\triggers { ... }`.
+    Triggers(&'ir [TriggerDecl<'ir>]),
     /// The sequent of a `\\problem`.
     Problem(&'ir Seq<'ir>),
 }
@@ -440,6 +442,22 @@ pub struct TermOrderDecl<'ir> {
     pub kind: TermOrderKind,
     /// Every element of a group is smaller than every element of the next group.
     pub groups: &'ir [&'ir [Path<'ir>]],
+}
+
+/// A declaration of a `\triggers` block: a role and the operators that have it.
+#[derive(Debug, Clone, Copy)]
+pub struct TriggerDecl<'ir> {
+    pub span: Span,
+    pub kind: TriggerKind,
+    pub ops: &'ir [TriggerOp<'ir>],
+}
+
+/// An operator of a `\triggers` declaration, with argument positions if given.
+#[derive(Debug, Clone, Copy)]
+pub struct TriggerOp<'ir> {
+    pub span: Span,
+    pub path: Path<'ir>,
+    pub args: Option<&'ir [i64]>,
 }
 
 #[derive(Debug, Clone, Copy)]

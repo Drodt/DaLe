@@ -50,6 +50,15 @@
     }
   }
 
+  // The structure of quantified formulas for trigger selection (instantiating `gamma`).
+  \triggers {
+    \quantifiers all, exists;
+    \conjunction and;
+    \disjunction or;
+    \negation not;
+    \truth true, false;
+  }
+
   \rulesets {
     // Instantiating quantifiers; not automatic yet (the instance `t` is supplied from outside).
     // The guard is KeY's approval of instances: an instance the branch already applied is not

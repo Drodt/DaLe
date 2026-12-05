@@ -9,7 +9,8 @@
 //! * the [`Rule`]s with a [`RuleIndex`] over them, and per rule a [`RuleInfo`] (name, display
 //!   name, rulesets) for the strategy ([`rules`]);
 //! * the sequent of the file's `\problem`, if it has one ([`problem`]);
-//! * the [`TermOrder`] that the theories' `\termorder` blocks declare ([`order`]).
+//! * the [`TermOrder`] that the theories' `\termorder` blocks declare ([`order`]);
+//! * the roles of operators in trigger selection, from the `\triggers` blocks ([`triggers`]).
 //!
 //! The two crates stay independent of each other; only this crate knows both.
 //!
@@ -36,8 +37,10 @@ pub mod order;
 pub mod problem;
 pub mod rules;
 pub mod sig;
+pub mod triggers;
 
 pub use rules::RuleInfo;
+pub use triggers::TriggerDecls;
 
 /// A message about a declaration or rule, with the span it is about.
 #[derive(Clone, Debug)]
@@ -90,6 +93,8 @@ pub struct Theory {
     pub sig: Arc<Signature>,
     /// The term order the theories' `\termorder` blocks declare ([`order`]).
     pub order: Arc<TermOrder>,
+    /// The roles of operators in trigger selection ([`triggers`]).
+    pub triggers: TriggerDecls,
     /// The pool the rules were built in. Terms of problems must be built in it (or in a pool
     /// forked from it), since rules refer to its ground terms.
     pub pool: TermPool,
@@ -134,6 +139,10 @@ impl Theory {
             .map_err(|diags| {
                 LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
             })?;
+        let triggers =
+            triggers::lower_triggers(&parsed, &lowered.sig, &lowered.ops).map_err(|diags| {
+                LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
+            })?;
         let sig = Arc::new(lowered.sig);
         let mut pool = TermPool::new(sig.clone());
         let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
@@ -150,6 +159,7 @@ impl Theory {
             parsed,
             sig,
             order: Arc::new(order),
+            triggers,
             pool,
             rules,
             info,

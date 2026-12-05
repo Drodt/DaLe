@@ -120,6 +120,38 @@ ItemKind: ItemKind = {
     "\\rulesets" "{" <rs:RuleSetDecl*> "}" => ItemKind::RuleSets(rs),
     "\\costs" "{" <cs:CostItem*> "}" => ItemKind::Costs(cs),
     "\\termorder" "{" <ds:TermOrderDecl*> "}" => ItemKind::TermOrder(ds),
+    "\\triggers" "{" <ds:TriggerDecl*> "}" => ItemKind::Triggers(ds),
+}
+
+// \triggers { \conjunction and; \forbidden eq; \preferEnclosing seqGet(1); \branches ifThenElse(1, 2); }
+TriggerDecl: TriggerDecl = {
+    <start: @L> <kind:TriggerKind> <ops:Separated<TriggerOp, ",">> ";" <end: @R> => TriggerDecl {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        kind,
+        ops,
+    }
+}
+
+TriggerKind: TriggerKind = {
+    "\\quantifiers" => TriggerKind::Quantifiers,
+    "\\conjunction" => TriggerKind::Conjunction,
+    "\\disjunction" => TriggerKind::Disjunction,
+    "\\negation" => TriggerKind::Negation,
+    "\\truth" => TriggerKind::Truth,
+    "\\forbidden" => TriggerKind::Forbidden,
+    "\\preferEnclosing" => TriggerKind::PreferEnclosing,
+    "\\branches" => TriggerKind::Branches,
+    "\\opaque" => TriggerKind::Opaque,
+}
+
+// `op` or `op(1, 2)`: an operator, with argument positions where the kind takes them
+TriggerOp: TriggerOp = {
+    <start: @L> <path:Path> <args:("(" <Separated<Int, ",">> ")")?> <end: @R> => TriggerOp {
+        span: ctx.span(start, end),
+        path,
+        args,
+    }
 }
 
 // \termorder { \literal a, b < c < d; \sort bool; }

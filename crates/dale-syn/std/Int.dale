@@ -48,4 +48,10 @@
     \literal num, _0, _1, _2, _3, _4, _5, _6, _7, _8, _9, negLit, Z < neg < add < mul < div;
     \sort int;
   }
+
+  // Inequations are no triggers (KeY's `IntegerTheorySupport`, after `lt`/`gt` are normalised to
+  // `leq`/`geq`): their arguments are.
+  \triggers {
+    \forbidden leq, geq, lt, gt;
+  }
 }

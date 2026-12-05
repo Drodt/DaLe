@@ -245,6 +245,10 @@ impl<'ir> LowerCtx<'ir> {
                 self.arena
                     .alloc_from_iter(decls.iter().map(|d| self.lower_term_order_decl(d))),
             ),
+            raw::ItemKind::Triggers(decls) => ItemKind::Triggers(
+                self.arena
+                    .alloc_from_iter(decls.iter().map(|d| self.lower_trigger_decl(d))),
+            ),
             raw::ItemKind::Problem(seq) => ItemKind::Problem(self.arena.alloc(self.lower_seq(seq))),
         }
     }
@@ -739,6 +743,30 @@ impl<'ir> LowerCtx<'ir> {
             span,
             kind: d.kind,
             groups: self.arena.alloc_from_iter(groups),
+        }
+    }
+
+    fn lower_trigger_decl(&mut self, d: &raw::TriggerDecl) -> TriggerDecl<'ir> {
+        let span = self.lower_span(&d.span);
+        let ops: Vec<TriggerOp<'ir>> = d
+            .ops
+            .iter()
+            .map(|o| {
+                let last = o.path.segments.last().expect("non-empty path").id;
+                TriggerOp {
+                    span: self.lower_span(&o.span),
+                    path: self.lower_path(&o.path, last),
+                    args: o
+                        .args
+                        .as_ref()
+                        .map(|a| &*self.arena.alloc_from_iter(a.iter().copied())),
+                }
+            })
+            .collect();
+        TriggerDecl {
+            span,
+            kind: d.kind,
+            ops: self.arena.alloc_from_iter(ops),
         }
     }
 

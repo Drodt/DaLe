@@ -28,7 +28,8 @@
 //!
 //! Still to come:
 //! * TODO: the instances of `gamma` themselves: a [`CostModel::instances`] for the compiled costs,
-//!   from triggers and the terms of the goal (as KeY's trigger-based term generators do).
+//!   from triggers and the terms of the goal (as KeY's trigger-based term generators do). The
+//!   triggers are selected by [`triggers::select`]; matching them is still to come.
 //! * TODO: KeY's *approval* phase (`isApprovedApp`, checked again right before an application is
 //!   carried out, e.g. `cut_direct`'s "no better cut position" by `cutPriority`, or `beta`'s
 //!   splitting options). An approval-only veto can be written as a `guard` in the cost (as for
@@ -81,6 +82,7 @@ mod parallel;
 mod prover;
 mod quant;
 mod rebuild;
+pub mod triggers;
 
 pub use agenda::Agenda;
 pub use candidate::Candidate;

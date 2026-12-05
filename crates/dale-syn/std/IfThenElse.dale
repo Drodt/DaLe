@@ -9,6 +9,11 @@
     \rigid ifThenElse<S>(Formula, S, S) -> S;
   }
 
+  // A literal with a conditional term is read once per branch for trigger selection.
+  \triggers {
+    \branches ifThenElse(1, 2);
+  }
+
   \rulesets {
     split_cond { top }
   }

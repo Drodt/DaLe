@@ -39,6 +39,11 @@
     }
   }
 
+  // An equation is no trigger (KeY's `EqualityTheorySupport`): its arguments are.
+  \triggers {
+    \forbidden eq;
+  }
+
   \rules {
     eqClose {
       \schemaVar t: Any;
