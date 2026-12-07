@@ -46,7 +46,7 @@ use dale_logic::{TermIdx, TermPool};
 
 use crate::arith::ArithOps;
 use crate::hash::{FxMap, FxSet};
-use crate::triggers::{self, TriggerOps, TriggerSet};
+use crate::triggers::{self, Trigger, TriggerOps, TriggerSet};
 
 /// What the instantiation phase keeps between goals: one per worker, for the terms of its pool.
 /// Only a speed-up: everything in it is a function of the terms.
@@ -64,6 +64,31 @@ pub struct InstCache {
     pub(crate) polarities: std::cell::RefCell<crate::eval::Polarities>,
     /// The assumed literals of the goal last asked about, for predicting instances.
     pub(crate) assumed: std::cell::RefCell<crate::predict::Assumed>,
+    /// `(quantified formula, formula)`: the matches of the quantified formula's triggers in the
+    /// formula ([`InstCache::trigger_matches`]).
+    trigger_matches: FxMap<(TermIdx, TermIdx), TriggerMatches>,
+}
+
+/// The matches of the triggers of a quantified formula in another formula: for each trigger term
+/// that has some ([`trigger_terms`], by its index there), all its [`Binding`]s, in that order.
+type TriggerMatches = Box<[(u32, Arc<[Binding]>)]>;
+
+/// The terms of the triggers of `set`, in order: each uni-trigger's (if it binds the first
+/// variable), each element of a multi-trigger; with whether they only unify.
+pub fn trigger_terms(set: &TriggerSet) -> impl Iterator<Item = Option<(TermIdx, bool)>> + '_ {
+    let first = set.first_var();
+    set.triggers
+        .iter()
+        .flat_map(move |tr| -> Box<dyn Iterator<Item = _>> {
+            match tr {
+                Trigger::Uni(u) => Box::new(std::iter::once(
+                    (u.vars & first != 0).then_some((u.term, u.needs_unify)),
+                )),
+                Trigger::Multi { elements, .. } => {
+                    Box::new(elements.iter().map(|e| Some((e.term, e.needs_unify))))
+                }
+            }
+        })
 }
 
 impl InstCache {
@@ -75,6 +100,45 @@ impl InstCache {
         self.bindings.clear();
         self.polarities.get_mut().clear();
         self.assumed.get_mut().clear();
+        self.trigger_matches.clear();
+    }
+
+    /// Makes sure the matches of the triggers of the quantified formula `src` (whose triggers are
+    /// `set`) in `formula` are kept ([`InstCache::trigger_matches`]).
+    pub(crate) fn find_trigger_matches(
+        &mut self,
+        pool: &mut TermPool,
+        ops: &TriggerOps,
+        src: TermIdx,
+        set: &TriggerSet,
+        formula: TermIdx,
+    ) {
+        if self.trigger_matches.contains_key(&(src, formula)) {
+            return;
+        }
+        let mut out = Vec::new();
+        for (j, t) in trigger_terms(set).enumerate() {
+            if let Some((term, unify)) = t {
+                let l = self.bindings_ref(pool, ops, term, formula, unify);
+                if !l.is_empty() {
+                    out.push((j as u32, l.clone()));
+                }
+            }
+        }
+        self.trigger_matches.insert((src, formula), out.into());
+    }
+
+    /// The matches of the triggers of the quantified formula `src` in `formula`, once
+    /// [`find_trigger_matches`](Self::find_trigger_matches) found them; see [`TriggerMatches`].
+    /// Kept for the pair: they depend on nothing else.
+    pub(crate) fn trigger_matches(
+        &self,
+        src: TermIdx,
+        formula: TermIdx,
+    ) -> &[(u32, Arc<[Binding]>)] {
+        self.trigger_matches
+            .get(&(src, formula))
+            .map_or(&[], |m| &m[..])
     }
 
     /// The triggers of `formula`.

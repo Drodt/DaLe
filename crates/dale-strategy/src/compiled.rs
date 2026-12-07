@@ -214,8 +214,11 @@ impl CostModel for CompiledCosts {
         cx: &InstCtx<'_>,
         out: &mut Vec<Instance>,
     ) {
-        // TODO: cache the instances per base across goals, and reuse them on a goal where the
-        // formulas they read didn't change.
+        // The instances themselves are not kept across goals: they read every formula of the
+        // goal (the matches, the assumed literals of the predictions, the polarities of the
+        // tie-break), and every step changes the goal. The matches of the base in each formula
+        // are kept (`InstCache::trigger_matches`).
+        // TODO: cache the joined matches of multi-triggers per tuple of formulas.
         let Some(Some(spec)) = self.inst.get(cx.rule_id as usize) else {
             return;
         };
@@ -236,82 +239,69 @@ impl CostModel for CompiledCosts {
             return;
         }
         let var = set.prefix - 1;
-        // the terms, trigger by trigger, formula by formula, each with every distinct match it
-        // came from (all are predicted below and the cheapest counts, so none may be dropped)
+        // the matches, trigger by trigger, formula by formula: the cached lists of matches as
+        // they are (`Src::Cached`), and the joined matches of multi-triggers (`Src::Joined`,
+        // ranges of `joined`)
         let get = |b: &[(u32, TermIdx)], v: u32| b.iter().find(|&&(w, _)| w == v).map(|&(_, t)| t);
-        let mut terms: Vec<TermIdx> = Vec::new();
-        let mut found: FxMap<TermIdx, Vec<Binding>> = FxMap::default();
-        let mut seen: FxSet<(TermIdx, Binding)> = FxSet::default();
-        let mut add = |t: TermIdx, b: Binding| {
-            let l = found.entry(t).or_insert_with(|| {
-                terms.push(t);
-                Vec::new()
-            });
-            if seen.insert((t, b.clone())) {
-                l.push(b);
+        enum Src<'m> {
+            Cached(&'m [Binding]),
+            Joined(std::ops::Range<usize>),
+        }
+        type Match = SmallVec<[(u32, TermIdx); 4]>;
+        let mut srcs: Vec<Src> = Vec::new();
+        let mut joined: Vec<Match> = Vec::new();
+        // the matches of each trigger term (`trigger_terms`), formula by formula
+        for (_, f) in cx.seq.iter() {
+            cache.find_trigger_matches(pool, &self.trigger_ops, src, &set, f);
+        }
+        let cache = &*cache;
+        type Lists<'m> = SmallVec<[&'m [Binding]; 4]>;
+        let nterms = set
+            .triggers
+            .iter()
+            .map(|t| match t {
+                Trigger::Uni(_) => 1,
+                Trigger::Multi { elements, .. } => elements.len(),
+            })
+            .sum();
+        let mut slots: Vec<Lists> = vec![Lists::new(); nterms];
+        for (_, f) in cx.seq.iter() {
+            for (j, l) in cache.trigger_matches(src, f) {
+                slots[*j as usize].push(l);
             }
-        };
+        }
+        let mut slots = slots.into_iter();
         for tr in &set.triggers {
             match tr {
-                Trigger::Uni(u) => {
-                    if u.vars & first == 0 {
-                        continue;
-                    }
-                    for (_, f) in cx.seq.iter() {
-                        for b in cache
-                            .bindings_ref(pool, &self.trigger_ops, u.term, f, u.needs_unify)
-                            .iter()
-                        {
-                            if let Some(t) = get(b, var) {
-                                add(t, b.clone());
-                            }
-                        }
-                    }
+                Trigger::Uni(_) => {
+                    srcs.extend(
+                        slots
+                            .next()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(Src::Cached),
+                    );
                 }
                 Trigger::Multi { elements, .. } => {
-                    // TODO: join and keep the matches without copying them: borrow the cached
-                    // matches, and cache the joined matches per formula set, not per goal.
-                    // each element's matches, over all formulas
-                    let lists: Vec<Vec<Binding>> = elements
-                        .iter()
-                        .map(|e| {
-                            let mut l = Vec::new();
-                            for (_, f) in cx.seq.iter() {
-                                l.extend(
-                                    cache
-                                        .bindings_ref(
-                                            pool,
-                                            &self.trigger_ops,
-                                            e.term,
-                                            f,
-                                            e.needs_unify,
-                                        )
-                                        .iter()
-                                        .cloned(),
-                                );
-                            }
-                            l
-                        })
-                        .collect();
+                    // each element's matches, formula by formula
+                    let lists: Vec<Lists> = (&mut slots).take(elements.len()).collect();
                     // an element with the first variable offers its terms on its own
                     for (e, l) in elements.iter().zip(&lists) {
                         if e.vars & first != 0 {
-                            for b in l {
-                                if let Some(t) = get(b, var) {
-                                    add(t, b.clone());
-                                }
-                            }
+                            srcs.extend(l.iter().copied().map(Src::Cached));
                         }
                     }
                     // and the matches of all elements that agree, joined, for the prediction
-                    let mut joined: Vec<Vec<(u32, TermIdx)>> = vec![Vec::new()];
+                    let mut part: Vec<Match> = vec![Match::new()];
                     for l in &lists {
                         let mut next = Vec::new();
-                        'join: for c in &joined {
-                            for b in l {
+                        'join: for c in &part {
+                            for b in l.iter().flat_map(|l| l.iter()) {
                                 if b.iter().all(|&(v, t)| get(c, v).is_none_or(|u| u == t)) {
                                     let mut m = c.clone();
-                                    m.extend(b.iter().filter(|&&(v, _)| get(c, v).is_none()));
+                                    m.extend(
+                                        b.iter().copied().filter(|&(v, _)| get(c, v).is_none()),
+                                    );
                                     next.push(m);
                                     if next.len() >= MAX_JOINED {
                                         break 'join;
@@ -319,14 +309,48 @@ impl CostModel for CompiledCosts {
                                 }
                             }
                         }
-                        joined = next;
-                    }
-                    for mut m in joined {
-                        if let Some(t) = get(&m, var) {
-                            m.sort_unstable_by_key(|&(v, _)| v);
-                            add(t, m.into());
+                        part = next;
+                        if part.is_empty() {
+                            break;
                         }
                     }
+                    let from = joined.len();
+                    for mut m in part {
+                        if get(&m, var).is_some() {
+                            m.sort_unstable_by_key(|&(v, _)| v);
+                            joined.push(m);
+                        }
+                    }
+                    if joined.len() > from {
+                        srcs.push(Src::Joined(from..joined.len()));
+                    }
+                }
+            }
+        }
+        // the terms, in the order found, each with every match it came from (all are predicted
+        // below and the cheapest counts, so none may be dropped)
+        let mut terms: Vec<TermIdx> = Vec::new();
+        let mut found: FxMap<TermIdx, Vec<&[(u32, TermIdx)]>> = FxMap::default();
+        for s in &srcs {
+            let list: &[Binding];
+            let own: &[Match];
+            match s {
+                Src::Cached(l) => (list, own) = (l, &[]),
+                Src::Joined(r) => (list, own) = (&[], &joined[r.clone()]),
+            }
+            for b in list
+                .iter()
+                .map(|b| &b[..])
+                .chain(own.iter().map(|m| &m[..]))
+            {
+                if let Some(t) = get(b, var) {
+                    found
+                        .entry(t)
+                        .or_insert_with(|| {
+                            terms.push(t);
+                            Vec::new()
+                        })
+                        .push(b);
                 }
             }
         }
@@ -349,7 +373,7 @@ impl CostModel for CompiledCosts {
             // decides of each literal is cached instead, see `predict::Assumed`.)
             let mut extra = Cost::TOP;
             let mut tried: FxSet<SmallVec<[(u32, TermIdx); 4]>> = FxSet::default();
-            for m in &found[&t] {
+            for &m in &found[&t] {
                 let key: SmallVec<[(u32, TermIdx); 4]> =
                     m.iter().copied().filter(|&(v, _)| v < var).collect();
                 if !tried.insert(key) {
