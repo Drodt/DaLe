@@ -393,14 +393,22 @@ impl<C: CostModel> Shared<'_, C> {
                         State::Agenda(a) => State::Agenda(a.clone()),
                     }
                 };
-                kid_states.push(match st {
+                let mut st = match st {
                     State::Births(bs, o) => {
                         State::Births(child_births(&seq, &bs, &b.sequent, new, depth), o)
                     }
                     State::Agenda(a) => {
                         State::Agenda(Box::new(a.child(&env, cache, &seq, &b.sequent, new, depth)))
                     }
-                });
+                };
+                let offered = match &mut st {
+                    State::Births(_, o) => o,
+                    State::Agenda(a) => &mut a.offered,
+                };
+                if !offered.is_empty() {
+                    offered.forget(left(&seq, &b.sequent));
+                }
+                kid_states.push(st);
             }
         }
         let step = tree
@@ -444,6 +452,23 @@ fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent, hist
         got, want,
         "the agenda differs from the candidates computed from scratch"
     );
+}
+
+/// The formulas of `parent` that are not in `child`.
+fn left<'s>(
+    parent: &'s Sequent,
+    child: &'s Sequent,
+) -> impl Iterator<Item = (Side, dale_logic::TermIdx)> + 's {
+    [Side::Antecedent, Side::Succedent]
+        .into_iter()
+        .flat_map(move |side| {
+            let kid = child.semisequent(side);
+            parent
+                .semisequent(side)
+                .iter()
+                .filter(move |&&f| !kid.contains(f))
+                .map(move |&f| (side, f))
+        })
 }
 
 /// The births of a child's formulas: those the step put in are born at `depth`, the others keep

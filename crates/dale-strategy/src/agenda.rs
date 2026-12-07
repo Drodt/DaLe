@@ -77,7 +77,8 @@
 //! ([`Offered`]), and that depth is the instance's birth. An instance that is passed over thus
 //! keeps its age while it waits, as a KeY container of an instance keeps the goal time it was
 //! made at, and wins once the branch has grown by the difference in cost. A child inherits its
-//! parent's record.
+//! parent's record, without the instances whose find formula the step removed: a formula that
+//! comes back is new (as in KeY, where it is a new sequent formula), and so are its instances.
 //!
 //! [`rebuild::all_candidates`]: crate::rebuild::all_candidates
 
@@ -219,17 +220,54 @@ type Identity = (RuleId, Option<TermFind>, SmallVec<[Formula; 2]>);
 pub(crate) type OfferKey = (RuleId, FindAt, Box<[(SvId, TermIdx)]>);
 
 /// The instances offered on a branch, with the depth of the goal each was first offered on (see
-/// the module documentation).
-///
-/// TODO: an entry stays when the formula of its find leaves the sequent; drop those if branches
-/// with many instances make the record large.
+/// the module documentation), while the formulas of their find stay in the sequent: once one
+/// leaves ([`forget`](Self::forget)), the instances found at it are forgotten, and if the
+/// formula comes back, its instances are offered anew, as for any new formula.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Offered(FxMap<OfferKey, u32>);
+pub(crate) struct Offered {
+    /// By the formula of the find (the first one of a sequent find; `None` for a rule without
+    /// find).
+    by_find: FxMap<Option<Formula>, FxMap<OfferKey, u32>>,
+    /// For the other formulas of sequent finds: the formulas whose entries have finds with them.
+    also: FxMap<Formula, SmallVec<[Formula; 1]>>,
+}
 
 impl Offered {
     /// The depth at which the instance `key` was first offered, `depth` if this is the first time.
     pub(crate) fn birth(&mut self, key: OfferKey, depth: u32) -> u32 {
-        *self.0.entry(key).or_insert(depth)
+        let parts: SmallVec<[Formula; 2]> = match &key.1 {
+            FindAt::None => SmallVec::new(),
+            FindAt::Term(s, f, _) => smallvec::smallvec![(*s, *f)],
+            FindAt::Formulas(fs) => fs.iter().copied().collect(),
+        };
+        let group = self.by_find.entry(parts.first().copied()).or_default();
+        let len = group.len();
+        let birth = *group.entry(key).or_insert(depth);
+        if group.len() > len {
+            for &p in parts.iter().skip(1) {
+                let a = self.also.entry(p).or_default();
+                if !a.contains(&parts[0]) {
+                    a.push(parts[0]);
+                }
+            }
+        }
+        birth
+    }
+
+    /// Forgets the instances whose find uses one of the formulas `left`, which left the sequent.
+    pub(crate) fn forget(&mut self, left: impl IntoIterator<Item = Formula>) {
+        for f in left {
+            self.by_find.remove(&Some(f));
+            for h in self.also.remove(&f).unwrap_or_default() {
+                if let Some(group) = self.by_find.get_mut(&Some(h)) {
+                    group.retain(|k, _| !matches!(&k.1, FindAt::Formulas(fs) if fs.contains(&f)));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_find.is_empty()
     }
 }
 
