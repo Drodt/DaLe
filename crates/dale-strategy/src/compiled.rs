@@ -214,6 +214,8 @@ impl CostModel for CompiledCosts {
         cx: &InstCtx<'_>,
         out: &mut Vec<Instance>,
     ) {
+        // TODO: cache the instances per base across goals, and reuse them on a goal where the
+        // formulas they read didn't change.
         let Some(Some(spec)) = self.inst.get(cx.rule_id as usize) else {
             return;
         };
@@ -267,6 +269,8 @@ impl CostModel for CompiledCosts {
                     }
                 }
                 Trigger::Multi { elements, .. } => {
+                    // TODO: join and keep the matches without copying them: borrow the cached
+                    // matches, and cache the joined matches per formula set, not per goal.
                     // each element's matches, over all formulas
                     let lists: Vec<Vec<Binding>> = elements
                         .iter()
@@ -340,6 +344,8 @@ impl CostModel for CompiledCosts {
             // the cheapest offer of an instance, `Instantiation.record`); matches that bind the
             // same variables of the matrix to the same terms predict the same, so each such
             // restriction is evaluated once
+            // TODO: prune the predictions: stop at a closing prediction, and skip matches whose
+            // bound variables don't occur in any literal the goal can decide.
             let mut extra = Cost::TOP;
             let mut tried: FxSet<SmallVec<[(u32, TermIdx); 4]>> = FxSet::default();
             for m in &found[&t] {
