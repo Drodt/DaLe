@@ -1,0 +1,16 @@
+// From KeY: key.ui/examples/standard_key/prop_log/contraposition.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \sorts { s; }
+  \predicates {
+    p;
+    q;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> imp(imp(p, q), imp(not(q), not(p)))
+}

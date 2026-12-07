@@ -1,0 +1,28 @@
+// From KeY: key.ui/examples/standard_key/pred_log/tptp/SET/SET063p3.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    empty_set -> S;
+  }
+  \predicates {
+    isEmpty(S);
+    member(S, S);
+    subzet(S, S);
+    equal(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(and(and(and(and(and(all<S>(subzet(empty_set, var(0))), all<S>(not(member(var(0),
+     empty_set)))), all<S>(all<S>(equiv(subzet(var(1), var(0)), all<S>(imp(member(var(0),
+     var(2)), member(var(0), var(1)))))))), all<S>(all<S>(equiv(equal(var(1),
+     var(0)), and(subzet(var(1), var(0)), subzet(var(0), var(1))))))), all<S>(subzet(var(0),
+     var(0)))), all<S>(equiv(isEmpty(var(0)), all<S>(not(member(var(0),
+    var(1))))))), all<S>(imp(subzet(var(0), empty_set), equal(var(0), empty_set))))
+}

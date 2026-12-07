@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/pred_log/equalities.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \sorts { s; }
+  \functions {
+    a -> s;
+    b -> s;
+    c -> s;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use Decls::*;
+  ==> imp(and(eq(a, b), eq(c, b)), eq(a, c))
+}

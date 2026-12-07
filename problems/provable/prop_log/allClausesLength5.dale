@@ -1,0 +1,38 @@
+// From KeY: key.ui/examples/standard_key/prop_log/allClausesLength5.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \predicates {
+    a;
+    b;
+    c;
+    d;
+    e;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> not(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(or(or(or(or(a,
+     b), c), d), e), or(or(or(or(a, b), c), not(d)), e)), or(or(or(or(a,
+     b), not(c)), d), e)), or(or(or(or(a, b), not(c)), not(d)), e)), or(or(or(or(a,
+     not(b)), c), d), e)), or(or(or(or(a, not(b)), c), not(d)), e)), or(or(or(or(a,
+     not(b)), not(c)), d), e)), or(or(or(or(a, not(b)), not(c)), not(d)),
+     e)), or(or(or(or(not(a), b), c), d), e)), or(or(or(or(not(a), b), c),
+     not(d)), e)), or(or(or(or(not(a), b), not(c)), d), e)), or(or(or(or(not(a),
+     b), not(c)), not(d)), e)), or(or(or(or(not(a), not(b)), c), d), e)),
+     or(or(or(or(not(a), not(b)), c), not(d)), e)), or(or(or(or(not(a),
+     not(b)), not(c)), d), e)), or(or(or(or(not(a), not(b)), not(c)), not(d)),
+     e)), or(or(or(or(a, b), c), d), not(e))), or(or(or(or(a, b), c), not(d)),
+     not(e))), or(or(or(or(a, b), not(c)), d), not(e))), or(or(or(or(a,
+     b), not(c)), not(d)), not(e))), or(or(or(or(a, not(b)), c), d), not(e))),
+     or(or(or(or(a, not(b)), c), not(d)), not(e))), or(or(or(or(a, not(b)),
+     not(c)), d), not(e))), or(or(or(or(a, not(b)), not(c)), not(d)), not(e))),
+     or(or(or(or(not(a), b), c), d), not(e))), or(or(or(or(not(a), b), c),
+     not(d)), not(e))), or(or(or(or(not(a), b), not(c)), d), not(e))), or(or(or(or(not(a),
+     b), not(c)), not(d)), not(e))), or(or(or(or(not(a), not(b)), c), d),
+     not(e))), or(or(or(or(not(a), not(b)), c), not(d)), not(e))), or(or(or(or(not(a),
+     not(b)), not(c)), d), not(e))), or(or(or(or(not(a), not(b)), not(c)),
+    not(d)), not(e))))
+}

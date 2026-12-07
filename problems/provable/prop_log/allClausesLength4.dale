@@ -1,0 +1,25 @@
+// From KeY: key.ui/examples/standard_key/prop_log/allClausesLength4.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \predicates {
+    a;
+    b;
+    c;
+    d;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> not(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(or(or(or(a,
+     b), c), d), or(or(or(a, b), c), not(d))), or(or(or(a, b), not(c)),
+     d)), or(or(or(a, b), not(c)), not(d))), or(or(or(a, not(b)), c), d)),
+     or(or(or(a, not(b)), c), not(d))), or(or(or(a, not(b)), not(c)), d)),
+     or(or(or(a, not(b)), not(c)), not(d))), or(or(or(not(a), b), c), d)),
+     or(or(or(not(a), b), c), not(d))), or(or(or(not(a), b), not(c)), d)),
+     or(or(or(not(a), b), not(c)), not(d))), or(or(or(not(a), not(b)), c),
+     d)), or(or(or(not(a), not(b)), c), not(d))), or(or(or(not(a), not(b)),
+    not(c)), d)), or(or(or(not(a), not(b)), not(c)), not(d))))
+}

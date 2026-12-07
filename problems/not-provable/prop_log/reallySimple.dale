@@ -1,0 +1,15 @@
+// From KeY: key.ui/examples/standard_key/prop_log/reallySimple.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \sorts { s; }
+  \predicates {
+    p;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> imp(true, p)
+}

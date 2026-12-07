@@ -1,0 +1,39 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/heuristic_PUZ001p1-eq.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    agatha -> S;
+    butler -> S;
+    charles -> S;
+  }
+  \predicates {
+    lives(S);
+    hates(S, S);
+    killed(S, S);
+    richer(S, S);
+    equal(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Eq::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = free; }
+  ==> imp(and(and(and(and(and(and(and(and(and(and(and(and(exists<S>(and(lives(var(0)),
+     killed(var(0), agatha))), lives(agatha)), lives(butler)), lives(charles)),
+     all<S>(imp(lives(var(0)), or(eq(var(0), agatha), or(eq(var(0), butler),
+     eq(var(0), charles)))))), all<S>(all<S>(imp(killed(var(1), var(0)),
+     hates(var(1), var(0)))))), all<S>(all<S>(imp(killed(var(1), var(0)),
+     not(richer(var(1), var(0))))))), all<S>(imp(hates(agatha, var(0)),
+     not(hates(charles, var(0)))))), all<S>(imp(not(eq(var(0), butler)),
+     hates(agatha, var(0))))), all<S>(imp(not(richer(var(0), agatha)), hates(butler,
+     var(0))))), all<S>(imp(hates(agatha, var(0)), hates(butler, var(0))))),
+     all<S>(exists<S>(not(hates(var(1), var(0)))))), not(eq(agatha, butler))),
+    killed(agatha, agatha))
+}

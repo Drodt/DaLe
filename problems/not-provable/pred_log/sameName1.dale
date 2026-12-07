@@ -1,0 +1,23 @@
+// From KeY: key.ui/examples/standard_key/pred_log/sameName1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    a -> S;
+  }
+  \predicates {
+    p(S);
+    q(S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Eq::*;
+  \use Decls::*;
+  ==> all<S>(all<S>(and(eq(var(0), var(1)), all<S>(eq(var(1), var(0))))))
+}

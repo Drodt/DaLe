@@ -1,0 +1,11 @@
+// From KeY: key.ui/examples/standard_key/prop_log/simplest.key
+
+\theory Decls {
+  \use std::Prop::*;
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> true
+}

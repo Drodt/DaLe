@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/pred_log/tptp/SYN/SYN036p2.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \predicates {
+    big_p(S);
+    big_q(S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> equiv(equiv(equiv(equiv(equiv(exists<S>(all<S>(equiv(big_p(var(1)),
+     big_p(var(0))))), exists<S>(big_q(var(0)))), all<S>(big_p(var(0)))),
+     exists<S>(all<S>(equiv(big_q(var(1)), big_q(var(0)))))), exists<S>(big_p(var(0)))),
+    all<S>(big_q(var(0))))
+}

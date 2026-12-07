@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/pred_log/mv1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    a -> S;
+  }
+  \predicates {
+    p(S);
+    q(S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(all<S>(p(var(0))), p(a))
+}

@@ -1,0 +1,45 @@
+// From KeY: key.ui/examples/standard_key/pred_log/tptp/PUZ/PUZ031p1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \predicates {
+    wolf(S);
+    animal(S);
+    fox(S);
+    bird(S);
+    caterpillar(S);
+    snail(S);
+    grain(S);
+    plant(S);
+    eats(S, S);
+    much_smaller(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(all<S>(imp(wolf(var(0)),
+     animal(var(0)))), exists<S>(wolf(var(0)))), all<S>(imp(fox(var(0)),
+     animal(var(0))))), exists<S>(fox(var(0)))), all<S>(imp(bird(var(0)),
+     animal(var(0))))), exists<S>(bird(var(0)))), all<S>(imp(caterpillar(var(0)),
+     animal(var(0))))), exists<S>(caterpillar(var(0)))), all<S>(imp(snail(var(0)),
+     animal(var(0))))), exists<S>(snail(var(0)))), exists<S>(grain(var(0)))),
+     all<S>(imp(grain(var(0)), plant(var(0))))), all<S>(imp(animal(var(0)),
+     or(all<S>(imp(plant(var(0)), eats(var(1), var(0)))), all<S>(imp(and(and(animal(var(0)),
+     much_smaller(var(0), var(1))), exists<S>(and(plant(var(0)), eats(var(1),
+     var(0))))), eats(var(1), var(0)))))))), all<S>(all<S>(imp(and(bird(var(0)),
+     or(snail(var(1)), caterpillar(var(1)))), much_smaller(var(1), var(0)))))),
+     all<S>(all<S>(imp(and(bird(var(1)), fox(var(0))), much_smaller(var(1),
+     var(0)))))), all<S>(all<S>(imp(and(fox(var(1)), wolf(var(0))), much_smaller(var(1),
+     var(0)))))), all<S>(all<S>(imp(and(wolf(var(1)), or(fox(var(0)), grain(var(0)))),
+     not(eats(var(1), var(0))))))), all<S>(all<S>(imp(and(bird(var(1)),
+     caterpillar(var(0))), eats(var(1), var(0)))))), all<S>(all<S>(imp(and(bird(var(1)),
+     snail(var(0))), not(eats(var(1), var(0))))))), all<S>(imp(or(caterpillar(var(0)),
+     snail(var(0))), exists<S>(and(plant(var(0)), eats(var(1), var(0))))))),
+     exists<S>(exists<S>(and(and(animal(var(1)), animal(var(0))), exists<S>(and(and(grain(var(0)),
+    eats(var(1), var(0))), eats(var(2), var(1))))))))
+}

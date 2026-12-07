@@ -1,0 +1,25 @@
+// From KeY: key.ui/examples/standard_key/pred_log/tptp/SYN/SYN550p1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    a -> S;
+  }
+  \predicates {
+    p(S);
+    R(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(and(all<S>(R(var(0), var(0))), all<S>(all<S>(all<S>(imp(and(R(var(2),
+     var(1)), R(var(1), var(0))), R(var(2), var(0))))))), equiv(exists<S>(and(R(a,
+     var(0)), all<S>(imp(R(var(1), var(0)), p(var(0)))))), exists<S>(and(R(a,
+     var(0)), all<S>(imp(R(var(1), var(0)), exists<S>(and(R(var(1), var(0)),
+    all<S>(imp(R(var(1), var(0)), p(var(0))))))))))))
+}

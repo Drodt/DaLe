@@ -1,0 +1,17 @@
+// From KeY: key.ui/examples/standard_key/pred_log/quantifiers.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { s; }
+  \predicates {
+    p(s, s);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(exists<s>(all<s>(p(var(1), var(0)))), all<s>(exists<s>(p(var(0), var(1)))))
+}

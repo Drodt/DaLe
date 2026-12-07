@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/pred_log/tptp/SET/SET027p3.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \predicates {
+    member(S, S);
+    subzet(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(and(all<S>(all<S>(equiv(subzet(var(1), var(0)), all<S>(imp(member(var(0),
+     var(2)), member(var(0), var(1))))))), all<S>(subzet(var(0), var(0)))),
+     all<S>(all<S>(all<S>(imp(and(subzet(var(2), var(1)), subzet(var(1),
+    var(0))), subzet(var(2), var(0)))))))
+}

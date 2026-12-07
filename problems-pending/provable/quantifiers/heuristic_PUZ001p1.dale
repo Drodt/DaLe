@@ -1,0 +1,47 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/heuristic_PUZ001p1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \functions {
+    agatha -> S;
+    butler -> S;
+    charles -> S;
+  }
+  \predicates {
+    lives(S);
+    hates(S, S);
+    killed(S, S);
+    richer(S, S);
+    equal(S, S);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> imp(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(all<S>(equal(var(0),
+     var(0))), all<S>(all<S>(imp(equal(var(1), var(0)), equal(var(0), var(1)))))),
+     all<S>(all<S>(all<S>(imp(and(equal(var(2), var(1)), equal(var(1), var(0))),
+     equal(var(2), var(0))))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), hates(var(2), var(0))), hates(var(1), var(0))))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), hates(var(0), var(2))), hates(var(0), var(1))))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), killed(var(2), var(0))), killed(var(1), var(0))))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), killed(var(0), var(2))), killed(var(0), var(1))))))), all<S>(all<S>(imp(and(equal(var(1),
+     var(0)), lives(var(1))), lives(var(0)))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), richer(var(2), var(0))), richer(var(1), var(0))))))), all<S>(all<S>(all<S>(imp(and(equal(var(2),
+     var(1)), richer(var(0), var(2))), richer(var(0), var(1))))))), exists<S>(and(lives(var(0)),
+     killed(var(0), agatha)))), lives(agatha)), lives(butler)), lives(charles)),
+     all<S>(imp(lives(var(0)), or(equal(var(0), agatha), or(equal(var(0),
+     butler), equal(var(0), charles)))))), all<S>(all<S>(imp(killed(var(1),
+     var(0)), hates(var(1), var(0)))))), all<S>(all<S>(imp(killed(var(1),
+     var(0)), not(richer(var(1), var(0))))))), all<S>(imp(hates(agatha,
+     var(0)), not(hates(charles, var(0)))))), all<S>(imp(not(equal(var(0),
+     butler)), hates(agatha, var(0))))), all<S>(imp(not(richer(var(0), agatha)),
+     hates(butler, var(0))))), all<S>(imp(hates(agatha, var(0)), hates(butler,
+     var(0))))), all<S>(exists<S>(not(hates(var(1), var(0)))))), not(equal(agatha,
+    butler))), killed(agatha, agatha))
+}

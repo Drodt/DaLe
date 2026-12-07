@@ -1,0 +1,25 @@
+// From KeY: key.ui/examples/standard_key/pred_log/functions.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \sorts { s; }
+  \functions {
+    a -> s;
+    b -> s;
+    f(s) -> s;
+    g(s) -> s;
+  }
+  \predicates {
+    p(s, s);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Eq::*;
+  \use Decls::*;
+  ==> imp(and(all<s>(eq(f(g(var(0))), g(var(0)))), eq(g(a), b)), eq(f(b), g(a)))
+}
