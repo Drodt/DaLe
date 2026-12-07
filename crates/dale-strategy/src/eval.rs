@@ -20,7 +20,7 @@ use dale_logic::{
     Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermOrder, TermPool,
     instance_is,
 };
-use dale_syn::ir::BinOp;
+use dale_syn::ir::{BinOp, DefId};
 use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
@@ -38,6 +38,8 @@ pub(crate) enum Val {
     Bool(bool),
     Term(TermIdx),
     Op(OpDeclId),
+    /// The value of an option (`\options`), constant for a proof.
+    Opt(DefId),
     Err,
 }
 
@@ -348,7 +350,7 @@ pub(crate) fn compare(op: BinOp, a: Val, b: Val) -> Val {
     use std::cmp::Ordering;
     let ord = match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => Some(x.cmp(&y)),
-        (Val::Op(_), Val::Op(_)) | (Val::Term(_), Val::Term(_)) => {
+        (Val::Op(_), Val::Op(_)) | (Val::Term(_), Val::Term(_)) | (Val::Opt(_), Val::Opt(_)) => {
             // only equality is defined for these
             return match op {
                 BinOp::Eq => Val::Bool(a == b),

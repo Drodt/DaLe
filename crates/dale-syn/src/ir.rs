@@ -118,6 +118,31 @@ impl<'ir> Map<'ir> {
         self.get_def(def_id).expect_sort_decl()
     }
 
+    /// The value every option of the input (`\\options`) has: the one the `\\settings` of the
+    /// `\\problem` give it, else its default.
+    pub fn option_values(&self) -> FxMap<DefId, DefId> {
+        let mut out = FxMap::default();
+        for item in self.items.values() {
+            if let ItemKind::Options(decls) = item.kind {
+                for d in decls {
+                    out.entry(d.id).or_insert(d.default_value());
+                }
+            }
+        }
+        for item in self.items.values() {
+            if let ItemKind::Settings(ss) = item.kind {
+                for x in ss {
+                    if let (Res::Def(DefKind::CostOption, o), Res::Def(_, v)) =
+                        (x.option.res, x.value_res)
+                    {
+                        out.insert(o, v);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The sequent of the `\\problem`, if the input has one.
     pub fn problem(&self) -> Option<&'ir Seq<'ir>> {
         self.file.items.iter().find_map(|i| match i {
@@ -146,6 +171,10 @@ pub enum Def<'ir> {
     CostParam(CostParam<'ir>),
     /// A `let` or binder variable of a cost expression.
     CostLocal(Ident),
+    /// An option of an `\\options` block.
+    Option(OptionDecl<'ir>),
+    /// A value of an option.
+    OptionValue(OptionValue),
 }
 
 impl<'ir> Def<'ir> {
@@ -245,6 +274,10 @@ pub enum ItemKind<'ir> {
     TermOrder(&'ir [TermOrderDecl<'ir>]),
     /// `\\triggers { ... }`.
     Triggers(&'ir [TriggerDecl<'ir>]),
+    /// `\\options { ... }`.
+    Options(&'ir [OptionDecl<'ir>]),
+    /// `\\settings { ... }` of a `\\problem`.
+    Settings(&'ir [Setting<'ir>]),
     /// The sequent of a `\\problem`.
     Problem(&'ir Seq<'ir>),
 }
@@ -444,6 +477,47 @@ pub struct TermOrderDecl<'ir> {
     pub groups: &'ir [&'ir [Path<'ir>]],
 }
 
+/// An option of the strategy: `name = a | \default b | c;`.
+#[derive(Debug, Clone, Copy)]
+pub struct OptionDecl<'ir> {
+    pub id: DefId,
+    pub span: Span,
+    pub name: Ident,
+    pub values: &'ir [OptionValue],
+}
+
+impl OptionDecl<'_> {
+    /// The value marked `\default` (the first one, if the resolver reported none or several).
+    pub fn default_value(&self) -> DefId {
+        self.values
+            .iter()
+            .find(|v| v.default)
+            .unwrap_or(&self.values[0])
+            .id
+    }
+}
+
+/// A value of an [`OptionDecl`].
+#[derive(Debug, Clone, Copy)]
+pub struct OptionValue {
+    pub id: DefId,
+    pub span: Span,
+    pub name: Ident,
+    pub default: bool,
+    /// The option it belongs to.
+    pub option: DefId,
+}
+
+/// A `\settings` entry `option = value;`. `value` is resolved to a
+/// [`DefKind::CostOptionValue`] of the option (or [`Res::Err`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Setting<'ir> {
+    pub span: Span,
+    pub option: Path<'ir>,
+    pub value: Ident,
+    pub value_res: Res,
+}
+
 /// A declaration of a `\triggers` block: a role and the operators that have it.
 #[derive(Debug, Clone, Copy)]
 pub struct TriggerDecl<'ir> {
@@ -599,4 +673,8 @@ pub enum DefKind {
     CostFn,
     CostParam,
     CostLocal,
+    /// An option of an `\\options` block.
+    CostOption,
+    /// A value of an option.
+    CostOptionValue,
 }

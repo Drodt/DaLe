@@ -98,6 +98,10 @@ pub enum ItemKind {
     /// `\\triggers { ... }`: the roles of operators in the selection of triggers for quantifier
     /// instantiation.
     Triggers(Vec<TriggerDecl>),
+    /// `\\options { ... }`: options of the strategy, read by the theory's costs.
+    Options(Vec<OptionDecl>),
+    /// `\\settings { ... }` (in a `\\problem` only): the values the problem chooses for options.
+    Settings(Vec<Setting>),
     /// The sequent of a `\\problem`.
     Problem(Seq),
 }
@@ -155,6 +159,34 @@ pub struct TriggerOp {
     pub span: Span,
     pub path: Path,
     pub args: Option<Vec<i64>>,
+}
+
+/// An option of the strategy: `name = a | \\default b | c;`. Its values are names local to
+/// the option; exactly one of them is the default.
+#[derive(Debug, Clone)]
+pub struct OptionDecl {
+    pub id: NodeId,
+    pub span: Span,
+    pub name: Ident,
+    pub values: Vec<OptionValue>,
+}
+
+/// A value of an [`OptionDecl`].
+#[derive(Debug, Clone)]
+pub struct OptionValue {
+    pub id: NodeId,
+    pub span: Span,
+    pub name: Ident,
+    pub default: bool,
+}
+
+/// A `\\settings` entry: `option = value;`, the option given by a path (as `FOL::option`).
+#[derive(Debug, Clone)]
+pub struct Setting {
+    pub id: NodeId,
+    pub span: Span,
+    pub option: Path,
+    pub value: Ident,
 }
 
 /// What a `\\termorder` declaration orders.

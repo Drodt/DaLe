@@ -249,6 +249,26 @@ impl<'ir> LowerCtx<'ir> {
                 self.arena
                     .alloc_from_iter(decls.iter().map(|d| self.lower_trigger_decl(d))),
             ),
+            raw::ItemKind::Options(decls) => {
+                let decls: Vec<OptionDecl<'ir>> =
+                    decls.iter().map(|d| self.lower_option_decl(d)).collect();
+                ItemKind::Options(self.arena.alloc_from_iter(decls))
+            }
+            raw::ItemKind::Settings(ss) => {
+                let ss: Vec<Setting<'ir>> = ss
+                    .iter()
+                    .map(|x| {
+                        let last = x.option.segments.last().expect("non-empty path").id;
+                        Setting {
+                            span: self.lower_span(&x.span),
+                            option: self.lower_path(&x.option, last),
+                            value: self.lower_ident(&x.value),
+                            value_res: self.resolver.get_res(x.id).unwrap_or(Res::Err),
+                        }
+                    })
+                    .collect();
+                ItemKind::Settings(self.arena.alloc_from_iter(ss))
+            }
             raw::ItemKind::Problem(seq) => ItemKind::Problem(self.arena.alloc(self.lower_seq(seq))),
         }
     }
@@ -744,6 +764,33 @@ impl<'ir> LowerCtx<'ir> {
             kind: d.kind,
             groups: self.arena.alloc_from_iter(groups),
         }
+    }
+
+    fn lower_option_decl(&mut self, d: &raw::OptionDecl) -> OptionDecl<'ir> {
+        let id = self.resolver.def_id(d.id);
+        let values: Vec<OptionValue> = d
+            .values
+            .iter()
+            .map(|v| {
+                let value = OptionValue {
+                    id: self.resolver.def_id(v.id),
+                    span: self.lower_span(&v.span),
+                    name: self.lower_ident(&v.name),
+                    default: v.default,
+                    option: id,
+                };
+                self.defs.insert(value.id, Def::OptionValue(value));
+                value
+            })
+            .collect();
+        let decl = OptionDecl {
+            id,
+            span: self.lower_span(&d.span),
+            name: self.lower_ident(&d.name),
+            values: self.arena.alloc_from_iter(values),
+        };
+        self.defs.insert(id, Def::Option(decl));
+        decl
     }
 
     fn lower_trigger_decl(&mut self, d: &raw::TriggerDecl) -> TriggerDecl<'ir> {

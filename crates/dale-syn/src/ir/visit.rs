@@ -198,6 +198,12 @@ pub fn visit_item_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ItemKind) {
                 }
             }
         }
+        ItemKind::Options(_) => {}
+        ItemKind::Settings(ss) => {
+            for x in *ss {
+                v.visit_path(&x.option);
+            }
+        }
         ItemKind::Problem(seq) => v.visit_seq(seq),
     }
 }

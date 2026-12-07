@@ -31,7 +31,8 @@ pub ModuleItem: ModuleItem = {
 // only uses theories. It is represented as a theory (`Theory::problem`) whose last item is the
 // sequent, so that `\use` and name resolution work as in theories. At most one per input.
 pub Problem: Theory = {
-    <start: @L> "\\problem" "{" <mut items:ProblemUse*> <sstart: @L> <seq:ProblemSeq> <send: @R> "}" <end: @R> => {
+    <start: @L> "\\problem" "{" <mut items:ProblemUse*> <settings:ProblemSettings?> <sstart: @L> <seq:ProblemSeq> <send: @R> "}" <end: @R> => {
+        items.extend(settings);
         items.push(Item { id: ctx.id(), span: ctx.span(sstart, send), kind: ItemKind::Problem(seq) });
         Theory {
             id: ctx.id(),
@@ -44,6 +45,17 @@ pub Problem: Theory = {
 
 ProblemUse: Item = <start: @L> "\\use" <u:UseTree> ";" <end: @R> =>
     Item { id: ctx.id(), span: ctx.span(start, end), kind: ItemKind::Use(u) };
+
+// `\settings { quantifierSplitting = splitting; }`: values for options of the used theories
+ProblemSettings: Item = <start: @L> "\\settings" "{" <ss:Setting*> "}" <end: @R> =>
+    Item { id: ctx.id(), span: ctx.span(start, end), kind: ItemKind::Settings(ss) };
+
+Setting: Setting = <start: @L> <option:Path> "=" <value:Ident> ";" <end: @R> => Setting {
+    id: ctx.id(),
+    span: ctx.span(start, end),
+    option,
+    value,
+};
 
 ProblemSeq: Seq = <ante:Comma<ProblemTerm>> "==>" <succ:Comma<ProblemTerm>> =>
     Seq { id: ctx.id(), ante, succ };
@@ -121,6 +133,26 @@ ItemKind: ItemKind = {
     "\\costs" "{" <cs:CostItem*> "}" => ItemKind::Costs(cs),
     "\\termorder" "{" <ds:TermOrderDecl*> "}" => ItemKind::TermOrder(ds),
     "\\triggers" "{" <ds:TriggerDecl*> "}" => ItemKind::Triggers(ds),
+    "\\options" "{" <ds:OptionDecl*> "}" => ItemKind::Options(ds),
+}
+
+// \options { quantifierSplitting = none | \default nonSplitting | splitting; }
+OptionDecl: OptionDecl = {
+    <start: @L> <name:Ident> "=" <values:Separated<OptionValue, "|">> ";" <end: @R> => OptionDecl {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        name,
+        values,
+    }
+}
+
+OptionValue: OptionValue = {
+    <start: @L> <default:"\\default"?> <name:Ident> <end: @R> => OptionValue {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        name,
+        default: default.is_some(),
+    }
 }
 
 // \triggers { \conjunction and; \forbidden eq; \preferEnclosing seqGet(1); \branches ifThenElse(1, 2); }

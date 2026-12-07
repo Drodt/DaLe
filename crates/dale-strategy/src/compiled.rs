@@ -301,6 +301,8 @@ struct Compiler<'t> {
     depth: u32,
     /// The rule's `instantiate`, once compiled.
     inst: Option<InstSpec>,
+    /// The value of every option: its default or what the problem's `\settings` choose.
+    options: HashMap<DefId, DefId>,
 }
 
 /// A value that can be used in place of its expression without evaluating it twice.
@@ -351,6 +353,7 @@ impl<'t> Compiler<'t> {
             slots: 0,
             depth: 0,
             inst: None,
+            options: th.parsed.map.option_values().into_iter().collect(),
         }
     }
 
@@ -672,6 +675,12 @@ impl<'t> Compiler<'t> {
                 .th
                 .op_decl_of(id)
                 .map_or(CExpr::Lit(Val::Err), |o| CExpr::Lit(Val::Op(o))),
+            // an option is its value for this proof, so `option == value` folds to a constant
+            Res::Def(DefKind::CostOption, id) => self
+                .options
+                .get(&id)
+                .map_or(CExpr::Lit(Val::Err), |&v| CExpr::Lit(Val::Opt(v))),
+            Res::Def(DefKind::CostOptionValue, id) => CExpr::Lit(Val::Opt(id)),
             _ => CExpr::Lit(Val::Err),
         }
     }

@@ -63,6 +63,8 @@ create_visitor_traits! {
   rule_set_decl: RuleSetDecl,
   term_order_decl: TermOrderDecl,
   trigger_decl: TriggerDecl,
+  option_decl: OptionDecl,
+  setting: Setting,
   guard: Guard,
   cost_item: CostItem,
   cost_param: CostParam,
@@ -170,6 +172,16 @@ pub fn visit_item_kind<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ItemKind) {
         ItemKind::Triggers(decls) => {
             for d in decls {
                 v.visit_trigger_decl(d);
+            }
+        }
+        ItemKind::Options(decls) => {
+            for d in decls {
+                v.visit_option_decl(d);
+            }
+        }
+        ItemKind::Settings(ss) => {
+            for s in ss {
+                v.visit_setting(s);
             }
         }
         ItemKind::Problem(seq) => {
@@ -411,6 +423,21 @@ pub fn visit_trigger_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a TriggerDe
     for o in &x.ops {
         v.visit_path(&o.path);
     }
+}
+
+pub fn visit_option_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a OptionDecl) {
+    v.visit_id(&x.id);
+    v.visit_ident(&x.name);
+    for o in &x.values {
+        v.visit_id(&o.id);
+        v.visit_ident(&o.name);
+    }
+}
+
+pub fn visit_setting<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Setting) {
+    v.visit_id(&x.id);
+    v.visit_path(&x.option);
+    v.visit_ident(&x.value);
 }
 
 pub fn visit_guard<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Guard) {

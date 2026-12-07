@@ -21,6 +21,20 @@
     \rigid \subst subst<S, T>{S: 1}(S, T) -> T;
   }
 
+  // Options of the strategy (KeY's "Quantifier treatment" and "Quantifier instantiation"); a
+  // `\problem` sets them in its `\settings`.
+  \options {
+    // `none`: quantifiers are neither instantiated nor normalised; `nonSplitting`: no instance
+    // that splits the goal; `nonSplittingWithProgs`: no such instance while the goal has
+    // programs; `free`: any instance.
+    // TODO: DaLe has no programs yet, so `nonSplittingWithProgs` is `free` for now.
+    quantifierSplitting = none | nonSplitting | \default nonSplittingWithProgs | free;
+    // `best`: instances of equal cost are ordered by their connection to the sequent (KeY's
+    // `PolarityTieBreak`); `classic`: they are not.
+    // TODO: KeY's `good` (`GenPolTieBreak`, generalised polarities).
+    quantifierTriggers = \default best | classic;
+  }
+
   \costs {
     const TYPE: Cost = -6000;
     const CNF_CONVERSION: Cost = -150;
@@ -48,16 +62,26 @@
     // KeY's `InstantiationCostScalerFeature` on the predicted cost of an instance (see
     // `dale_strategy::predict`): an instance that closes the goal comes first, one that only adds
     // facts next, one that splits after those, by how much it splits; a useless one never.
-    // TODO: `top` for splitting instances when splitting is off (strategy options, step 8).
+    // A splitting instance is `top` unless `quantifierSplitting` allows splits.
     fn instance_cost(p: Int) -> Cost {
-      if p < 0 { top } else { if p == 0 { -3000 } else { if p == 1 { 0 } else { p + 200 } } }
+      if p < 0 { top } else { if p == 0 { -3000 } else { if p == 1 { 0 } else { 
+        if quantifierSplitting == nonSplitting { top } else { p + 200 } 
+      } } }
     }
 
     // KeY's tie-break among instances of equal cost (`PolarityTieBreak`, its `Best` treatment):
     // an instance in more formulas of the sequent, a constant also in more formulas where it
     // occurs at proving polarity, comes first; 0 to 15.
     fn instance_tie_break(t: Term<Any>) -> Cost {
-      15 - min(polarity_occurrences(t, not, and, or, imp, equiv), 15)
+      if quantifierTriggers == classic { 0 } else {
+        15 - min(polarity_occurrences(t, not, and, or, imp, equiv), 15)
+      }
+    }
+
+    // With `quantifierSplitting = none`, the rulesets that instantiate or normalise quantified
+    // formulas are off (KeY's `quantifierInstantiatedEnabled`).
+    fn with_quantifiers(c: Cost) -> Cost {
+      if quantifierSplitting == none { top } else { c }
     }
 
     fn pull_out_allowed() -> Bool {
@@ -86,23 +110,26 @@
       instantiate t from triggers(find) {
         instance_cost(predict_instance(find, t)) + instance_tie_break(t)
       }
-      if is_qcs(find) { DEFAULT + 10 } else { top }
+      with_quantifiers(if is_qcs(find) { DEFAULT + 10 } else { top })
     }
 
     // Skolemization: non-branching, so as cheap as the other decomposition rules.
     delta { TYPE }
 
     // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
-    elim_quantifier { PREFER - 500 }
+    elim_quantifier { with_quantifiers(PREFER - 500) }
 
-    moveQuantToLeft { PREFER - 50 }
+    // TODO: without splitting instances (`nonSplitting`), KeY moves quantifiers to the left only
+    // in formulas whose quantified parts are conjunctions or disjunctions of literals
+    // (`quantifiedPureLitConjDisj`).
+    moveQuantToLeft { with_quantifiers(PREFER - 50) }
 
     override Prop::negationNormalForm {
-      if below_binder {
+      with_quantifiers(if below_binder {
         PREFER + scale(find_depth, 10.0)
       } else {
         top 
-      }
+      })
     }
 
     // KeY's `cut_direct` with quantifiers (`FOLStrategy.setupSplitting`): below a quantifier
@@ -118,11 +145,11 @@
     }
 
     override Prop::conjNormalForm {
-      if find_in_antec || not_below_quantifier {
+      with_quantifiers(if find_in_antec || not_below_quantifier {
         CNF_CONVERSION + scale(find_depth, 20.0)
       } else {
         top
-      }
+      })
     }
 
     override Prop::cnf_expandIfThenElse {
@@ -195,15 +222,15 @@
       let splittable = all(x in super_terms(find): is_quantifier(x))
         && splittable_quantified(find_formula, all, exists, and, or)
         && ((find_in_antec && has_op(sub(find, 0), and)) || (!find_in_antec && has_op(sub(find, 0), or)));
-      if distributable || splittable { 
+      with_quantifiers(if distributable || splittable { 
         QUANTIFIER_DISTRIBUTION 
       } else {
         top
-      }
+      })
     }
 
     pullOutQuantifierAll { 
-      if !pull_out_allowed() {
+      with_quantifiers(if !pull_out_allowed() {
         top
       } else {
         if find_in_antec { 
@@ -211,13 +238,13 @@
         } else { 
           PULL_OUT_QUANTIFIER_REVERSE
         }
-      }
+      })
     }
 
     pullOutQuantifierUnifying { PULL_OUT_QUANTIFIER }
 
     pullOutQuantifierEx {
-      if !pull_out_allowed() {
+      with_quantifiers(if !pull_out_allowed() {
         top
       } else {
         if find_in_antec { 
@@ -225,7 +252,7 @@
         } else {
           PULL_OUT_QUANTIFIER
         }
-      }
+      })
     }
 
     // Evaluating a substitution that is not in a rule template (in the problem): KeY's
@@ -236,11 +263,11 @@
     }
 
     apply_equations_andOr(l: Term<Any>, r: Term<Any>) {
-      if term_smaller_than(r, l) { 
+      with_quantifiers(if term_smaller_than(r, l) { 
         CNF_CONVERSION 
       } else { 
         top 
-      }
+      })
     }
   }
 

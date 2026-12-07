@@ -624,6 +624,109 @@ mod tests {
         );
     }
 
+    /// The resolve errors of `input`, formatted.
+    fn resolve_errs(input: &str) -> Vec<String> {
+        let mut ctx = ParserCtx::new();
+        let file = match dl_theory::FileParser::new().parse(&mut ctx, input) {
+            Ok(f) => f,
+            Err(e) => panic!("{}", err_report(input, e)),
+        };
+        let ir_arena = DroplessArena::default();
+        let files = FileTable::default();
+        let cx = Ctx {
+            ir_arena: &ir_arena,
+            interner: &ctx.interner,
+            files: &files,
+        };
+        let resolver = resolve(cx, &file);
+        resolver.errors.iter().map(|e| e.format(cx)).collect()
+    }
+
+    /// A theory `P` with the options `o = a | \default b | c` and `p = \default x | y`, a ruleset
+    /// with the body `body`, and a problem with the settings `settings`.
+    fn options_src(body: &str, settings: &str) -> String {
+        format!(
+            r#"
+            \theory P {{
+              \sorts {{ \top Any; \formula Formula; }}
+              \options {{
+                o = a | \default b | c;
+                p = \default x | y;
+              }}
+              \costs {{ const K: Int = 3; }}
+              \rulesets {{ s {{ {body} }} }}
+            }}
+            \problem {{
+              \use P::*;
+              \settings {{ {settings} }}
+              ==>
+            }}
+            "#
+        )
+    }
+
+    #[test]
+    fn options_and_settings() {
+        let ok = options_src(
+            "if o == a || o != c { 1 } else { if p == y { 2 } else { 3 } }",
+            "o = c; P::p = y;",
+        );
+        assert!(resolve_errs(&ok).is_empty(), "{:?}", resolve_errs(&ok));
+        assert!(check_src(&ok).is_empty(), "{:?}", check_src(&ok));
+
+        let errs = |body: &str, settings: &str| resolve_errs(&options_src(body, settings));
+        assert_eq!(
+            vec!["x is not a value of the option o"],
+            errs("if o == x { 1 } else { 2 }", "")
+        );
+        assert_eq!(
+            vec!["q is not a value of the option p"],
+            errs("1", "p = q;")
+        );
+        assert_eq!(vec!["Option o is set twice"], errs("1", "o = a; P::o = c;"));
+        assert_eq!(vec!["K is not an option"], errs("1", "K = a;"));
+        assert_eq!(
+            vec!["Failed to resolve symbol nope in cost namespace"],
+            errs("1", "nope = a;")
+        );
+        let defaults = |decl: &str| {
+            resolve_errs(&format!(
+                r#"\theory P {{ \sorts {{ \top Any; }} \options {{ {decl} }} }}"#
+            ))
+        };
+        assert_eq!(
+            vec!["Option o needs exactly one `\\default` value, found 0"],
+            defaults("o = a | b;")
+        );
+        assert_eq!(
+            vec!["Option o needs exactly one `\\default` value, found 2"],
+            defaults("o = \\default a | \\default b;")
+        );
+        assert_eq!(
+            vec!["Already an element named a in namespace"],
+            defaults("o = \\default a | a;")
+        );
+
+        // an option is only compared with its values
+        for body in [
+            "if o == 1 { 1 } else { 2 }",
+            "o + 1",
+            "if o == p { 1 } else { 2 }",
+        ] {
+            let src = options_src(body, "");
+            if !resolve_errs(&src).is_empty() {
+                // `p` is read as a value of `o`
+                assert_eq!(vec!["p is not a value of the option o"], resolve_errs(&src));
+                continue;
+            }
+            let errs = check_src(&src);
+            assert!(
+                matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+                "{body}: {errs:?}"
+            );
+        }
+    }
+
     #[test]
     fn standard_library() {
         // A theory using every theory of the library loads all of it, ordered by its uses.

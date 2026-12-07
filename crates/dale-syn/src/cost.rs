@@ -127,6 +127,8 @@ pub enum Ty {
     Sort,
     /// A generator of terms, only allowed as the generator of a binder.
     Gen,
+    /// A strategy option or one of its values (`\\options`).
+    Option,
     /// Checked by the individual builtin.
     Any,
 }

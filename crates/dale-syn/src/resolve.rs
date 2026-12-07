@@ -1,6 +1,6 @@
 use std::{fmt::Display, ops};
 
-use dale_util::hash::FxMap;
+use dale_util::hash::{FxMap, FxSet};
 
 use dale_index::Idx;
 use dale_util::symbol::Symbol;
@@ -120,6 +120,14 @@ pub enum ResolveErr {
     ExpectedModule(Symbol, Span),
     /// The theory (named) uses itself.
     CyclicUse(Symbol, Span),
+    /// (option, number of `\\default` values): an option needs exactly one default.
+    OptionDefault(Symbol, usize, Span),
+    /// (option, value): not one of the values of the option.
+    UnknownOptionValue(Symbol, Symbol, Span),
+    /// A `\\settings` entry that does not name an option.
+    ExpectedOption(Symbol, Span),
+    /// An option set twice in `\\settings`.
+    DuplicateSetting(Symbol, Span),
 }
 
 impl ResolveErr {
@@ -148,6 +156,21 @@ impl ResolveErr {
             ResolveErr::CyclicUse(sym, _) => {
                 format!("Theory {} uses itself", cx.interner.get(*sym))
             }
+            ResolveErr::OptionDefault(sym, n, _) => format!(
+                "Option {} needs exactly one `\\default` value, found {n}",
+                cx.interner.get(*sym)
+            ),
+            ResolveErr::UnknownOptionValue(opt, val, _) => format!(
+                "{} is not a value of the option {}",
+                cx.interner.get(*val),
+                cx.interner.get(*opt)
+            ),
+            ResolveErr::ExpectedOption(sym, _) => {
+                format!("{} is not an option", cx.interner.get(*sym))
+            }
+            ResolveErr::DuplicateSetting(sym, _) => {
+                format!("Option {} is set twice", cx.interner.get(*sym))
+            }
             ResolveErr::InvalidStage(sym, _) => {
                 format!(
                     "Unknown stage {} (expected one of taclet, app, formula, sequent, history)",
@@ -166,6 +189,10 @@ impl ResolveErr {
             ResolveErr::ExpectedTheory(_, span) => span,
             ResolveErr::ExpectedModule(_, span) => span,
             ResolveErr::CyclicUse(_, span) => span,
+            ResolveErr::OptionDefault(_, _, span) => span,
+            ResolveErr::UnknownOptionValue(_, _, span) => span,
+            ResolveErr::ExpectedOption(_, span) => span,
+            ResolveErr::DuplicateSetting(_, span) => span,
         }
     }
 }
@@ -302,6 +329,8 @@ pub struct Resolver {
     next_def_id: LocalDefId,
     resolved: FxMap<NodeId, Res>,
     import_res_map: FxMap<NodeId, PerNS<Option<Res>>>,
+    /// The values of every option, with their names; see [`Resolver::option_values`].
+    option_values: FxMap<DefId, (Symbol, IndexMap<Symbol, DefId>)>,
     pub errors: Vec<ResolveErr>,
 }
 
@@ -312,6 +341,7 @@ impl Resolver {
             next_def_id: LocalDefId::new(0),
             resolved: Default::default(),
             import_res_map: Default::default(),
+            option_values: Default::default(),
             errors: Vec::new(),
         }
     }
@@ -326,6 +356,15 @@ impl Resolver {
 
     pub fn def_id(&self, id: NodeId) -> DefId {
         self.node_id_to_def_id[&id].to_def_id()
+    }
+
+    /// The value named `value` of the option `option`.
+    fn option_value(&self, option: DefId, value: Symbol) -> Option<DefId> {
+        self.option_values.get(&option)?.1.get(&value).copied()
+    }
+
+    fn option_name(&self, option: DefId) -> Symbol {
+        self.option_values[&option].0
     }
 }
 
@@ -455,6 +494,20 @@ impl<'a, 'ast> Visit<'ast> for DefCollector<'a> {
         visit_cost_item(self, x);
     }
 
+    fn visit_option_decl(&mut self, x: &'ast raw::OptionDecl) {
+        let option = self
+            .create_def(x.id, Some(x.name.node), DefKind::CostOption)
+            .to_def_id();
+        let mut values = IndexMap::default();
+        for v in &x.values {
+            let def = self.create_def(v.id, Some(v.name.node), DefKind::CostOptionValue);
+            values.entry(v.name.node).or_insert(def.to_def_id());
+        }
+        self.resolver
+            .option_values
+            .insert(option, (x.name.node, values));
+    }
+
     fn visit_cost_param(&mut self, x: &'ast raw::CostParam) {
         self.create_def(x.id, Some(x.name.node), DefKind::CostParam);
         visit_cost_param(self, x);
@@ -483,6 +536,8 @@ pub struct ScopeBuilder<'a, 'cx> {
     /// The theory being resolved.
     theory: Option<DefId>,
     active_id: Option<NodeId>,
+    /// The options set by the `\\settings` of the problem.
+    settings: FxSet<DefId>,
 }
 
 impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
@@ -496,6 +551,7 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
             modules: Modules::default(),
             theory: None,
             active_id: None,
+            settings: FxSet::default(),
         }
     }
 
@@ -544,7 +600,8 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
             | DefKind::Rule
             | DefKind::RuleSet
             | DefKind::CostConst
-            | DefKind::CostFn,
+            | DefKind::CostFn
+            | DefKind::CostOption,
             _,
         ) = res
             && let Some(theory) = self.theory
@@ -671,6 +728,28 @@ impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
         };
         self.resolver.resolved.insert(last.id, res);
         res
+    }
+
+    /// The option an expression names, if it is a path to one.
+    fn option_of(&self, e: &raw::Expr) -> Option<DefId> {
+        match (&e.kind, self.resolver.resolved.get(&e.id)) {
+            (raw::ExprKind::Path(_), Some(Res::Def(DefKind::CostOption, opt))) => Some(*opt),
+            _ => None,
+        }
+    }
+
+    /// The value `value` of the option `opt`, reporting an error if it has none of that name.
+    fn option_value_res(&mut self, opt: DefId, value: Ident) -> Res {
+        match self.resolver.option_value(opt, value.node) {
+            Some(v) => Res::Def(DefKind::CostOptionValue, v),
+            None => {
+                let name = self.resolver.option_name(opt);
+                self.resolver
+                    .errors
+                    .push(ResolveErr::UnknownOptionValue(name, value.node, value.span));
+                Res::Err
+            }
+        }
     }
 
     /// Brings the names of the theory a `\\use` leaf names into the current scopes.
@@ -938,6 +1017,55 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
         self.resolver.resolved.insert(x.id, res);
     }
 
+    fn visit_option_decl(&mut self, x: &'ast raw::OptionDecl) {
+        let def = self.resolver.def_id(x.id);
+        let defaults = x.values.iter().filter(|v| v.default).count();
+        if defaults != 1 {
+            self.resolver
+                .errors
+                .push(ResolveErr::OptionDefault(x.name.node, defaults, x.span));
+        }
+        let mut seen = FxSet::default();
+        for v in &x.values {
+            if !seen.insert(v.name.node) {
+                self.resolver
+                    .errors
+                    .push(ResolveErr::DuplicateName(v.name.node, v.name.span));
+            }
+        }
+        self.add_res(
+            Namespace::CostNS,
+            x.name,
+            Res::Def(DefKind::CostOption, def),
+        );
+    }
+
+    fn visit_setting(&mut self, x: &'ast raw::Setting) {
+        let old_ns = self.expected_ns;
+        self.expected_ns = Namespace::CostNS;
+        self.visit_path(&x.option);
+        self.expected_ns = old_ns;
+        let last = x.option.segments.last().expect("non-empty path");
+        let res = match self.resolver.resolved[&last.id] {
+            Res::Def(DefKind::CostOption, opt) => {
+                if !self.settings.insert(opt) {
+                    self.resolver
+                        .errors
+                        .push(ResolveErr::DuplicateSetting(last.ident.node, x.span));
+                }
+                self.option_value_res(opt, x.value)
+            }
+            Res::Err => Res::Err,
+            _ => {
+                self.resolver
+                    .errors
+                    .push(ResolveErr::ExpectedOption(last.ident.node, x.option.span));
+                Res::Err
+            }
+        };
+        self.resolver.resolved.insert(x.id, res);
+    }
+
     fn visit_cost_item(&mut self, x: &'ast raw::CostItem) {
         let def = self.resolver.node_id_to_def_id[&x.id].to_def_id();
         match &x.kind {
@@ -982,9 +1110,19 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
                 }
             }
             raw::ExprKind::Unary(_, e) => self.visit_expr(e),
-            raw::ExprKind::Binary(_, a, b) => {
+            raw::ExprKind::Binary(op, a, b) => {
                 self.visit_expr(a);
-                self.visit_expr(b);
+                // `option == value`: the value is a name of the option
+                if let (raw::BinOp::Eq | raw::BinOp::Ne, Some(opt), raw::ExprKind::Path(p)) =
+                    (op, self.option_of(a), &b.kind)
+                    && let [seg] = &p.segments[..]
+                {
+                    let res = self.option_value_res(opt, seg.ident);
+                    self.resolver.resolved.insert(seg.id, res);
+                    self.resolver.resolved.insert(b.id, res);
+                } else {
+                    self.visit_expr(b);
+                }
             }
             raw::ExprKind::If(c, a, b) => {
                 self.visit_expr(c);

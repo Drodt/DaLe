@@ -33,6 +33,8 @@ pub(super) enum CTy<'ir> {
     Gen,
     /// A term; `None` if the sort is not statically known (e.g. the `find` term).
     Term(Option<Sort<'ir>>),
+    /// An option (`\\options`) or one of its values; only compared with `==` and `!=`.
+    Opt(DefId),
     /// An already reported error; compatible with everything to avoid follow-up errors.
     Err,
 }
@@ -48,6 +50,7 @@ impl<'ir> CTy<'ir> {
             CTy::Sort => Ty::Sort,
             CTy::Gen => Ty::Gen,
             CTy::Term(_) => Ty::Term,
+            CTy::Opt(_) => Ty::Option,
             CTy::Err => Ty::Any,
         }
     }
@@ -66,7 +69,7 @@ impl<'ir> CTy<'ir> {
             Ty::Op => CTy::Op,
             Ty::Sort => CTy::Sort,
             Ty::Gen => CTy::Gen,
-            Ty::Any => CTy::Err,
+            Ty::Option | Ty::Any => CTy::Err,
         }
     }
 }
@@ -344,6 +347,7 @@ impl<'ir> Checker<'ir> {
                             (CTy::Err, _) | (_, CTy::Err) => true,
                             (a, b) if a.numeric() && b.numeric() => true,
                             (CTy::Bool, CTy::Bool) | (CTy::Op, CTy::Op) => true,
+                            (CTy::Opt(x), CTy::Opt(y)) => x == y,
                             _ => false,
                         };
                         if !ok {
@@ -459,6 +463,15 @@ impl<'ir> Checker<'ir> {
             }
             Res::Def(DefKind::Operator | DefKind::Fn | DefKind::Pred, _) => {
                 (CTy::Op, Stage::TACLET)
+            }
+            // fixed for a proof (by the problem's `\\settings`)
+            Res::Def(DefKind::CostOption, id) => (CTy::Opt(id), Stage::TACLET),
+            Res::Def(DefKind::CostOptionValue, id) => {
+                let ty = match self.map.get_def(id) {
+                    Def::OptionValue(v) => CTy::Opt(v.option),
+                    _ => CTy::Err,
+                };
+                (ty, Stage::TACLET)
             }
             _ => (CTy::Err, Stage::TACLET),
         }

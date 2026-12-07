@@ -558,3 +558,54 @@ fn std_gamma_breaks_ties_by_connection() {
     let (_, _, got) = run_std("all<Any>(or(q(var(0)), p0)) ==> q(c), q(d), r(d)");
     assert_eq!(got, ["d"]);
 }
+
+/// The option `quantifierSplitting` (KeY's quantifier treatment): the instance `c` (from the
+/// trigger `f(x)`) splits the goal, as neither `q(f(c))` nor `r(f(c))` is decided. The default
+/// allows that (DaLe has no programs yet), as does `free`; `nonSplitting` vetoes it, and `none`
+/// turns instantiation off.
+#[test]
+fn std_gamma_splitting_follows_the_settings() {
+    let seq = "all<Any>(or(q(f(var(0))), r(f(var(0))))) ==> q(g(f(c), c))";
+    let with = |settings: &str| run_std(&format!("\\settings {{ {settings} }} {seq}")).2;
+    assert_eq!(with(""), ["c"]);
+    assert_eq!(with("quantifierSplitting = free;"), ["c"]);
+    assert!(with("quantifierSplitting = nonSplitting;").is_empty());
+    assert!(with("std::FOL::quantifierSplitting = none;").is_empty());
+    // a unit instance is not a split
+    let (_, out, got) = run_std(&format!(
+        "\\settings {{ quantifierSplitting = nonSplitting; }} {}",
+        "all<Any>(or(q(var(0)), r(var(0)))) ==> q(c), r(c)"
+    ));
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got, ["c"]);
+}
+
+/// `quantifierSplitting = none` also turns off the normalisation of quantified formulas (KeY's
+/// `quantifierInstantiatedEnabled`): the existential formula stays in the succedent.
+#[test]
+fn std_no_quantifier_treatment_keeps_formulas() {
+    let (th, out, got) =
+        run_std("\\settings { quantifierSplitting = none; } q(c) ==> exists<Any>(q(var(0)))");
+    assert!(!out.closed);
+    assert!(got.is_empty(), "{got:?}");
+    let rules: Vec<_> = (0..out.tree.num_steps())
+        .map(|i| {
+            let app = out
+                .tree
+                .step(dale_logic::StepId::from_usize(i))
+                .application();
+            th.name(th.info[app.rule as usize].name).to_string()
+        })
+        .collect();
+    assert!(!rules.contains(&"nnf_ex2all".to_string()), "{rules:?}");
+}
+
+/// `quantifierTriggers = classic`: no tie-break, so of `c` and `d` (see
+/// `std_gamma_breaks_ties_by_connection`) the one found first comes first.
+#[test]
+fn std_gamma_classic_triggers_break_no_ties() {
+    let (_, _, got) = run_std(
+        "\\settings { quantifierTriggers = classic; } all<Any>(or(q(var(0)), p0)) ==> q(c), q(d), r(d)",
+    );
+    assert_eq!(got.first().map(String::as_str), Some("c"), "{got:?}");
+}
