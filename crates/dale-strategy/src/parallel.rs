@@ -7,7 +7,8 @@
 //! some worker waits for work; if so, and it has at least two goals, it hands over its oldest
 //! goal (the bottom of its stack: the largest piece of work it has not started). The goal's
 //! sequent and agenda only refer to terms the two pools share after a [fork](TermPool::fork),
-//! so nothing is matched again; only the receiver's match cache starts empty.
+//! so nothing is matched again. The giver also [shares](MatchCache::share) its match cache: the
+//! receiver's cache starts from it, read-only, and only matches the terms that are new to it.
 //!
 //! A worker records its steps in a *fragment*, a [`ProofTree`] rooted at the goal of its task;
 //! the goals it hands over stay open there, marked with the task they went to. When the search
@@ -20,17 +21,14 @@
 //! What can depend on timing: with a [step budget](crate::Config::max_steps) that runs out, or
 //! [`stop_on_failure`](crate::Config::stop_on_failure), which goals were worked on before the
 //! search stopped.
-//!
-//! TODO: a read-only match cache of the terms before a fork, shared by the workers (each worker
-//! now fills its own, and starts over with every task it takes).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use dale_logic::{FrozenPool, NodeId, ProofTree, Sequent, TermPool, ViewId};
 
-use crate::cache::MatchCache;
+use crate::cache::{MatchCache, SharedMatches};
 use crate::cost::CostModel;
 use crate::hash::{FxMap, FxSet};
 use crate::history::History;
@@ -47,6 +45,8 @@ struct Task {
     hist: History,
     /// The pool to work in: a fork of the pool of the worker that handed the goal over.
     pool: TermPool,
+    /// The match cache of that worker at the fork.
+    matches: Arc<SharedMatches>,
 }
 
 /// The steps a worker did for one task.
@@ -149,7 +149,8 @@ pub(crate) fn prove<C: CostModel + Sync>(
     root: Sequent,
 ) -> Outcome {
     let first = pool.fork();
-    let state = sh.root_state(&first, &mut MatchCache::default(), &root);
+    let mut cache = MatchCache::default();
+    let state = sh.root_state(&first, &mut cache, &root);
     let task = Task {
         id: 0,
         seq: root,
@@ -157,6 +158,7 @@ pub(crate) fn prove<C: CostModel + Sync>(
         state,
         hist: History::default(),
         pool: first,
+        matches: cache.share(),
     };
     let hub = Hub {
         queue: Mutex::new(Queue {
@@ -211,9 +213,10 @@ fn run<C: CostModel>(
         state,
         hist,
         mut pool,
+        matches,
     } = task;
-    // the indices of the cache may mean other terms in this pool
-    cache.forget_terms();
+    // the indices of the cache may mean other terms in this pool, those of `matches` do not
+    cache.start(matches);
     let mut tree = ProofTree::new(seq);
     let mut stack = VecDeque::from([Goal {
         node: tree.root(),
@@ -254,6 +257,7 @@ fn run<C: CostModel>(
                     state: g.state,
                     hist: g.hist,
                     pool: pool.fork(),
+                    matches: cache.share(),
                 }
             });
         }

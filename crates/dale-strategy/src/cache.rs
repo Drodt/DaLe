@@ -52,13 +52,22 @@ struct Entry {
 /// The cache belongs to one pool (and, with parallel search, to one worker): it is indexed by
 /// [`TermIdx`]. It is only a speed-up: it returns the matches that matching would find.
 ///
+/// What it found before the last [`share`](Self::share) lies in a read-only [`SharedMatches`],
+/// which the cache of a worker whose pool is a fork of this one [starts from](Self::start): the
+/// terms before a fork mean the same in both pools. Entries are looked up there first, then in
+/// the cache's own part; the matches are numbered across both, the shared ones first.
+///
 /// TODO: the cache grows with every term seen and is never pruned. TODO: once costs or
 /// conditions depend on the context of a term (polarity, the update or modality above it), that
 /// context must become part of the key; KeY's `TermTacletAppIndexCacheSet` notes that sharing
 /// entries across polarities once made its parallel prover nondeterministic.
 #[derive(Default)]
 pub(crate) struct MatchCache {
+    /// The part found before the last [`share`](Self::share) (or [`start`](Self::start)).
+    shared: Arc<SharedMatches>,
+    /// The entries filled since, of terms without an entry in `shared`.
     entries: Vec<Entry>,
+    /// The matches found since: `matches[k]` is the match `shared.matches.len() + k`.
     matches: Vec<TermMatch>,
     /// One `Bindings` per rule, reused (also by the agendas of the worker).
     scratch: Vec<Option<Bindings>>,
@@ -68,6 +77,14 @@ pub(crate) struct MatchCache {
     pub child_bufs: ChildBufs,
     /// The instantiation phase's cache.
     pub inst: InstCache,
+}
+
+/// The entries and matches of a [`MatchCache`] at a fork of its pool: read-only, and shared by
+/// the caches of the workers whose pools descend from the fork. Indexed as the cache is.
+#[derive(Clone, Default)]
+pub(crate) struct SharedMatches {
+    entries: Vec<Entry>,
+    matches: Vec<TermMatch>,
 }
 
 impl MatchCache {
@@ -85,12 +102,45 @@ impl MatchCache {
         self.scratch[r as usize] = Some(b);
     }
 
-    /// Forgets the matches of all terms, keeping the buffers: for a worker that switches to a
-    /// pool in which the same indices may denote other terms.
-    pub fn forget_terms(&mut self) {
+    /// Forgets the matches of all terms, keeping the buffers, and starts from `shared`: for a
+    /// worker that switches to a pool in which the same indices may denote other terms, a fork
+    /// of the pool `shared` was [shared](Self::share) from.
+    pub fn start(&mut self, shared: Arc<SharedMatches>) {
+        self.shared = shared;
         self.entries.clear();
         self.matches.clear();
         self.inst.forget_terms();
+    }
+
+    /// Moves what the cache found into its shared part, and returns that, for the cache of a
+    /// worker that works in a fork of the pool ([`start`](Self::start)). Copies the shared part
+    /// if another cache uses it too.
+    pub fn share(&mut self) -> Arc<SharedMatches> {
+        if !self.entries.is_empty() {
+            let sh = Arc::make_mut(&mut self.shared);
+            // the numbers of the matches stay: ours come after the shared ones
+            sh.matches.append(&mut self.matches);
+            if sh.entries.len() < self.entries.len() {
+                sh.entries.resize(self.entries.len(), Entry::default());
+            }
+            for (i, e) in self.entries.drain(..).enumerate() {
+                if e.filled {
+                    sh.entries[i] = e;
+                }
+            }
+        }
+        self.shared.clone()
+    }
+
+    /// The entry of `t`, if filled.
+    #[inline]
+    fn entry(&self, t: TermIdx) -> Option<&Entry> {
+        let i = t.index();
+        let e = match self.shared.entries.get(i) {
+            Some(e) if e.filled => e,
+            _ => self.entries.get(i)?,
+        };
+        e.filled.then_some(e)
     }
 
     /// A Bloom filter of the formulas that the keyed matches ([`TermMatch::keyed`]) at `t` or
@@ -98,7 +148,7 @@ impl MatchCache {
     /// [`req_bit`]`(f)`. Fills the entries of `t` and its subterms as needed.
     pub fn req(&mut self, pool: &TermPool, rules: &[Rule], index: &RuleIndex, t: TermIdx) -> u64 {
         self.fill(pool, rules, index, t);
-        self.entries[t.index()].req
+        self.entry(t).expect("filled").req
     }
 
     /// Like [`get`](Self::get), but the matches as a range of [`matches`](Self::matches), so that
@@ -111,43 +161,49 @@ impl MatchCache {
         t: TermIdx,
     ) -> (std::ops::Range<usize>, bool) {
         self.fill(pool, rules, index, t);
-        let e = self.entries[t.index()];
+        let e = *self.entry(t).expect("filled");
         (e.start as usize..(e.start + e.len) as usize, e.any)
     }
 
     /// The `k`-th match of all.
     pub fn matches(&self, k: usize) -> &TermMatch {
-        &self.matches[k]
+        let n = self.shared.matches.len();
+        if k < n {
+            &self.shared.matches[k]
+        } else {
+            &self.matches[k - n]
+        }
     }
 
     fn fill(&mut self, pool: &TermPool, rules: &[Rule], index: &RuleIndex, t: TermIdx) {
-        if self.entries.get(t.index()).is_some_and(|e| e.filled) {
+        if self.entry(t).is_some() {
             return;
         }
         // post-order without recursion: terms can be deep
         let mut todo = vec![(t, false)];
         while let Some((u, expanded)) = todo.pop() {
-            if self.entries.get(u.index()).is_some_and(|e| e.filled) {
+            if self.entry(u).is_some() {
                 continue;
             }
             if !expanded {
                 todo.push((u, true));
                 for &s in pool.subs_of(u) {
-                    if !self.entries.get(s.index()).is_some_and(|e| e.filled) {
+                    if self.entry(s).is_none() {
                         todo.push((s, false));
                     }
                 }
                 continue;
             }
-            let start = self.matches.len() as u32;
+            let (n, local) = (self.shared.matches.len(), self.matches.len());
             self.match_at(pool, rules, index, u);
-            let len = self.matches.len() as u32 - start;
-            let any = len > 0 || pool.subs_of(u).iter().any(|s| self.entries[s.index()].any);
+            let (start, len) = ((n + local) as u32, (self.matches.len() - local) as u32);
+            let sub = |s: &TermIdx| self.entry(*s).expect("filled before");
+            let any = len > 0 || pool.subs_of(u).iter().any(|s| sub(s).any);
             let mut req = 0;
             for s in pool.subs_of(u) {
-                req |= self.entries[s.index()].req;
+                req |= sub(s).req;
             }
-            for tm in &self.matches[start as usize..] {
+            for tm in &self.matches[local..] {
                 if tm.keyed {
                     let rule = &rules[tm.rule as usize];
                     for j in 0..rule.assumes().len() {
