@@ -106,6 +106,9 @@ pub(crate) enum B {
     /// `predict_instance(f, t)`: the predicted cost of instantiating the universal formula `f`
     /// with `t` (see the `predict` module; `sequent` stage).
     PredictInstance,
+    /// `polarity_occurrences(t, not, and, or, imp, equiv)`: how strongly `t` is connected to the
+    /// sequent (KeY's `PolarityOccurrenceTieBreak`; `sequent` stage).
+    PolarityOccurrences,
     /// The guard `no_duplicate_app` (or `eq_no_duplicate_app`) passes: the rule was not applied
     /// on the branch with the same instantiation at the same find (`history` stage).
     NotApplied,
@@ -185,7 +188,9 @@ impl CExpr {
     pub(crate) fn reads(&self) -> Reads {
         let mut r = Reads::default();
         self.walk(&mut |e| match e {
-            CExpr::Call(B::CountOccurrences | B::PredictInstance, _) => r.sequent = true,
+            CExpr::Call(B::CountOccurrences | B::PredictInstance | B::PolarityOccurrences, _) => {
+                r.sequent = true
+            }
             CExpr::Call(B::NotApplied | B::NotAppliedModPos, _) => r.history = true,
             CExpr::Fold {
                 generator: Gen::SequentFormulas | Gen::AntecFormulas | Gen::SuccFormulas,
@@ -1059,6 +1064,19 @@ impl<'a, 'c> Ev<'a, 'c> {
                 ),
                 None => Val::Err,
             },
+            B::PolarityOccurrences => match (term(0), ops(&vs[1..]).as_deref()) {
+                (Some(t), Some(&[not, and, or, imp, equiv])) => {
+                    let c = Conns {
+                        not,
+                        and,
+                        or,
+                        imp,
+                        equiv,
+                    };
+                    Val::Int(polarity_occurrences(pool, &c, self.cx.seq, t))
+                }
+                _ => Val::Err,
+            },
             B::PredictInstance => match (term(0), term(1)) {
                 (Some(f), Some(t)) => {
                     predict::predict(pool, self.roles, self.cx.seq, f, t).map_or(Val::Err, Val::Int)
@@ -1094,6 +1112,56 @@ impl<'a, 'c> Ev<'a, 'c> {
 
 /// How often `t` occurs in `f` (as `f` itself or below it). Hash-consing makes subterms shared,
 /// so a subterm is counted once per occurrence, not once per term.
+/// KeY's `PolarityOccurrenceTieBreak.polarityValue` before capping: the number of formulas of
+/// `seq` that contain `t`, plus, if `t` is a constant, the number in which it occurs at *proving
+/// polarity* (in the succedent positively, in the antecedent negatively). The polarity relative to
+/// a formula is flipped by `not` and the left side of `imp`, kept by `and`, `or` and the right side
+/// of `imp`, neutral below `equiv` and binders, and frozen inside an atom.
+///
+/// Unlike KeY, the condition of an if-then-else is not neutral and its branches do not keep the
+/// polarity: it is read as an atom (no operator is known as a conditional here).
+fn polarity_occurrences(pool: &TermPool, c: &Conns, seq: &dale_logic::Sequent, t: TermIdx) -> i64 {
+    let constant = pool.subs_of(t).is_empty();
+    let mut n = 0;
+    let mut seen: crate::hash::FxSet<(TermIdx, i8, bool)> = Default::default();
+    for (side, f) in seq.iter() {
+        let proving: i8 = if side == Side::Succedent { 1 } else { -1 };
+        let (mut any, mut goal) = (false, false);
+        seen.clear();
+        let mut todo: SmallVec<[(TermIdx, i8, bool); 16]> = SmallVec::from_slice(&[(f, 1, false)]);
+        while let Some((u, pol, frozen)) = todo.pop() {
+            if !seen.insert((u, pol, frozen)) {
+                continue;
+            }
+            if u == t {
+                any = true;
+                goal |= pol == proving;
+                if !constant || goal {
+                    break;
+                }
+                continue;
+            }
+            let op = pool[pool.op_of(u)].decl();
+            for (i, &s) in pool.subs_of(u).iter().enumerate() {
+                let next = if frozen {
+                    (s, pol, true)
+                } else if op == c.not || (op == c.imp && i == 0) {
+                    (s, -pol, false)
+                } else if op == c.and || op == c.or || op == c.imp {
+                    (s, pol, false)
+                } else if op == c.equiv || is_binder(pool, u) {
+                    (s, 0, false)
+                } else {
+                    (s, pol, true)
+                };
+                todo.push(next);
+            }
+        }
+        n += i64::from(any) + i64::from(constant && goal);
+    }
+    n
+}
+
 fn occurrences(pool: &TermPool, f: TermIdx, t: TermIdx) -> u64 {
     let mut n = 0;
     let mut todo: SmallVec<[TermIdx; 16]> = SmallVec::from_slice(&[f]);

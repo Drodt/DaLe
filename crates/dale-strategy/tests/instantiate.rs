@@ -549,3 +549,12 @@ fn std_gamma_solves_affine_indices() {
         "{got:?}"
     );
 }
+
+/// The tie-break among instances of equal predicted cost (KeY's `PolarityTieBreak`): `c` and `d`
+/// both add `p0`, but `d` occurs in two formulas to prove and `c` in one, so `d` comes first,
+/// although `c` is found first. After it, `c` is useless.
+#[test]
+fn std_gamma_breaks_ties_by_connection() {
+    let (_, _, got) = run_std("all<Any>(or(q(var(0)), p0)) ==> q(c), q(d), r(d)");
+    assert_eq!(got, ["d"]);
+}

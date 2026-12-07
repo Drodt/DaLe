@@ -29,7 +29,7 @@
 //! `cut_positions(not, and, or, imp)`.
 //!
 //! Of the `sequent` and `history` stages (step 5): `predict_instance(f, t)` (see the `predict`
-//! module), `count_occurrences(t)` (how often `t` occurs
+//! module), `polarity_occurrences(t, not, and, or, imp, equiv)` (KeY's tie-break of instances), `count_occurrences(t)` (how often `t` occurs
 //! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
 //! `succ_formulas()`, and the guards `no_duplicate_app` (veto if the rule was applied on the
 //! branch with the same instantiation at the same find), `eq_no_duplicate_app` (the same; see
@@ -895,6 +895,7 @@ impl<'t> Compiler<'t> {
             "pure_pos_d_path" => call(B::PurePosDPath, args),
             "count_occurrences" => call(B::CountOccurrences, args),
             "predict_instance" => call(B::PredictInstance, args),
+            "polarity_occurrences" => call(B::PolarityOccurrences, args),
             "allowed_cut_position" if seq_find => lit(Val::Bool(true)),
             "allowed_cut_position" => call(B::AllowedCutPosition, args),
             "contains" => call(B::Contains, args),

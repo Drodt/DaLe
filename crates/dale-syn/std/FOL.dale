@@ -53,6 +53,13 @@
       if p < 0 { top } else { if p == 0 { -3000 } else { if p == 1 { 0 } else { p + 200 } } }
     }
 
+    // KeY's tie-break among instances of equal cost (`PolarityTieBreak`, its `Best` treatment):
+    // an instance in more formulas of the sequent, a constant also in more formulas where it
+    // occurs at proving polarity, comes first; 0 to 15.
+    fn instance_tie_break(t: Term<Any>) -> Cost {
+      15 - min(polarity_occurrences(t, not, and, or, imp, equiv), 15)
+    }
+
     fn pull_out_allowed() -> Bool {
       below_quantifier() && only_below_quan_and_or() && is_qcs(sub(find, 0)) && is_qcs(sub(find, 1))
     }
@@ -76,7 +83,9 @@
     // with `t` bound, see `CostModel::instances`).
     gamma(t: Term<Any>) {
       guard no_duplicate_app;
-      instantiate t from triggers(find) { instance_cost(predict_instance(find, t)) }
+      instantiate t from triggers(find) {
+        instance_cost(predict_instance(find, t)) + instance_tie_break(t)
+      }
       if is_qcs(find) { DEFAULT + 10 } else { top }
     }
 

@@ -260,6 +260,12 @@ pub static BUILTINS: &[Builtin] = &[
     // The sequent
     b("count_occurrences", &[Term], Int, Stage::SEQUENT),
     b("predict_instance", &[Term, Term], Int, Stage::SEQUENT),
+    b(
+        "polarity_occurrences",
+        &[Term, Op, Op, Op, Op, Op],
+        Int,
+        Stage::SEQUENT,
+    ),
     // The proof history
     b("introduced_symbol_by", &[Any], Bool, Stage::HISTORY),
     b("formula_added_by_rule", &[Any], Bool, Stage::HISTORY),
