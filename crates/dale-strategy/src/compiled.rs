@@ -73,7 +73,7 @@ use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
 use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, Val};
-use crate::hash::FxMap;
+use crate::hash::{FxMap, FxSet};
 use crate::matching::{Binding, InstCache};
 use crate::triggers::{Trigger, TriggerOps};
 use smallvec::SmallVec;
@@ -234,16 +234,18 @@ impl CostModel for CompiledCosts {
             return;
         }
         let var = set.prefix - 1;
-        // the terms, trigger by trigger, formula by formula, each with the matches it came from
+        // the terms, trigger by trigger, formula by formula, each with every distinct match it
+        // came from (all are predicted below and the cheapest counts, so none may be dropped)
         let get = |b: &[(u32, TermIdx)], v: u32| b.iter().find(|&&(w, _)| w == v).map(|&(_, t)| t);
         let mut terms: Vec<TermIdx> = Vec::new();
-        let mut found: FxMap<TermIdx, SmallVec<[Binding; 2]>> = FxMap::default();
+        let mut found: FxMap<TermIdx, Vec<Binding>> = FxMap::default();
+        let mut seen: FxSet<(TermIdx, Binding)> = FxSet::default();
         let mut add = |t: TermIdx, b: Binding| {
             let l = found.entry(t).or_insert_with(|| {
                 terms.push(t);
-                SmallVec::new()
+                Vec::new()
             });
-            if l.len() < MAX_MATCHES_PER_TERM && !l.contains(&b) {
+            if seen.insert((t, b.clone())) {
                 l.push(b);
             }
         };
@@ -335,21 +337,27 @@ impl CostModel for CompiledCosts {
                 continue;
             }
             // the cheapest of the predictions with the matches the term came from (KeY keeps
-            // the cheapest offer of an instance)
-            let extra = found[&t]
-                .iter()
-                .map(|m| {
-                    eval::to_cost(
-                        Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
-                            .with_polarities(&cache.polarities)
-                            .with_assumed(&cache.assumed)
-                            .with_trigger_match(src, m)
-                            .eval(&spec.cost),
-                    )
-                    .unwrap_or(Cost::TOP)
-                })
-                .min()
+            // the cheapest offer of an instance, `Instantiation.record`); matches that bind the
+            // same variables of the matrix to the same terms predict the same, so each such
+            // restriction is evaluated once
+            let mut extra = Cost::TOP;
+            let mut tried: FxSet<SmallVec<[(u32, TermIdx); 4]>> = FxSet::default();
+            for m in &found[&t] {
+                let key: SmallVec<[(u32, TermIdx); 4]> =
+                    m.iter().copied().filter(|&(v, _)| v < var).collect();
+                if !tried.insert(key) {
+                    continue;
+                }
+                let e = eval::to_cost(
+                    Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
+                        .with_polarities(&cache.polarities)
+                        .with_assumed(&cache.assumed)
+                        .with_trigger_match(src, m)
+                        .eval(&spec.cost),
+                )
                 .unwrap_or(Cost::TOP);
+                extra = extra.min(e);
+            }
             out.push(Instance {
                 terms: vec![(spec.sv, t)],
                 cost: base + extra,
@@ -358,8 +366,6 @@ impl CostModel for CompiledCosts {
     }
 }
 
-/// The matches kept per instance term for its prediction.
-const MAX_MATCHES_PER_TERM: usize = 16;
 /// The joined matches of a multi-trigger kept per trigger.
 const MAX_JOINED: usize = 256;
 
