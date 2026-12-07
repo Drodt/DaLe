@@ -783,12 +783,22 @@ AtomExpr: Expr = {
         span: ctx.span(start, end),
         kind: ExprKind::Call(p, args)
     },
-    <start: @L> "if" <c:Expr> "{" <a:Expr> "}" "else" "{" <b:Expr> "}" <end: @R> => Expr {
+    IfExpr,
+    "(" <Expr> ")",
+}
+
+// `if c { a } else { b }`, also chained: `if c { a } else if d { b } else { e }`
+IfExpr: Expr = {
+    <start: @L> "if" <c:Expr> "{" <a:Expr> "}" "else" <b:ElseBranch> <end: @R> => Expr {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: ExprKind::If(Box::new(c), Box::new(a), Box::new(b))
     },
-    "(" <Expr> ")",
+}
+
+ElseBranch: Expr = {
+    "{" <Expr> "}",
+    IfExpr,
 }
 
 // Either a plain argument or a binder `x in generator: body` (used by sum/any/all).

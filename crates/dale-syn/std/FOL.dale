@@ -64,9 +64,11 @@
     // facts next, one that splits after those, by how much it splits; a useless one never.
     // A splitting instance is `top` unless `quantifierSplitting` allows splits.
     fn instance_cost(p: Int) -> Cost {
-      if p < 0 { top } else { if p == 0 { -3000 } else { if p == 1 { 0 } else { 
-        if quantifierSplitting == nonSplitting { top } else { p + 200 } 
-      } } }
+      if p < 0 { top }
+      else if p == 0 { -3000 }
+      else if p == 1 { 0 }
+      else if quantifierSplitting == nonSplitting { top }
+      else { p + 200 }
     }
 
     // KeY's tie-break among instances of equal cost (`PolarityTieBreak`, its `Best` treatment):
@@ -139,8 +141,10 @@
     override Prop::cut_direct {
       if find_at_top_level || !allowed_cut_position(not, and, or, imp) || !Prop::cut_allowed(find) {
         top
-      } else {
-        if !below_quantifier() || is_qcs(find_formula) { DEFAULT + 100 } else { top }
+      } else if !below_quantifier() || is_qcs(find_formula) { 
+        DEFAULT + 100 
+      } else { 
+        top
       }
     }
 
@@ -181,16 +185,12 @@
     override Prop::cnf_dist(l: Term<Formula>, r0: Term<Formula>, r1: Term<Formula>) {
       if !(is_clause_set(r0) && is_clause_set(r1)) {
         top
-      } else {
-        if is_clause(l) {
-          CNF_RESTRUCTURE - 15
-        } else {
-          if is_clause_set(l) { 
-            CNF_RESTRUCTURE 
-          } else { 
-            top 
-          } 
-        }
+      } else if is_clause(l) {
+        CNF_RESTRUCTURE - 15
+      } else if is_clause_set(l) { 
+        CNF_RESTRUCTURE 
+      } else { 
+        top 
       }
     }
 
@@ -232,12 +232,10 @@
     pullOutQuantifierAll { 
       with_quantifiers(if !pull_out_allowed() {
         top
-      } else {
-        if find_in_antec { 
-          PULL_OUT_QUANTIFIER 
-        } else { 
-          PULL_OUT_QUANTIFIER_REVERSE
-        }
+      } else if find_in_antec {
+        PULL_OUT_QUANTIFIER 
+      } else { 
+        PULL_OUT_QUANTIFIER_REVERSE
       })
     }
 
@@ -246,12 +244,10 @@
     pullOutQuantifierEx {
       with_quantifiers(if !pull_out_allowed() {
         top
+      } else if find_in_antec { 
+        PULL_OUT_QUANTIFIER_REVERSE 
       } else {
-        if find_in_antec { 
-          PULL_OUT_QUANTIFIER_REVERSE 
-        } else {
-          PULL_OUT_QUANTIFIER
-        }
+        PULL_OUT_QUANTIFIER
       })
     }
 

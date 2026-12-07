@@ -222,6 +222,17 @@ mod tests {
         );
         parse_expr("let x = find_depth; x + 1");
         parse_expr("sum(t in sub_terms(find): if is_literal(t) { 1 } else { 0 })");
+        // `else if` chains nest in the `else` branch
+        match parse_expr("if a { 1 } else if b { 2 } else if c { 3 } else { 4 }").kind {
+            ExprKind::If(_, _, e1) => match e1.kind {
+                ExprKind::If(_, _, e2) => match e2.kind {
+                    ExprKind::If(_, _, e3) => assert!(matches!(e3.kind, ExprKind::Int(4))),
+                    k => panic!("{k:?}"),
+                },
+                k => panic!("{k:?}"),
+            },
+            k => panic!("{k:?}"),
+        }
     }
 
     #[test]
