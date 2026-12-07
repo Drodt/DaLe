@@ -217,6 +217,7 @@ impl<C: CostModel> Shared<'_, C> {
     /// An instance of a [volatile](CostModel::is_volatile) rule is only taken if the rule's cost,
     /// with the instance bound, is not [`Cost::TOP`] (KeY's approval of instantiated
     /// applications).
+    #[allow(clippy::too_many_arguments)]
     fn instantiate(
         &self,
         pool: &mut TermPool,

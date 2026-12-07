@@ -418,7 +418,11 @@ fn std_gamma_two_variables() {
 #[test]
 fn std_gamma_matches_below_binders() {
     let (_, out, got) = run_std("all<Any>(q(f(var(0)))) ==> exists<Any>(and(q(f(c)), r(var(0))))");
-    assert!(got.contains(&"c".to_string()), "{} {got:?}", out.closed);
+    assert!(
+        got.iter().any(|i: &String| i == "c"),
+        "{} {got:?}",
+        out.closed
+    );
 }
 
 /// An existential formula of the succedent is instantiated after `nnf_ex2all` moved it to the
@@ -437,7 +441,10 @@ fn std_succedent_exists_goes_through_the_antecedent() {
             th.name(th.info[app.rule as usize].name).to_string()
         })
         .collect();
-    assert!(rules.contains(&"nnf_ex2all".to_string()), "{rules:?}");
+    assert!(
+        rules.iter().any(|i: &String| i == "nnf_ex2all"),
+        "{rules:?}"
+    );
 }
 
 /// With the theory's own costs, too, the instances are the same in every mode (the trigger and
@@ -491,8 +498,8 @@ fn std_gamma_drops_useless_instances() {
 #[test]
 fn std_gamma_decides_reflexive_equations() {
     let (_, _, got) = run_std("all<Any>(or(eq(var(0), c), q(var(0)))) ==> q(c), q(d)");
-    assert!(!got.contains(&"c".to_string()), "{got:?}");
-    assert!(got.contains(&"d".to_string()), "{got:?}");
+    assert!(!got.iter().any(|i: &String| i == "c"), "{got:?}");
+    assert!(got.iter().any(|i: &String| i == "d"), "{got:?}");
 }
 
 /// Integer declarations: `fi`'s argument is `\preferEnclosing`, so that a trigger `fi(x + 1)` is
@@ -534,8 +541,8 @@ fn std_gamma_decides_comparisons_from_assumptions() {
     let (_, _, got) = run_int(
         "leq(ci, Z(_3(num))), all<int>(or(lt(var(0), Z(_5(num))), qi(var(0)))) ==> qi(ci), qi(di)",
     );
-    assert!(!got.contains(&"ci".to_string()), "{got:?}");
-    assert!(got.contains(&"di".to_string()), "{got:?}");
+    assert!(!got.iter().any(|i: &String| i == "ci"), "{got:?}");
+    assert!(got.iter().any(|i: &String| i == "di"), "{got:?}");
 }
 
 /// Solving (KeY's `solveForVariable`, E6): the trigger `fi(x + 1)` meets `fi(ci)`, and `x + 1 =
@@ -597,7 +604,10 @@ fn std_no_quantifier_treatment_keeps_formulas() {
             th.name(th.info[app.rule as usize].name).to_string()
         })
         .collect();
-    assert!(!rules.contains(&"nnf_ex2all".to_string()), "{rules:?}");
+    assert!(
+        !rules.iter().any(|i: &String| i == "nnf_ex2all"),
+        "{rules:?}"
+    );
 }
 
 /// `quantifierTriggers = classic`: no tie-break, so of `c` and `d` (see
