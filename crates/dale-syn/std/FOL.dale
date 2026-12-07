@@ -428,7 +428,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(and(all<S>(b), c))
-      \varcond(\notFreeIn(c))
       \replacewith(all<S>(and(b, c)))
       \rulesets(pullOutQuantifierAll)
     }
@@ -438,7 +437,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(and(c, all<S>(b)))
-      \varcond(\notFreeIn(c))
       \replacewith(all<S>(and(c, b)))
       \rulesets(pullOutQuantifierAll)
     }
@@ -448,7 +446,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(or(all<S>(b), c))
-      \varcond(\notFreeIn(c))
       \replacewith(all<S>(or(b, c)))
       \rulesets(pullOutQuantifierAll)
     }
@@ -458,7 +455,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(or(c, all<S>(b)))
-      \varcond(\notFreeIn(c))
       \replacewith(all<S>(or(c, b)))
       \rulesets(pullOutQuantifierAll)
     }
@@ -477,7 +473,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(and(exists<S>(b), c))
-      \varcond(\notFreeIn(c))
       \replacewith(exists<S>(and(b, c)))
       \rulesets(pullOutQuantifierEx)
     }
@@ -487,7 +482,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(and(c, exists<S>(b)))
-      \varcond(\notFreeIn(c))
       \replacewith(exists<S>(and(c, b)))
       \rulesets(pullOutQuantifierEx)
     }
@@ -497,7 +491,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(or(exists<S>(b), c))
-      \varcond(\notFreeIn(c))
       \replacewith(exists<S>(or(b, c)))
       \rulesets(pullOutQuantifierEx)
     }
@@ -507,7 +500,6 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \find(or(c, exists<S>(b)))
-      \varcond(\notFreeIn(c))
       \replacewith(exists<S>(or(c, b)))
       \rulesets(pullOutQuantifierEx)
     }

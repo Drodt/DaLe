@@ -2022,6 +2022,44 @@ mod applying {
     }
 
     #[test]
+    fn pulling_out_a_quantifier_lifts_the_side_formula() {
+        // `all_pull_out0` without a condition: \find(and(\all(b), c)) \replacewith(\all(and(b, c)))
+        // below an outer quantifier, where `c` uses the outer variable:
+        // all x. (and(all y. y <= 0, x <= 3)) becomes all x. all y. and(y <= 0, x <= 3), so `c`'s
+        // variable must be lifted from v0 to v1
+        let mut f = fx();
+        let int = f.sort(f.int);
+        let mut r = rb(&mut f, "all_pull_out0");
+        let b = r.declare_sv(f.names.intern("b"), SvKind::Formula, SortReq::Any);
+        let c = r.declare_sv(f.names.intern("c"), SvKind::Formula, SortReq::Any);
+        let (bp, cp) = (r.sv(b).unwrap(), r.sv(c).unwrap());
+        let all_b = r.app(f.all, &[GenPat::Slot(0)], &[], &[bp]).unwrap();
+        let find = r.app(f.and, &[], &[], &[all_b, cp]).unwrap();
+        r.find_term(find);
+        let (bt, ct) = (r.tmpl_sv(b).unwrap(), r.tmpl_sv(c).unwrap());
+        let and_t = r.tmpl_app(f.and, &[], &[], &[bt, ct]).unwrap();
+        let all_t = r.tmpl_app(f.all, &[GenTmpl::Slot(0)], &[], &[and_t]).unwrap();
+        r.goal(GoalTemplate::new(Replace::Term(all_t)));
+        let rule = r.finish().unwrap();
+        let (zero, three, v0, v1) = (f.c(f.zero), f.c(f.three), f.var(int, 0), f.var(int, 1));
+        let inner = f.pool.mk_inferred(f.le, &[], &[v0, zero]).unwrap();
+        let inner_all = f.all(int, inner).unwrap();
+        let uses_outer = f.pool.mk_inferred(f.le, &[], &[v0, three]).unwrap();
+        let body = f.and(inner_all, uses_outer);
+        let outer = f.all(int, body).unwrap();
+        let seq = sequent(&f, &[outer], &[]);
+        let at = pos(Side::Antecedent, 0, &[0]);
+        let m = first_match(&f, &rule, &seq, &at).expect("matches");
+        let applied =
+            apply_rule(&mut f.pool, &rule, 0, &seq, Some(&at), &m, SortCheck::Enforce).unwrap();
+        let lifted = f.pool.mk_inferred(f.le, &[], &[v1, three]).unwrap();
+        let both = f.and(inner, lifted);
+        let pulled = f.all(int, both).unwrap();
+        let expect = f.all(int, pulled).unwrap();
+        assert_eq!(applied.branches[0].sequent.antecedent().as_slice(), &[expect]);
+    }
+
+    #[test]
     fn bound_and_ground_assumes_are_compared_by_index() {
         // `close`: \assumes(x ==>) \find(==> x); and `\assumes(p ==>) \find(==> x)`
         let mut f = fx();
