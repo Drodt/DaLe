@@ -24,6 +24,7 @@ use dale_syn::ir::{BinOp, DefId};
 use smallvec::SmallVec;
 
 use crate::cost::{Cost, CostCtx};
+use crate::hash::{FxMap, FxSet};
 use crate::history::FindAt;
 use crate::predict;
 use crate::quant::{self, Focus, QuantOps};
@@ -465,7 +466,7 @@ fn is_literal(pool: &TermPool, t: TermIdx, not: OpDeclId, ops: &[OpDeclId]) -> b
 }
 
 /// The propositional connectives of `count_max_d_path(not, and, or, imp, equiv)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Conns {
     not: OpDeclId,
     and: OpDeclId,
@@ -658,6 +659,8 @@ pub(crate) struct Ev<'a, 'c> {
     locals: SmallVec<[Val; 8]>,
     /// The find term and its parent (with the argument index), once walked to.
     walked: Option<Walk>,
+    /// The worker's polarities of formulas, if the caller has them (instantiation).
+    polarities: Option<&'a std::cell::RefCell<Polarities>>,
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
@@ -692,7 +695,14 @@ impl<'a, 'c> Ev<'a, 'c> {
             nfind,
             locals: SmallVec::from_elem(Val::Err, slots as usize),
             walked: None,
+            polarities: None,
         }
+    }
+
+    /// Evaluates `polarity_occurrences` with the worker's cache of formula polarities.
+    pub(crate) fn with_polarities(mut self, p: &'a std::cell::RefCell<Polarities>) -> Self {
+        self.polarities = Some(p);
+        self
     }
 
     fn pool(&self) -> &'c TermPool {
@@ -1075,7 +1085,10 @@ impl<'a, 'c> Ev<'a, 'c> {
                         imp,
                         equiv,
                     };
-                    Val::Int(polarity_occurrences(pool, &c, self.cx.seq, t))
+                    Val::Int(match self.polarities {
+                        Some(p) => p.borrow_mut().occurrences(pool, &c, self.cx.seq, t),
+                        None => polarity_occurrences(pool, &c, self.cx.seq, t),
+                    })
                 }
                 _ => Val::Err,
             },
@@ -1110,6 +1123,81 @@ impl<'a, 'c> Ev<'a, 'c> {
             _ => true,
         }))
     }
+}
+
+/// The polarities of formulas, kept by a worker (in its [`InstCache`](crate::InstCache)) for
+/// `polarity_occurrences`: a formula's subterms are walked once, when the formula is first
+/// asked about, rather than once per instance and goal. Formulas are hash-consed and a child
+/// goal keeps most of its parent's, so most goals only walk their new formulas.
+#[derive(Default)]
+pub(crate) struct Polarities {
+    /// Per formula, side and connectives: [`formula_polarities`].
+    of: FxMap<(TermIdx, Side, Conns), FxMap<TermIdx, bool>>,
+}
+
+impl Polarities {
+    /// Formulas kept before the cache is emptied (a long search sees many formulas once).
+    const MAX: usize = 1 << 16;
+
+    /// Forgets everything: the indices may denote other terms in another pool.
+    pub(crate) fn clear(&mut self) {
+        self.of.clear();
+    }
+
+    /// [`polarity_occurrences`], from the cached polarities of the formulas of `seq`.
+    fn occurrences(
+        &mut self,
+        pool: &TermPool,
+        c: &Conns,
+        seq: &dale_logic::Sequent,
+        t: TermIdx,
+    ) -> i64 {
+        if self.of.len() > Self::MAX {
+            self.of.clear();
+        }
+        let constant = pool.subs_of(t).is_empty();
+        let mut n = 0;
+        for (side, f) in seq.iter() {
+            let p = self
+                .of
+                .entry((f, side, *c))
+                .or_insert_with(|| formula_polarities(pool, c, f, side));
+            if let Some(&goal) = p.get(&t) {
+                n += 1 + i64::from(constant && goal);
+            }
+        }
+        n
+    }
+}
+
+/// The subterms of the formula `f` on `side`, each with whether it occurs at proving polarity
+/// (see [`polarity_occurrences`]).
+fn formula_polarities(pool: &TermPool, c: &Conns, f: TermIdx, side: Side) -> FxMap<TermIdx, bool> {
+    let proving: i8 = if side == Side::Succedent { 1 } else { -1 };
+    let mut out: FxMap<TermIdx, bool> = FxMap::default();
+    let mut seen: FxSet<(TermIdx, i8, bool)> = FxSet::default();
+    let mut todo: SmallVec<[(TermIdx, i8, bool); 16]> = SmallVec::from_slice(&[(f, 1, false)]);
+    while let Some((u, pol, frozen)) = todo.pop() {
+        if !seen.insert((u, pol, frozen)) {
+            continue;
+        }
+        *out.entry(u).or_default() |= pol == proving;
+        let op = pool[pool.op_of(u)].decl();
+        for (i, &s) in pool.subs_of(u).iter().enumerate() {
+            todo.push(if frozen {
+                (s, pol, true)
+            } else if op == c.not || (op == c.imp && i == 0) {
+                (s, -pol, false)
+            } else if op == c.and || op == c.or || op == c.imp {
+                (s, pol, false)
+            } else if op == c.equiv || is_binder(pool, u) {
+                (s, 0, false)
+            } else {
+                (s, pol, true)
+            });
+        }
+    }
+    out
 }
 
 /// How often `t` occurs in `f` (as `f` itself or below it). Hash-consing makes subterms shared,

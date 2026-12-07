@@ -269,7 +269,9 @@ impl CostModel for CompiledCosts {
                 continue;
             }
             let extra = eval::to_cost(
-                Ev::new(&c, &self.order, &self.trigger_ops, spec.slots).eval(&spec.cost),
+                Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
+                    .with_polarities(&cache.polarities)
+                    .eval(&spec.cost),
             )
             .unwrap_or(Cost::TOP);
             out.push(Instance {

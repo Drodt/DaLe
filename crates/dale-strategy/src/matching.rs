@@ -42,6 +42,8 @@ pub struct InstCache {
     /// `(trigger, variable, formula)`: what matching the trigger in the formula binds the variable
     /// to, in the order found, without repetitions.
     matches: FxMap<(TermIdx, u32, TermIdx), Arc<[TermIdx]>>,
+    /// The polarities of formulas, for the tie-break of instances (`polarity_occurrences`).
+    pub(crate) polarities: std::cell::RefCell<crate::eval::Polarities>,
 }
 
 impl InstCache {
@@ -50,6 +52,7 @@ impl InstCache {
     pub(crate) fn forget_terms(&mut self) {
         self.triggers.clear();
         self.matches.clear();
+        self.polarities.get_mut().clear();
     }
 
     /// The triggers of `formula`.
