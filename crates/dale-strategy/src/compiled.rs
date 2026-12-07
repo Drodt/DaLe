@@ -344,8 +344,9 @@ impl CostModel for CompiledCosts {
             // the cheapest offer of an instance, `Instantiation.record`); matches that bind the
             // same variables of the matrix to the same terms predict the same, so each such
             // restriction is evaluated once
-            // TODO: prune the predictions: stop at a closing prediction, and skip matches whose
-            // bound variables don't occur in any literal the goal can decide.
+            // (These predictions can't be pruned by skipping matches: on PUZ031p1 every match
+            // binds only variables of literals the goal can decide, and few close. What the goal
+            // decides of each literal is cached instead, see `predict::Assumed`.)
             let mut extra = Cost::TOP;
             let mut tried: FxSet<SmallVec<[(u32, TermIdx); 4]>> = FxSet::default();
             for m in &found[&t] {

@@ -37,8 +37,14 @@
 //! literal of the matrix is only compared with the assumed literals that can be equal to it and
 //! with the comparisons, rather than with all of them. The prediction is the same: the first
 //! assumed literal (in the order of the goal) that decides a literal decides it either way.
+//!
+//! The worker also keeps, for the goal, what the goal decides of each literal of a matrix by the
+//! terms its variables are read as: the many matches and instances predicted on a goal decide
+//! the same literals with the same terms again and again (95% of the decisions on PUZ031p1). And
+//! it keeps each formula's matrix as clauses of literals, for any goal.
 
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use dale_logic::{Sequent, Side, TermIdx, TermPool};
 use smallvec::SmallVec;
@@ -85,7 +91,16 @@ pub(crate) struct Assumed {
     comparisons: Vec<u32>,
     /// [`ground_hash`] of the terms hashed so far.
     hashes: FxMap<TermIdx, u64>,
+    /// What the goal decides of a literal of a matrix ([`decide_by_goal`]), by the literal and
+    /// the terms its variables of the prefix are read as.
+    decided: FxMap<DecisionKey, Option<bool>>,
+    /// The matrices of the formulas predicted so far (of any goal).
+    matrices: FxMap<TermIdx, Rc<Matrix>>,
 }
+
+/// A literal of a matrix (its atom and negation) and the terms its variables of the prefix are
+/// read as, in the order of their de Bruijn indices (`None`: not bound).
+type DecisionKey = (TermIdx, bool, SmallVec<[Option<TermIdx>; 4]>);
 
 impl Assumed {
     /// Forgets everything: the indices may denote other terms in another pool.
@@ -106,6 +121,7 @@ impl Assumed {
             self.hashes.clear();
         }
         self.goal = Some(seq.clone());
+        self.decided.clear();
         self.lits.clear();
         self.by_hash.clear();
         self.comparisons.clear();
@@ -210,30 +226,28 @@ fn predict_with(
     if !ops.has(pool, formula, UNIVERSAL) {
         return None;
     }
-    let mut prefix = 0u32;
-    let mut matrix = formula;
-    while ops.has(pool, matrix, UNIVERSAL | EXISTENTIAL) && pool[pool.op_of(matrix)].binds(0) {
-        prefix += 1;
-        matrix = pool.subs_of(matrix)[0];
-    }
-    let var = prefix - 1;
+    let m = match a.matrices.get(&formula) {
+        Some(m) => m.clone(),
+        None => {
+            let m = Rc::new(Matrix::of(pool, ops, formula));
+            a.matrices.insert(formula, m.clone());
+            m
+        }
+    };
+    let var = m.var;
     let mut binds: SmallVec<[(u32, TermIdx); 4]> = SmallVec::from_slice(&[(var, t)]);
     binds.extend(more.iter().copied().filter(|&(v, _)| v < var));
     let sub = Sub { binds };
     // the units the clauses refine to, assumed after the goal's literals
     let mut units: Vec<Lit> = Vec::new();
-    let mut clauses = Vec::new();
-    triggers::flatten(pool, ops, matrix, CONJUNCTION, &mut clauses);
     let mut cost: i64 = 1;
     let (mut open, mut has_units) = (false, false);
-    let mut disjuncts = Vec::new();
-    'clauses: for c in clauses {
-        disjuncts.clear();
-        triggers::flatten(pool, ops, c, DISJUNCTION, &mut disjuncts);
-        let mut left: Vec<Lit> = Vec::new();
-        for &d in &disjuncts {
-            let l = strip(pool, ops, d, true);
-            match decide(pool, ops, &sub, l, a, &units) {
+    let mut left: Vec<Lit> = Vec::new();
+    'clauses: for c in &m.clauses {
+        left.clear();
+        for (l, vars) in c {
+            let l = *l;
+            match decide(pool, ops, &sub, l, vars, a, &units) {
                 Some(true) => continue 'clauses,
                 Some(false) => {}
                 None => {
@@ -258,6 +272,57 @@ fn predict_with(
     Some(if !open && !has_units { -1 } else { cost })
 }
 
+/// The matrix of a universal formula as a prediction reads it: its clauses of literals, each
+/// with the variables of the prefix in it.
+struct Matrix {
+    /// The variable instantiated: the outermost of the prefix (in the context of the matrix).
+    var: u32,
+    clauses: Vec<Vec<(Lit, SmallVec<[u32; 4]>)>>,
+}
+
+impl Matrix {
+    fn of(pool: &TermPool, ops: &TriggerOps, formula: TermIdx) -> Matrix {
+        let mut prefix = 0u32;
+        let mut matrix = formula;
+        while ops.has(pool, matrix, UNIVERSAL | EXISTENTIAL) && pool[pool.op_of(matrix)].binds(0) {
+            prefix += 1;
+            matrix = pool.subs_of(matrix)[0];
+        }
+        let prefix_mask = if prefix >= 64 {
+            u64::MAX
+        } else {
+            (1 << prefix) - 1
+        };
+        let mut clauses = Vec::new();
+        triggers::flatten(pool, ops, matrix, CONJUNCTION, &mut clauses);
+        let mut disjuncts = Vec::new();
+        let clauses = clauses
+            .into_iter()
+            .map(|c| {
+                disjuncts.clear();
+                triggers::flatten(pool, ops, c, DISJUNCTION, &mut disjuncts);
+                disjuncts
+                    .iter()
+                    .map(|&d| {
+                        let l = strip(pool, ops, d, true);
+                        let mut vars = SmallVec::new();
+                        let mut mask = pool[l.atom].free_mask() & prefix_mask;
+                        while mask != 0 {
+                            vars.push(mask.trailing_zeros());
+                            mask &= mask - 1;
+                        }
+                        (l, vars)
+                    })
+                    .collect()
+            })
+            .collect();
+        Matrix {
+            var: prefix - 1,
+            clauses,
+        }
+    }
+}
+
 /// `t` without its negations.
 fn strip(pool: &TermPool, ops: &TriggerOps, mut t: TermIdx, pat: bool) -> Lit {
     let mut neg = false;
@@ -269,12 +334,14 @@ fn strip(pool: &TermPool, ops: &TriggerOps, mut t: TermIdx, pat: bool) -> Lit {
 }
 
 /// `Some(true)` if `l` is proved, `Some(false)` if it is refuted, `None` if undecided: by itself,
-/// or by the first literal of the goal (`a`), then of `units`, that decides it.
+/// or by the first literal of the goal (`a`), then of `units`, that decides it. What the goal
+/// decides is kept in `a` for the terms `sub` binds the variables of `l` to (see [`Assumed`]).
 fn decide(
     pool: &TermPool,
     ops: &TriggerOps,
     sub: &Sub,
     l: Lit,
+    vars: &[u32],
     a: &mut Assumed,
     units: &[Lit],
 ) -> Option<bool> {
@@ -284,15 +351,30 @@ fn decide(
     if ops.has(pool, l.atom, FALSITY) {
         return Some(l.neg);
     }
-    let leaf = |(a, pat): Atom| {
-        if !pat || pool[a].loose() == 0 {
-            return None;
+    // the terms the variables of the prefix in `l` are read as (`None`: not bound)
+    let key: DecisionKey = (l.atom, l.neg, vars.iter().map(|&v| sub.get(v)).collect());
+    let by_goal = match a.decided.get(&key) {
+        Some(&d) => d,
+        None => {
+            let d = decide_by_goal(pool, ops, sub, l, a);
+            a.decided.insert(key, d);
+            d
         }
-        let k = pool[pool.op_of(a)].var_index()?;
-        sub.get(u32::try_from(k).ok()?).map(|x| (x, false))
     };
-    let eq = |x: Atom, y: Atom| same(pool, sub, x, y, 0);
+    by_goal.or_else(|| units.iter().find_map(|m| decide_by(pool, ops, sub, l, m)))
+}
+
+/// [`decide`] by `l` itself and by the goal's literals only.
+fn decide_by_goal(
+    pool: &TermPool,
+    ops: &TriggerOps,
+    sub: &Sub,
+    l: Lit,
+    a: &mut Assumed,
+) -> Option<bool> {
     let arith = &ops.arith;
+    let leaf = |(a, pat): Atom| leaf(pool, sub, (a, pat));
+    let eq = |x: Atom, y: Atom| same(pool, sub, x, y, 0);
     if ops.has(pool, l.atom, EQUALITY) {
         let s = pool.subs_of(l.atom);
         if same(pool, sub, (s[0], l.pat), (s[1], l.pat), 0) {
@@ -309,20 +391,6 @@ fn decide(
     if let Some(b) = arith.decide(pool, (l.atom, l.pat), l.neg, &leaf, &eq) {
         return Some(b);
     }
-    let by = |m: &Lit| -> Option<bool> {
-        if same(pool, sub, (l.atom, l.pat), (m.atom, m.pat), 0) {
-            return Some(m.neg == l.neg);
-        }
-        arith.decide_from(
-            pool,
-            (l.atom, l.pat),
-            l.neg,
-            (m.atom, m.pat),
-            m.neg,
-            &leaf,
-            &eq,
-        )
-    };
     // the goal's literals that can decide `l`, in order: those whose atom may be the same, and
     // the comparisons
     let same_hash = if l.pat {
@@ -354,11 +422,36 @@ fn decide(
                 y
             }
         };
-        if let Some(b) = by(&a.lits[next as usize]) {
+        if let Some(b) = decide_by(pool, ops, sub, l, &a.lits[next as usize]) {
             return Some(b);
         }
     }
-    units.iter().find_map(by)
+    None
+}
+
+/// Whether the literal `m` proves (`Some(true)`) or refutes `l`.
+fn decide_by(pool: &TermPool, ops: &TriggerOps, sub: &Sub, l: Lit, m: &Lit) -> Option<bool> {
+    if same(pool, sub, (l.atom, l.pat), (m.atom, m.pat), 0) {
+        return Some(m.neg == l.neg);
+    }
+    ops.arith.decide_from(
+        pool,
+        (l.atom, l.pat),
+        l.neg,
+        (m.atom, m.pat),
+        m.neg,
+        &|x: Atom| leaf(pool, sub, x),
+        &|x: Atom, y: Atom| same(pool, sub, x, y, 0),
+    )
+}
+
+/// A variable of the matrix as the term [`Sub`] reads it as, for the `arith` module.
+fn leaf(pool: &TermPool, sub: &Sub, (a, pat): Atom) -> Option<(TermIdx, bool)> {
+    if !pat || pool[a].loose() == 0 {
+        return None;
+    }
+    let k = pool[pool.op_of(a)].var_index()?;
+    sub.get(u32::try_from(k).ok()?).map(|x| (x, false))
 }
 
 fn same_lit(pool: &TermPool, sub: &Sub, a: Lit, b: Lit) -> bool {
