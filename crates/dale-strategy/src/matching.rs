@@ -10,6 +10,14 @@
 //! The candidates are the closed subterms of the goal's formulas, the formulas themselves and
 //! subterms below binders included, so that a trigger `q(x)` matches the atom `q(c)`.
 //!
+//! The subterms that are not closed, those with variables bound by a quantifier of their formula,
+//! are matched *two-sidedly* (KeY's `TwoSidedMatching`): their variables are bound too, to closed
+//! terms of the trigger. The trigger `p(sk2, y)` of `\forall y. p(sk2, y)` thus finds `y := sk1`
+//! in `\forall x. not p(x, sk1)` (with `x := sk2`), an instance no closed term of the goal
+//! suggests. The two terms are unified, so variables of both sides may be bound to each other
+//! (`m(x, x)` and `m(y, sk)` give `x := sk`), but only a closed binding of the variable to
+//! instantiate counts (KeY keeps only ground substitutions too).
+//!
 //! [`InstCache`] keeps, per worker, the triggers of each quantified formula and, for each trigger
 //! and formula, the terms matching yields: both depend on the terms alone, so they are computed
 //! once however many goals the formulas occur in.
@@ -131,6 +139,11 @@ pub fn matches_in(
             {
                 out.push(b);
             }
+        } else if pool.op_of(t) == pool.op_of(trigger)
+            && let Some(b) = match_two_sided(pool, trigger, t, var)
+            && found.insert(b)
+        {
+            out.push(b);
         }
         let subs: Vec<TermIdx> = pool.subs_of(t).iter().rev().copied().collect();
         stack.extend(subs);
@@ -192,6 +205,100 @@ fn match_at(
         }
     }
     nested && solve(pool, arith, pat, t, depth, binding)
+}
+
+/// The two sides of a two-sided match: the trigger and the term of the other formula.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side2 {
+    Trigger,
+    Other,
+}
+
+/// A term of one side, at `depth` binders below that side's context.
+type Side2Term = (Side2, TermIdx, u32);
+
+/// Unifies the trigger `pat` with `t`, a term of another formula whose loose variables are that
+/// formula's: the two-sided match of the module documentation. Returns the closed term the
+/// trigger variable `var` is bound to, if the terms unify and it is bound to one.
+fn match_two_sided(pool: &TermPool, pat: TermIdx, t: TermIdx, var: u32) -> Option<TermIdx> {
+    let mut subst: Vec<((Side2, u32), Side2Term)> = Vec::new();
+    if !unify(
+        pool,
+        (Side2::Trigger, pat, 0),
+        (Side2::Other, t, 0),
+        &mut subst,
+    ) {
+        return None;
+    }
+    // the binding of `var`, followed through variables bound to variables
+    let (_, b) = subst.iter().find(|(k, _)| *k == (Side2::Trigger, var))?;
+    let x = deref(pool, *b, &subst);
+    pool[x.1].is_closed().then_some(x.1)
+}
+
+/// The variable of its side that `x` is, if it is one.
+fn side_var(pool: &TermPool, (side, t, depth): Side2Term) -> Option<(Side2, u32)> {
+    let k = pool[pool.op_of(t)].var_index()?;
+    (k >= depth as u64).then(|| (side, (k - depth as u64) as u32))
+}
+
+/// `x` with its variable replaced by what it is bound to, as long as it is a bound variable.
+fn deref(pool: &TermPool, mut x: Side2Term, subst: &[((Side2, u32), Side2Term)]) -> Side2Term {
+    for _ in 0..=subst.len() {
+        match side_var(pool, x).and_then(|v| subst.iter().find(|(k, _)| *k == v)) {
+            Some(&(_, b)) => x = b,
+            None => break,
+        }
+    }
+    x
+}
+
+/// Syntactic unification of two terms of the two sides. A variable is only bound to a term that
+/// stands on its own: closed, or at the top of its side (no binder of its side above it).
+fn unify(
+    pool: &TermPool,
+    a: Side2Term,
+    b: Side2Term,
+    subst: &mut Vec<((Side2, u32), Side2Term)>,
+) -> bool {
+    let (a, b) = (deref(pool, a, subst), deref(pool, b, subst));
+    let free = |x: Side2Term| pool[x.1].loose() > x.2;
+    if !free(a) && !free(b) {
+        // neither has variables of its side
+        return a.1 == b.1;
+    }
+    let movable = |x: Side2Term| x.2 == 0 || pool[x.1].is_closed();
+    match (side_var(pool, a), side_var(pool, b)) {
+        (Some(v), Some(w)) if v == w => return true,
+        (Some(v), _) => {
+            if !movable(b) {
+                return false;
+            }
+            subst.push((v, b));
+            return true;
+        }
+        (None, Some(w)) => {
+            if !movable(a) {
+                return false;
+            }
+            subst.push((w, a));
+            return true;
+        }
+        (None, None) => {}
+    }
+    let op = pool.op_of(a.1);
+    if op != pool.op_of(b.1) {
+        return false;
+    }
+    let mark = subst.len();
+    for (i, (&x, &y)) in pool.subs_of(a.1).iter().zip(pool.subs_of(b.1)).enumerate() {
+        let inner = u32::from(pool[op].binds(i));
+        if !unify(pool, (a.0, x, a.2 + inner), (b.0, y, b.2 + inner), subst) {
+            subst.truncate(mark);
+            return false;
+        }
+    }
+    true
 }
 
 /// Solves the arithmetic pattern `pat` against `t` for its one unbound variable, if `t` is a

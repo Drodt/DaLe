@@ -378,6 +378,37 @@ fn run_std(seq: &str) -> (Theory, Outcome, Vec<String>) {
     (th, out, got)
 }
 
+/// Two-sided matching: the trigger `q(g(c, y))` matches no closed term, but unifies with
+/// `q(g(x, d))` of the other quantified formula, which gives `y := d` (KeY's
+/// `TwoSidedMatching`; the shape of `pred_log/quantifiers.key`).
+#[test]
+fn std_gamma_two_sided() {
+    let (_, out, got) = run_std("all<Any>(q(g(c, var(0)))), all<Any>(not(q(g(var(0), d)))) ==>");
+    assert!(out.closed, "{got:?}");
+    assert!(got.iter().any(|t| t == "d" || t == "c"), "{got:?}");
+}
+
+/// Two-sided matching unifies: `q(g(x, x))` and `q(g(y, c))` give `x := c` (the shape of TPTP
+/// `SET043p1`).
+#[test]
+fn std_gamma_two_sided_unifies() {
+    let (_, out, got) = run_std(
+        "all<Any>(or(q(g(var(0), c)), q(g(var(0), var(0))))), \
+         all<Any>(or(not(q(g(var(0), c))), not(q(g(var(0), var(0)))))) ==>",
+    );
+    assert!(out.closed, "{got:?}");
+    assert!(got.iter().all(|t| t == "c"), "{got:?}");
+}
+
+/// Only closed instances: `q(y)` against `q(f(x))` binds `y` to a term with the other formula's
+/// variable, which is no instance.
+#[test]
+fn std_gamma_two_sided_closed_only() {
+    let (_, out, got) = run_std("all<Any>(q(f(var(0)))), all<Any>(not(q(var(0)))) ==>");
+    assert!(!out.closed);
+    assert!(got.is_empty(), "{got:?}");
+}
+
 #[test]
 fn std_gamma_is_automatic() {
     let th = load("==> p0");
