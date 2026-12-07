@@ -2038,7 +2038,9 @@ mod applying {
         r.find_term(find);
         let (bt, ct) = (r.tmpl_sv(b).unwrap(), r.tmpl_sv(c).unwrap());
         let and_t = r.tmpl_app(f.and, &[], &[], &[bt, ct]).unwrap();
-        let all_t = r.tmpl_app(f.all, &[GenTmpl::Slot(0)], &[], &[and_t]).unwrap();
+        let all_t = r
+            .tmpl_app(f.all, &[GenTmpl::Slot(0)], &[], &[and_t])
+            .unwrap();
         r.goal(GoalTemplate::new(Replace::Term(all_t)));
         let rule = r.finish().unwrap();
         let (zero, three, v0, v1) = (f.c(f.zero), f.c(f.three), f.var(int, 0), f.var(int, 1));
@@ -2050,13 +2052,24 @@ mod applying {
         let seq = sequent(&f, &[outer], &[]);
         let at = pos(Side::Antecedent, 0, &[0]);
         let m = first_match(&f, &rule, &seq, &at).expect("matches");
-        let applied =
-            apply_rule(&mut f.pool, &rule, 0, &seq, Some(&at), &m, SortCheck::Enforce).unwrap();
+        let applied = apply_rule(
+            &mut f.pool,
+            &rule,
+            0,
+            &seq,
+            Some(&at),
+            &m,
+            SortCheck::Enforce,
+        )
+        .unwrap();
         let lifted = f.pool.mk_inferred(f.le, &[], &[v1, three]).unwrap();
         let both = f.and(inner, lifted);
         let pulled = f.all(int, both).unwrap();
         let expect = f.all(int, pulled).unwrap();
-        assert_eq!(applied.branches[0].sequent.antecedent().as_slice(), &[expect]);
+        assert_eq!(
+            applied.branches[0].sequent.antecedent().as_slice(),
+            &[expect]
+        );
     }
 
     #[test]

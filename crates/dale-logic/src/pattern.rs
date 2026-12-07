@@ -18,7 +18,7 @@ use dale_util::symbol::Symbol;
 
 use crate::ids::{OpDeclId, SortIdx, TermIdx};
 use crate::sequent::Side;
-use crate::sig::{MetaValue, Signature};
+use crate::sig::{MetaValue, Signature, binds_arg};
 
 /// A schema variable of a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -283,6 +283,13 @@ pub enum PatternError {
     /// A condition mentions a schema variable that occurs in no pattern (conditions on free
     /// schema variables are not supported yet).
     UnboundInCond(SvId),
+    /// A [`Cond::NoFreeVar`] names a binder that is not there: the schema variable has fewer than
+    /// `index + 1` pattern binders around it (at one of its occurrences). The index would count
+    /// into the binders around the `\find`, which the rule does not see.
+    CondBinderMissing {
+        sv: SvId,
+        index: u32,
+    },
     /// `Find` is a sequent find without any formula.
     EmptyFind,
     /// No find was set; rules without `\find` call [`RuleBuilder::no_find`].
@@ -502,9 +509,48 @@ impl RuleBuilder {
                 seen[s.0 as usize] = true;
             }
         }
+        // per schema variable, the fewest pattern binders around one of its occurrences
+        let mut binders: Vec<Option<u32>> = vec![None; self.svs.len()];
+        let mut todo: Vec<(PatId, u32)> = Vec::new();
+        match find {
+            Find::Term(p) => todo.push((p, 0)),
+            Find::Sequent { ante, succ } => {
+                todo.extend(ante.into_iter().chain(succ).map(|p| (p, 0)))
+            }
+            Find::None => {}
+        }
+        todo.extend(self.assumes.iter().map(|a| (a.pat, 0)));
+        while let Some((p, d)) = todo.pop() {
+            match self.nodes.get(p.0 as usize) {
+                Some(PatNode::Sv(s)) => {
+                    if let Some(m) = binders.get_mut(s.0 as usize) {
+                        *m = Some(m.map_or(d, |m| m.min(d)));
+                    }
+                }
+                Some(PatNode::App {
+                    args, bind_mask, ..
+                }) => todo.extend(
+                    args.iter()
+                        .enumerate()
+                        .map(|(i, &a)| (a, d + u32::from(binds_arg(*bind_mask, i)))),
+                ),
+                _ => {}
+            }
+        }
         let is_skolem = |s: SvId| matches!(self.svs[s.0 as usize].kind, SvKind::Skolem { .. });
         for c in &self.conds {
-            let Cond::NoFreeVar { sv, .. } = c;
+            let Cond::NoFreeVar { sv, index } = c;
+            if binders
+                .get(sv.0 as usize)
+                .copied()
+                .flatten()
+                .is_some_and(|b| b <= *index)
+            {
+                return Err(PatternError::CondBinderMissing {
+                    sv: *sv,
+                    index: *index,
+                });
+            }
             if (sv.0 as usize) < self.svs.len() && is_skolem(*sv) {
                 return Err(PatternError::SkolemInPattern(*sv));
             }

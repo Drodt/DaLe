@@ -370,6 +370,15 @@ fn not_free_in_with_a_binder_index() {
         r"bad { \schemaVar b: Formula; \find(all<int>(b)) \varcond(\notFreeIn(zero)) \replacewith(b) }",
     );
     assert!(m.contains("needs a schema variable"), "{m}");
+    // a binder that is not there: `t` has no binder around it, `b` only one
+    let m = skipped(
+        r"bad { \schemaVar t: int; \find(le(t, zero)) \varcond(\notFreeIn(t)) \replacewith(le(t, zero)) }",
+    );
+    assert!(m.contains("CondBinderMissing"), "{m}");
+    let m = skipped(
+        r"bad { \schemaVar b: Formula; \find(all<int>(b)) \varcond(\notFreeIn(b, 1)) \replacewith(b) }",
+    );
+    assert!(m.contains("CondBinderMissing"), "{m}");
 }
 
 #[test]
