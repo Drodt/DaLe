@@ -17,7 +17,7 @@ use dale_logic::{
 
 /// Where a step's `\find` was: the formula and position of a term find, or the formulas of a
 /// sequent find (antecedent first).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FindAt {
     None,
     Term(Side, TermIdx, PosInTerm),

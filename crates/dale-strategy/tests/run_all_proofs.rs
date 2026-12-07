@@ -214,13 +214,7 @@ fn fmt_duration(d: Duration) -> String {
     }
 }
 
-/// Ignored in debug builds, where `SYN036p2` alone takes minutes: run it with
-/// `cargo test --release -p dale-strategy --test run_all_proofs`.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "slow without optimisations; run with --release"
-)]
 fn run_all_proofs() {
     let root = collection_dir();
     let cases = collect(&root);

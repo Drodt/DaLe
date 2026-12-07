@@ -9,7 +9,7 @@ use dale_logic::{
 };
 use dale_theory::Theory;
 
-use crate::agenda::Agenda;
+use crate::agenda::{Agenda, Offered};
 use crate::cache::MatchCache;
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx};
@@ -88,9 +88,9 @@ pub(crate) struct Goal {
 }
 
 pub(crate) enum State {
-    /// The depth at which each formula entered the sequent (per side and position); the
-    /// candidates are computed when the goal is worked on.
-    Births([Vec<u32>; 2]),
+    /// The depth at which each formula entered the sequent (per side and position), and the
+    /// instances offered on the branch; the candidates are computed when the goal is worked on.
+    Births([Vec<u32>; 2], Offered),
     /// Boxed: an agenda is much larger than the births, and goals are moved around.
     Agenda(Box<Agenda>),
 }
@@ -199,15 +199,21 @@ impl<C: CostModel> Shared<'_, C> {
         if self.cfg.incremental {
             State::Agenda(Box::new(Agenda::for_goal(&self.env(pool), cache, root)))
         } else {
-            State::Births([
-                vec![0; root.antecedent().len()],
-                vec![0; root.succedent().len()],
-            ])
+            State::Births(
+                [
+                    vec![0; root.antecedent().len()],
+                    vec![0; root.succedent().len()],
+                ],
+                Offered::default(),
+            )
         }
     }
 
     /// The candidate to apply: `best`, or an instance of one of the open `bases` that is less by
     /// [`Candidate::cmp_key`] (the instantiation phase, see [`CostModel::instances`]).
+    /// An instance is born at the depth of the goal it was first offered on (`offered`, the record
+    /// of the branch; this goal is at `depth`), not at the birth of its base: see
+    /// [`Agenda`]'s offered instances.
     /// An instance of a [volatile](CostModel::is_volatile) rule is only taken if the rule's cost,
     /// with the instance bound, is not [`Cost::TOP`] (KeY's approval of instantiated
     /// applications).
@@ -219,6 +225,8 @@ impl<C: CostModel> Shared<'_, C> {
         hist: &History,
         mut best: Option<Candidate>,
         bases: &[Candidate],
+        offered: &mut Offered,
+        depth: u32,
     ) -> Option<Candidate> {
         let mut out = Vec::new();
         for base in bases {
@@ -237,13 +245,20 @@ impl<C: CostModel> Shared<'_, C> {
                 },
                 &mut out,
             );
-            let age = Cost(self.cfg.age_weight.saturating_mul(base.birth as i64));
             let volatile = self.costs.is_volatile(base.rule);
+            let find = FindAt::of(rule, seq, base.find.as_ref(), &base.bindings);
             for (k, inst) in out.iter().enumerate() {
                 if inst.cost.is_top() {
                     continue;
                 }
-                let key = inst.cost + age;
+                // offered: its age counts from the first goal of the branch that offered it
+                let birth = offered
+                    .birth(
+                        (base.rule, find.clone(), inst.terms.as_slice().into()),
+                        depth,
+                    )
+                    .max(base.birth);
+                let key = inst.cost + Cost(self.cfg.age_weight.saturating_mul(birth as i64));
                 // the cheap test first: most instances lose on the key alone
                 if best.as_ref().is_some_and(|b| key > b.key) {
                     continue;
@@ -280,7 +295,7 @@ impl<C: CostModel> Shared<'_, C> {
                     find: base.find.clone(),
                     bindings,
                     cost: inst.cost,
-                    birth: base.birth,
+                    birth,
                     key,
                     instance: Some(k as u32),
                 };
@@ -304,10 +319,12 @@ impl<C: CostModel> Shared<'_, C> {
         depth0: u32,
     ) -> Option<Vec<Goal>> {
         let seq = tree.sequent(g.node).clone();
+        // the depth of the goal in the whole proof identifies the Skolem constants of the step
+        let node_depth = depth0 + tree.node(g.node).depth();
         let (best, bases) = {
             let env = self.env(pool);
             match &mut g.state {
-                State::Births(births) => {
+                State::Births(births, _) => {
                     rebuild::best(&env, rebuild::all_candidates(&env, &seq, births, &g.hist))
                 }
                 State::Agenda(ag) => {
@@ -319,10 +336,21 @@ impl<C: CostModel> Shared<'_, C> {
                 }
             }
         };
-        let best = self.instantiate(pool, &mut cache.inst, &seq, &g.hist, best, &bases)?;
+        let offered = match &mut g.state {
+            State::Births(_, o) => o,
+            State::Agenda(ag) => &mut ag.offered,
+        };
+        let best = self.instantiate(
+            pool,
+            &mut cache.inst,
+            &seq,
+            &g.hist,
+            best,
+            &bases,
+            offered,
+            node_depth,
+        )?;
         let rule = &self.rules[best.rule as usize];
-        // the depth of the goal in the whole proof identifies the Skolem constants of the step
-        let node_depth = depth0 + tree.node(g.node).depth();
         let applied = apply_rule_at(
             pool,
             rule,
@@ -357,13 +385,13 @@ impl<C: CostModel> Shared<'_, C> {
                     parent.take().unwrap()
                 } else {
                     match parent.as_ref().unwrap() {
-                        State::Births(bs) => State::Births(bs.clone()),
+                        State::Births(bs, o) => State::Births(bs.clone(), o.clone()),
                         State::Agenda(a) => State::Agenda(a.clone()),
                     }
                 };
                 kid_states.push(match st {
-                    State::Births(bs) => {
-                        State::Births(child_births(&seq, &bs, &b.sequent, new, depth))
+                    State::Births(bs, o) => {
+                        State::Births(child_births(&seq, &bs, &b.sequent, new, depth), o)
                     }
                     State::Agenda(a) => {
                         State::Agenda(Box::new(a.child(&env, cache, &seq, &b.sequent, new, depth)))

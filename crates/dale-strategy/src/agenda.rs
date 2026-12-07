@@ -66,6 +66,15 @@
 //! only decides whether they are kept): they are the bases for instances
 //! ([`Agenda::open_bases`], [`CostModel::instances`]), which the prover computes on every goal.
 //!
+//! # Offered instances
+//!
+//! The instances are computed anew on every goal, but their age is not: the agenda remembers,
+//! for every instance offered on its branch, the depth of the goal it was first offered on
+//! ([`Offered`]), and that depth is the instance's birth. An instance that is passed over thus
+//! keeps its age while it waits, as a KeY container of an instance keeps the goal time it was
+//! made at, and wins once the branch has grown by the difference in cost. A child inherits its
+//! parent's record.
+//!
 //! [`rebuild::all_candidates`]: crate::rebuild::all_candidates
 
 use std::cmp::Ordering;
@@ -75,7 +84,7 @@ use std::sync::Arc;
 
 use dale_logic::{
     AssumesRef, Bindings, Find, NewFormulas, PatNode, PosInOccurrence, PosInTerm, Rule, RuleId,
-    Sequent, Side, SubtermWalk, TermIdx, match_assumes, match_no_find, match_no_find_at,
+    Sequent, Side, SubtermWalk, SvId, TermIdx, match_assumes, match_no_find, match_no_find_at,
     match_sequent_at, match_sequent_find_at,
 };
 use smallvec::SmallVec;
@@ -84,7 +93,7 @@ use crate::cache::{MatchCache, req_bit};
 use crate::candidate::{Candidate, Env, side_ix};
 use crate::cost::{Cost, CostCtx, CostModel};
 use crate::hash::{FxMap, FxSet};
-use crate::history::History;
+use crate::history::{FindAt, History};
 
 type Formula = (Side, TermIdx);
 
@@ -191,6 +200,25 @@ impl Ord for HeapItem {
 /// term position) have the same bindings.
 type Identity = (RuleId, Option<TermFind>, SmallVec<[Formula; 2]>);
 
+/// What identifies an instance: the rule, where its `\find` is, and the terms of its free schema
+/// variables. The bindings the match fixed follow from the find.
+pub(crate) type OfferKey = (RuleId, FindAt, Box<[(SvId, TermIdx)]>);
+
+/// The instances offered on a branch, with the depth of the goal each was first offered on (see
+/// the module documentation).
+///
+/// TODO: an entry stays when the formula of its find leaves the sequent; drop those if branches
+/// with many instances make the record large.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Offered(FxMap<OfferKey, u32>);
+
+impl Offered {
+    /// The depth at which the instance `key` was first offered, `depth` if this is the first time.
+    pub(crate) fn birth(&mut self, key: OfferKey, depth: u32) -> u32 {
+        *self.0.entry(key).or_insert(depth)
+    }
+}
+
 /// The candidates of one goal: every match of an automatic rule in its sequent whose cost is not
 /// [`Cost::TOP`], each once. See the module documentation.
 #[derive(Debug, Default)]
@@ -216,6 +244,8 @@ pub struct Agenda {
     dormant: FxMap<(RuleId, u32), Vec<u32>>,
     live_cands: usize,
     live_finds: usize,
+    /// The instances offered on the goal's branch.
+    pub(crate) offered: Offered,
 }
 
 /// Buffers for changing agendas, kept by the worker (in its [`MatchCache`]) so that a change
@@ -268,6 +298,7 @@ impl Clone for Agenda {
             dormant: self.dormant.clone(),
             live_cands: self.live_cands,
             live_finds: self.live_finds,
+            offered: self.offered.clone(),
         }
     }
 }
@@ -473,7 +504,9 @@ impl Agenda {
         if !room {
             let births = [0, 1].map(|k| meta[k].iter().map(|m| m.birth).collect());
             cache.child_bufs = cb;
-            return Self::build(env, cache, child, &births);
+            let mut ag = Self::build(env, cache, child, &births);
+            ag.offered = std::mem::take(&mut self.offered);
+            return ag;
         }
         // the old metadata goes into the buffers, to be reused
         std::mem::swap(&mut self.meta, meta);

@@ -1,6 +1,6 @@
 # Problem collection
 
-Run by `crates/dale-strategy/tests/run_all_proofs.rs` (`cargo test --release -p dale-strategy --test run_all_proofs`).
+Run by `crates/dale-strategy/tests/run_all_proofs.rs` (`cargo test -p dale-strategy --test run_all_proofs`).
 Where a file lies says what is expected of it:
 
 * `provable/`: `.dale` problems the strategy must prove;

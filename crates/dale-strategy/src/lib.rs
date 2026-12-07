@@ -64,7 +64,9 @@
 //! 1. the cost from the [`CostModel`] plus the *age term*: `age_weight` times the candidate's
 //!    birth, which is the depth of the proof node where the newest formula the candidate uses
 //!    entered the sequent (KeY's `AgeFeature`). Older candidates win among equal costs, and a
-//!    candidate is not pushed back forever by a stream of cheaper new ones;
+//!    candidate is not pushed back forever by a stream of cheaper new ones. An instance is born
+//!    at the goal of its branch that first offered it (the agenda's record of offered
+//!    instances), as KeY's container of an instance keeps the goal time it was made at;
 //! 2. a tie-break that only depends on the candidate: the rule number, then the side, position
 //!    and term position of the `\find`, then the formulas of the `\assumes`, then, for
 //!    instances, the order in which [`CostModel::instances`] offered them.
