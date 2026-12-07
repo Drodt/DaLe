@@ -15,7 +15,7 @@
 //! so it costs one hash lookup per layer, and the stack is flattened into one layer when it grows
 //! deeper than [`MAX_LAYERS`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::hash::FxMap;
 
@@ -86,6 +86,16 @@ struct Layer {
     depth: usize,
 }
 
+/// A point of a branch: its steps so far. It does not keep them alive.
+#[derive(Clone, Default)]
+pub(crate) struct Mark(Option<Weak<Link>>);
+
+impl std::fmt::Debug for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mark")
+    }
+}
+
 /// The rule applications on the branch of a goal, newest first. Cheap to clone.
 #[derive(Clone, Default)]
 pub struct History {
@@ -136,6 +146,28 @@ impl History {
             step,
             prev: self.head.take(),
         }));
+    }
+
+    /// The point this branch has reached.
+    pub(crate) fn mark(&self) -> Mark {
+        Mark(self.head.as_ref().map(Arc::downgrade))
+    }
+
+    /// Calls `f` with the rule of every step of this branch after `mark`, newest first. Returns
+    /// `false` if `mark` is not on this branch (after calling `f` for every step).
+    pub(crate) fn rules_since(&self, mark: &Mark, mut f: impl FnMut(RuleId)) -> bool {
+        // a step that is still alive has a unique address (and a weak mark keeps the allocation,
+        // so its address is not reused while the mark exists)
+        let at = mark.0.as_ref().map(Weak::as_ptr);
+        let mut cur = self.head.as_ref();
+        while let Some(l) = cur {
+            if at == Some(Arc::as_ptr(l)) {
+                return true;
+            }
+            f(l.step.rule);
+            cur = l.prev.as_ref();
+        }
+        at.is_none()
     }
 
     /// The steps, newest first.

@@ -329,11 +329,12 @@ impl<C: CostModel> Shared<'_, C> {
                     rebuild::best(&env, rebuild::all_candidates(&env, &seq, births, &g.hist))
                 }
                 State::Agenda(ag) => {
+                    ag.refresh(&env, &seq, &g.hist);
                     if self.cfg.check_agendas {
                         check_agenda(&env, ag, &seq, &g.hist);
                     }
-                    let bases = ag.open_bases(&env, &seq, &g.hist);
-                    (ag.best(&env, &seq, &g.hist), bases)
+                    let bases = ag.open_bases(&env, &seq);
+                    (ag.best(&env, &seq), bases)
                 }
             }
         };
@@ -432,8 +433,8 @@ fn check_agenda<C: CostModel>(env: &Env<'_, C>, ag: &Agenda, seq: &Sequent, hist
             c.key,
         )
     };
-    let mut got = ag.candidates(env, seq, hist);
-    got.extend(ag.open_bases(env, seq, hist));
+    let mut got = ag.candidates(env, seq);
+    got.extend(ag.open_bases(env, seq));
     let mut want = rebuild::all_candidates(env, seq, &ag.births(), hist);
     got.sort_by(|a, b| a.cmp_key(b));
     want.sort_by(|a, b| a.cmp_key(b));

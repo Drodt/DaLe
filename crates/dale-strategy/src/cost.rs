@@ -105,6 +105,15 @@ pub trait CostModel {
         false
     }
 
+    /// Whether the cost of a [volatile](Self::is_volatile) rule's candidates reads the rest of the
+    /// sequent. If not, it reads only the history, and only the steps of the branch that apply
+    /// `rule` itself (as the guards `no_duplicate_app` and `no_duplicate_app_mod_pos` do): the
+    /// cost of a candidate then stays what it is until the branch applies `rule` again, and the
+    /// agenda keeps it until then. The default says yes, which is always right.
+    fn reads_sequent(&self, rule: RuleId) -> bool {
+        self.is_volatile(rule)
+    }
+
     /// Whether some cost reads the [`History`] ([`CostCtx::hist`]); if not, the prover does not
     /// keep it.
     fn needs_history(&self) -> bool {

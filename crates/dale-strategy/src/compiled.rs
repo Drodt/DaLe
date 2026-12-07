@@ -86,11 +86,13 @@ enum RuleCost {
     /// The same cost for every candidate.
     Const(Cost),
     /// Evaluated per candidate; `slots` locals. `volatile`: it reads the rest of the sequent or
-    /// the history, so it is evaluated on every goal.
+    /// the history, so it is evaluated on every goal; `sequent`: it reads the rest of the
+    /// sequent.
     Expr {
         expr: CExpr,
         slots: u32,
         volatile: bool,
+        sequent: bool,
     },
 }
 
@@ -196,6 +198,15 @@ impl CostModel for CompiledCosts {
         matches!(
             self.rules.get(rule as usize),
             Some(RuleCost::Expr { volatile: true, .. })
+        )
+    }
+
+    /// The history is only read through `no_duplicate_app` and its kin, which ask about the
+    /// steps that apply the rule itself.
+    fn reads_sequent(&self, rule: RuleId) -> bool {
+        matches!(
+            self.rules.get(rule as usize),
+            Some(RuleCost::Expr { sequent: true, .. })
         )
     }
 
@@ -542,6 +553,7 @@ impl<'t> Compiler<'t> {
                 let r = total.reads();
                 RuleCost::Expr {
                     volatile: r.sequent || r.history,
+                    sequent: r.sequent,
                     expr: total,
                     slots: self.slots,
                 }
