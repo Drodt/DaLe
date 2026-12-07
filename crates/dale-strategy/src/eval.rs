@@ -663,6 +663,9 @@ pub(crate) struct Ev<'a, 'c> {
     polarities: Option<&'a std::cell::RefCell<Polarities>>,
     /// The worker's assumed literals of the goal, if the caller has them (instantiation).
     assumed: Option<&'a std::cell::RefCell<predict::Assumed>>,
+    /// The quantified formula being instantiated and the trigger match the instance came from,
+    /// for `predict_instance` of that formula (instantiation).
+    trigger_match: Option<(TermIdx, &'a [(u32, TermIdx)])>,
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
@@ -699,12 +702,24 @@ impl<'a, 'c> Ev<'a, 'c> {
             walked: None,
             polarities: None,
             assumed: None,
+            trigger_match: None,
         }
     }
 
     /// Evaluates `polarity_occurrences` with the worker's cache of formula polarities.
     pub(crate) fn with_polarities(mut self, p: &'a std::cell::RefCell<Polarities>) -> Self {
         self.polarities = Some(p);
+        self
+    }
+
+    /// Evaluates `predict_instance` of `formula` with the other variables `binding` binds (see the
+    /// `predict` module).
+    pub(crate) fn with_trigger_match(
+        mut self,
+        formula: TermIdx,
+        binding: &'a [(u32, TermIdx)],
+    ) -> Self {
+        self.trigger_match = Some((formula, binding));
         self
     }
 
@@ -1110,6 +1125,10 @@ impl<'a, 'c> Ev<'a, 'c> {
                         self.cx.seq,
                         f,
                         t,
+                        match self.trigger_match {
+                            Some((g, b)) if g == f => b,
+                            _ => &[],
+                        },
                     ),
                     None => predict::predict(pool, self.roles, self.cx.seq, f, t),
                 }

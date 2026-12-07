@@ -57,6 +57,9 @@ pub struct InstCache {
     /// `(trigger, variable, formula, unify only)`: what matching the trigger in the formula binds the variable
     /// to, in the order found, without repetitions.
     matches: FxMap<(TermIdx, u32, TermIdx, bool), Arc<[TermIdx]>>,
+    /// `(trigger, formula, unify only)`: every binding of the trigger's variables that matching
+    /// it in the formula yields ([`Binding`]), in the order found, without repetitions.
+    bindings: FxMap<(TermIdx, TermIdx, bool), Arc<[Binding]>>,
     /// The polarities of formulas, for the tie-break of instances (`polarity_occurrences`).
     pub(crate) polarities: std::cell::RefCell<crate::eval::Polarities>,
     /// The assumed literals of the goal last asked about, for predicting instances.
@@ -69,6 +72,7 @@ impl InstCache {
     pub(crate) fn forget_terms(&mut self) {
         self.triggers.clear();
         self.matches.clear();
+        self.bindings.clear();
         self.polarities.get_mut().clear();
         self.assumed.get_mut().clear();
     }
@@ -120,6 +124,70 @@ impl InstCache {
                 collect_matches(pool, ops, trigger, var, formula, unify_only, &mut out);
                 out.into()
             })
+    }
+}
+
+/// A match of a trigger: its variables (indices in the context of the trigger) bound to closed
+/// terms, sorted by variable. A two-sided match may leave some unbound.
+pub type Binding = Arc<[(u32, TermIdx)]>;
+
+impl InstCache {
+    /// The bindings of all the trigger's variables that matching it in `formula` yields, as
+    /// [`matches`](Self::matches) yields those of one variable: the closed subterms matched, the
+    /// others unified ([`match_two_sided`]); with `unify_only`, only the latter.
+    pub(crate) fn bindings_ref(
+        &mut self,
+        pool: &mut TermPool,
+        ops: &TriggerOps,
+        trigger: TermIdx,
+        formula: TermIdx,
+        unify_only: bool,
+    ) -> &Arc<[Binding]> {
+        self.bindings
+            .entry((trigger, formula, unify_only))
+            .or_insert_with(|| {
+                let mut out = Vec::new();
+                collect_bindings(pool, ops, trigger, formula, unify_only, &mut out);
+                out.into()
+            })
+    }
+}
+
+/// See [`InstCache::bindings_ref`].
+fn collect_bindings(
+    pool: &mut TermPool,
+    ops: &TriggerOps,
+    trigger: TermIdx,
+    formula: TermIdx,
+    unify_only: bool,
+    out: &mut Vec<Binding>,
+) {
+    let mut seen = FxSet::default();
+    let mut found: FxSet<Binding> = FxSet::default();
+    let mut stack: Vec<TermIdx> = vec![formula];
+    let mut binding: Vec<(u32, TermIdx)> = Vec::new();
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let b = if pool[t].is_closed() {
+            binding.clear();
+            (!unify_only && match_at(pool, &ops.arith, trigger, t, 0, false, &mut binding))
+                .then(|| binding.clone())
+        } else if pool.op_of(t) == pool.op_of(trigger) {
+            unify_closed(pool, trigger, t)
+        } else {
+            None
+        };
+        if let Some(mut b) = b.filter(|b| !b.is_empty()) {
+            b.sort_unstable_by_key(|&(v, _)| v);
+            let b: Binding = b.into();
+            if found.insert(b.clone()) {
+                out.push(b);
+            }
+        }
+        let subs: Vec<TermIdx> = pool.subs_of(t).iter().rev().copied().collect();
+        stack.extend(subs);
     }
 }
 
@@ -245,6 +313,13 @@ type Side2Term = (Side2, TermIdx, u32);
 /// formula's: the two-sided match of the module documentation. Returns the closed term the
 /// trigger variable `var` is bound to, if the terms unify and it is bound to one.
 fn match_two_sided(pool: &TermPool, pat: TermIdx, t: TermIdx, var: u32) -> Option<TermIdx> {
+    let b = unify_closed(pool, pat, t)?;
+    b.iter().find(|(v, _)| *v == var).map(|&(_, x)| x)
+}
+
+/// Unifies the trigger `pat` with `t` as [`match_two_sided`] does, and returns the trigger's
+/// variables that end up bound to closed terms (followed through variables bound to variables).
+fn unify_closed(pool: &TermPool, pat: TermIdx, t: TermIdx) -> Option<Vec<(u32, TermIdx)>> {
     let mut subst: Vec<((Side2, u32), Side2Term)> = Vec::new();
     if !unify(
         pool,
@@ -254,10 +329,16 @@ fn match_two_sided(pool: &TermPool, pat: TermIdx, t: TermIdx, var: u32) -> Optio
     ) {
         return None;
     }
-    // the binding of `var`, followed through variables bound to variables
-    let (_, b) = subst.iter().find(|(k, _)| *k == (Side2::Trigger, var))?;
-    let x = deref(pool, *b, &subst);
-    pool[x.1].is_closed().then_some(x.1)
+    let mut out = Vec::new();
+    for &((side, v), b) in &subst {
+        if side == Side2::Trigger && !out.iter().any(|&(w, _)| w == v) {
+            let x = deref(pool, b, &subst);
+            if pool[x.1].is_closed() {
+                out.push((v, x.1));
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The variable of its side that `x` is, if it is one.

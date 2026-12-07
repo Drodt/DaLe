@@ -17,8 +17,13 @@
 //! with equal sides holds (KeY's `EqualityTheorySupport.decideStrippedSelf`), and a literal
 //! equal to an assumed one up to negations is proved or refuted by it (KeY's
 //! `EqualityTheorySupport.decideFromAxiom`). The matrix is not instantiated in the pool: its
-//! literals are compared with `x` read as `t` (only the first variable of the prefix is
-//! instantiated, as in KeY; literals with the other variables are never decided).
+//! literals are compared with `x` read as `t`. As in KeY (`Instantiation.record`, which applies
+//! the whole substitution its trigger found to the matrix), the other variables of the prefix
+//! that the trigger's match bound are read as their terms too ([`predict_cached`]'s `more`):
+//! instantiating `x` of `\forall x. \forall y. (not bird(x) or not snail(y) or not eats(x, y))`
+//! with the match `x := b, y := s` of a trigger `bird(x), snail(y)` predicts the unit
+//! `not eats(b, s)`, not a split. The instance itself still binds only `x`. Literals with
+//! variables no match bound are never decided.
 //!
 //! Integer comparisons (and equations of integers) are decided by the `arith` module, on their
 //! own (`1 <= 2`, `t < t + 1`) and from an assumed comparison (`t <= c` from `t <= c - 1`), as
@@ -64,7 +69,7 @@ pub(crate) fn predict(
 ) -> Option<i64> {
     let mut a = Assumed::default();
     a.set_goal(pool, ops, seq);
-    predict_with(pool, ops, &mut a, formula, t)
+    predict_with(pool, ops, &mut a, formula, t, &[])
 }
 
 /// The assumed literals of a goal, indexed (see the module docs). Kept by a worker and refilled
@@ -161,7 +166,9 @@ fn pattern_hash(
         .var_index()
         .filter(|&k| k >= depth as u64)
     {
-        return ((k - depth as u64) as u32 == sub.var).then(|| ground_hash(pool, memo, sub.t));
+        return sub
+            .get((k - depth as u64) as u32)
+            .map(|x| ground_hash(pool, memo, x));
     }
     let op = &pool[pool.op_of(t)];
     let mut subs: SmallVec<[u64; 4]> = SmallVec::new();
@@ -177,7 +184,8 @@ fn pattern_hash(
     Some(combine(pool, t, &subs))
 }
 
-/// [`predict`] with the worker's assumed literals.
+/// [`predict`] with the worker's assumed literals, and with the other variables of the prefix
+/// read as `more` binds them (indices in the context of the matrix; see the module docs).
 pub(crate) fn predict_cached(
     pool: &TermPool,
     ops: &TriggerOps,
@@ -185,9 +193,10 @@ pub(crate) fn predict_cached(
     seq: &Sequent,
     formula: TermIdx,
     t: TermIdx,
+    more: &[(u32, TermIdx)],
 ) -> Option<i64> {
     assumed.set_goal(pool, ops, seq);
-    predict_with(pool, ops, assumed, formula, t)
+    predict_with(pool, ops, assumed, formula, t, more)
 }
 
 fn predict_with(
@@ -196,6 +205,7 @@ fn predict_with(
     a: &mut Assumed,
     formula: TermIdx,
     t: TermIdx,
+    more: &[(u32, TermIdx)],
 ) -> Option<i64> {
     if !ops.has(pool, formula, UNIVERSAL) {
         return None;
@@ -206,7 +216,10 @@ fn predict_with(
         prefix += 1;
         matrix = pool.subs_of(matrix)[0];
     }
-    let sub = Sub { var: prefix - 1, t };
+    let var = prefix - 1;
+    let mut binds: SmallVec<[(u32, TermIdx); 4]> = SmallVec::from_slice(&[(var, t)]);
+    binds.extend(more.iter().copied().filter(|&(v, _)| v < var));
+    let sub = Sub { binds };
     // the units the clauses refine to, assumed after the goal's literals
     let mut units: Vec<Lit> = Vec::new();
     let mut clauses = Vec::new();
@@ -272,8 +285,11 @@ fn decide(
         return Some(l.neg);
     }
     let leaf = |(a, pat): Atom| {
-        (pat && pool[a].loose() > 0 && pool[pool.op_of(a)].var_index() == Some(sub.var as u64))
-            .then_some((sub.t, false))
+        if !pat || pool[a].loose() == 0 {
+            return None;
+        }
+        let k = pool[pool.op_of(a)].var_index()?;
+        sub.get(u32::try_from(k).ok()?).map(|x| (x, false))
     };
     let eq = |x: Atom, y: Atom| same(pool, sub, x, y, 0);
     let arith = &ops.arith;
@@ -349,10 +365,16 @@ fn same_lit(pool: &TermPool, sub: &Sub, a: Lit, b: Lit) -> bool {
     a.neg == b.neg && same(pool, sub, (a.atom, a.pat), (b.atom, b.pat), 0)
 }
 
-/// The first variable of the prefix (its index in the context of the matrix) read as `t`.
+/// The variables of the prefix that are read as terms (indices in the context of the matrix):
+/// the first one as the instance, others as the trigger's match bound them.
 struct Sub {
-    var: u32,
-    t: TermIdx,
+    binds: SmallVec<[(u32, TermIdx); 4]>,
+}
+
+impl Sub {
+    fn get(&self, v: u32) -> Option<TermIdx> {
+        self.binds.iter().find(|&&(w, _)| w == v).map(|&(_, t)| t)
+    }
 }
 
 /// Whether `a` and `b` are the same term, at `depth` binders below the context of the matrix,
@@ -377,11 +399,11 @@ fn same(
             .map(|k| (k - depth as u64) as u32)
     };
     let (va, vb) = (pa.then(|| var(a)).flatten(), pb.then(|| var(b)).flatten());
-    if va == Some(sub.var) {
-        return same(pool, sub, (sub.t, false), (b, pb), depth);
+    if let Some(x) = va.and_then(|v| sub.get(v)) {
+        return same(pool, sub, (x, false), (b, pb), depth);
     }
-    if vb == Some(sub.var) {
-        return same(pool, sub, (a, pa), (sub.t, false), depth);
+    if let Some(x) = vb.and_then(|v| sub.get(v)) {
+        return same(pool, sub, (a, pa), (x, false), depth);
     }
     if va.is_some() || vb.is_some() {
         // another variable of the prefix: only equal to itself

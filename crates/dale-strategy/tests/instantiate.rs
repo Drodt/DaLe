@@ -428,6 +428,21 @@ fn std_gamma_existential_trigger_not_against_closed_terms() {
     assert!(got.is_empty(), "{got:?}");
 }
 
+/// The prediction reads every variable the trigger's match bound, not only the instantiated one
+/// (KeY's `Instantiation.record`): the match `x := c, y := d` of `q(g(x, y))` makes the instance
+/// `x := c` close the goal, while with `y` unread it would look like a split, which
+/// `nonSplitting` rules out.
+#[test]
+fn std_gamma_predicts_with_the_whole_match() {
+    let (_, out, got) = run_std(
+        "\\settings { quantifierSplitting = nonSplitting; } q(c), r(d), \
+         all<Any>(all<Any>(or(or(not(q(var(1))), not(r(var(0)))), q(g(var(1), var(0)))))) \
+         ==> q(g(c, d))",
+    );
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got.first().map(String::as_str), Some("c"), "{got:?}");
+}
+
 #[test]
 fn std_gamma_is_automatic() {
     let th = load("==> p0");

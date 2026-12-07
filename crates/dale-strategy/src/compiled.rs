@@ -73,9 +73,10 @@ use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
 use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, Val};
-use crate::hash::FxSet;
-use crate::matching::InstCache;
+use crate::hash::FxMap;
+use crate::matching::{Binding, InstCache};
 use crate::triggers::{Trigger, TriggerOps};
+use smallvec::SmallVec;
 
 /// How the strategy treats a rule.
 #[derive(Clone, Debug)]
@@ -233,22 +234,91 @@ impl CostModel for CompiledCosts {
             return;
         }
         let var = set.prefix - 1;
-        // the terms, trigger by trigger, formula by formula
+        // the terms, trigger by trigger, formula by formula, each with the matches it came from
+        let get = |b: &[(u32, TermIdx)], v: u32| b.iter().find(|&&(w, _)| w == v).map(|&(_, t)| t);
         let mut terms: Vec<TermIdx> = Vec::new();
-        let mut seen = FxSet::default();
+        let mut found: FxMap<TermIdx, SmallVec<[Binding; 2]>> = FxMap::default();
+        let mut add = |t: TermIdx, b: Binding| {
+            let l = found.entry(t).or_insert_with(|| {
+                terms.push(t);
+                SmallVec::new()
+            });
+            if l.len() < MAX_MATCHES_PER_TERM && !l.contains(&b) {
+                l.push(b);
+            }
+        };
         for tr in &set.triggers {
-            let elements = match tr {
-                Trigger::Uni(u) => std::slice::from_ref(u),
-                Trigger::Multi { elements, .. } => &elements[..],
-            };
-            for e in elements.iter().filter(|e| e.vars & first != 0) {
-                for (_, f) in cx.seq.iter() {
-                    for &t in cache
-                        .matches_ref(pool, &self.trigger_ops, e.term, var, f, e.needs_unify)
+            match tr {
+                Trigger::Uni(u) => {
+                    if u.vars & first == 0 {
+                        continue;
+                    }
+                    for (_, f) in cx.seq.iter() {
+                        for b in cache
+                            .bindings_ref(pool, &self.trigger_ops, u.term, f, u.needs_unify)
+                            .iter()
+                        {
+                            if let Some(t) = get(b, var) {
+                                add(t, b.clone());
+                            }
+                        }
+                    }
+                }
+                Trigger::Multi { elements, .. } => {
+                    // each element's matches, over all formulas
+                    let lists: Vec<Vec<Binding>> = elements
                         .iter()
-                    {
-                        if seen.insert(t) {
-                            terms.push(t);
+                        .map(|e| {
+                            let mut l = Vec::new();
+                            for (_, f) in cx.seq.iter() {
+                                l.extend(
+                                    cache
+                                        .bindings_ref(
+                                            pool,
+                                            &self.trigger_ops,
+                                            e.term,
+                                            f,
+                                            e.needs_unify,
+                                        )
+                                        .iter()
+                                        .cloned(),
+                                );
+                            }
+                            l
+                        })
+                        .collect();
+                    // an element with the first variable offers its terms on its own
+                    for (e, l) in elements.iter().zip(&lists) {
+                        if e.vars & first != 0 {
+                            for b in l {
+                                if let Some(t) = get(b, var) {
+                                    add(t, b.clone());
+                                }
+                            }
+                        }
+                    }
+                    // and the matches of all elements that agree, joined, for the prediction
+                    let mut joined: Vec<Vec<(u32, TermIdx)>> = vec![Vec::new()];
+                    for l in &lists {
+                        let mut next = Vec::new();
+                        'join: for c in &joined {
+                            for b in l {
+                                if b.iter().all(|&(v, t)| get(c, v).is_none_or(|u| u == t)) {
+                                    let mut m = c.clone();
+                                    m.extend(b.iter().filter(|&&(v, _)| get(c, v).is_none()));
+                                    next.push(m);
+                                    if next.len() >= MAX_JOINED {
+                                        break 'join;
+                                    }
+                                }
+                            }
+                        }
+                        joined = next;
+                    }
+                    for mut m in joined {
+                        if let Some(t) = get(&m, var) {
+                            m.sort_unstable_by_key(|&(v, _)| v);
+                            add(t, m.into());
                         }
                     }
                 }
@@ -264,13 +334,22 @@ impl CostModel for CompiledCosts {
             if base.is_top() {
                 continue;
             }
-            let extra = eval::to_cost(
-                Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
-                    .with_polarities(&cache.polarities)
-                    .with_assumed(&cache.assumed)
-                    .eval(&spec.cost),
-            )
-            .unwrap_or(Cost::TOP);
+            // the cheapest of the predictions with the matches the term came from (KeY keeps
+            // the cheapest offer of an instance)
+            let extra = found[&t]
+                .iter()
+                .map(|m| {
+                    eval::to_cost(
+                        Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
+                            .with_polarities(&cache.polarities)
+                            .with_assumed(&cache.assumed)
+                            .with_trigger_match(src, m)
+                            .eval(&spec.cost),
+                    )
+                    .unwrap_or(Cost::TOP)
+                })
+                .min()
+                .unwrap_or(Cost::TOP);
             out.push(Instance {
                 terms: vec![(spec.sv, t)],
                 cost: base + extra,
@@ -278,6 +357,11 @@ impl CostModel for CompiledCosts {
         }
     }
 }
+
+/// The matches kept per instance term for its prediction.
+const MAX_MATCHES_PER_TERM: usize = 16;
+/// The joined matches of a multi-trigger kept per trigger.
+const MAX_JOINED: usize = 256;
 
 // ---------------------------------------------------------------------------------------------
 
