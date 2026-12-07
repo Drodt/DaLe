@@ -7,9 +7,17 @@
 //! adds one step, so siblings share everything above them, and a goal handed to another worker
 //! takes its history along (the terms in it were made before the pool was forked).
 //!
-//! TODO: an index by rule, if theories with many guarded rules make walking the branch slow.
+//! The guards ask whether a rule was applied with given bindings ([`History::applied`]), for
+//! every candidate and instance on every goal, so the steps are also indexed by rule and
+//! instantiation. The index is a stack of hash maps (*layers*), newest on top: a goal adds its
+//! steps to the top layer while it alone owns it, and a goal whose top layer is shared (with
+//! a sibling, after a branching step) starts a new layer on top of it. A lookup asks each layer,
+//! so it costs one hash lookup per layer, and the stack is flattened into one layer when it grows
+//! deeper than [`MAX_LAYERS`].
 
 use std::sync::Arc;
+
+use crate::hash::FxMap;
 
 use dale_logic::{
     Bindings, Find, Instantiation, PosInOccurrence, PosInTerm, Rule, RuleId, Sequent, Side, TermIdx,
@@ -62,10 +70,28 @@ struct Link {
     prev: Option<Arc<Link>>,
 }
 
+/// The most layers of the index before it is flattened into one.
+const MAX_LAYERS: usize = 8;
+
+/// Where the steps with one rule and instantiation found their `\find`.
+type Finds = smallvec::SmallVec<[FindAt; 1]>;
+
+/// One layer of the index: the steps one goal (and its first descendants) added, and the layers
+/// below.
+#[derive(Default)]
+struct Layer {
+    steps: FxMap<(RuleId, Instantiation), Finds>,
+    below: Option<Arc<Layer>>,
+    /// The number of layers below this one.
+    depth: usize,
+}
+
 /// The rule applications on the branch of a goal, newest first. Cheap to clone.
 #[derive(Clone, Default)]
 pub struct History {
     head: Option<Arc<Link>>,
+    /// `None` while there are no steps.
+    index: Option<Arc<Layer>>,
 }
 
 impl std::fmt::Debug for History {
@@ -77,12 +103,39 @@ impl std::fmt::Debug for History {
 impl History {
     /// This history with `step` added (the history of a child of the goal).
     pub fn with(&self, step: StepRecord) -> History {
-        History {
-            head: Some(Arc::new(Link {
-                step,
-                prev: self.head.clone(),
-            })),
-        }
+        let mut h = self.clone();
+        h.push(step);
+        h
+    }
+
+    /// Adds `step`: in place in the top layer of the index if this history alone owns it.
+    pub fn push(&mut self, step: StepRecord) {
+        let key = (step.rule, step.inst.clone());
+        let find = step.find.clone();
+        let top = match self.index.take() {
+            None => Arc::new(Layer::default()),
+            Some(top) if Arc::strong_count(&top) == 1 => top,
+            // shared with a sibling: a new layer on top, or one flat layer if the stack is deep
+            Some(below) => Arc::new(if below.depth + 1 >= MAX_LAYERS {
+                flatten(&below)
+            } else {
+                Layer {
+                    steps: FxMap::default(),
+                    depth: below.depth + 1,
+                    below: Some(below),
+                }
+            }),
+        };
+        Arc::get_mut(self.index.insert(top))
+            .expect("the top layer is this history's own")
+            .steps
+            .entry(key)
+            .or_default()
+            .push(find);
+        self.head = Some(Arc::new(Link {
+            step,
+            prev: self.head.take(),
+        }));
     }
 
     /// The steps, newest first.
@@ -98,9 +151,53 @@ impl History {
     /// Whether `rule` was applied on the branch with the instantiation `b`, at `find` (any
     /// find if `None`).
     pub fn applied(&self, rule: RuleId, b: &Bindings, find: Option<&FindAt>) -> bool {
-        self.steps().any(|s| {
-            s.rule == rule && find.is_none_or(|f| *f == s.find) && b.is_instantiation(&s.inst)
-        })
+        let Some(top) = &self.index else {
+            return false;
+        };
+        let key = (rule, b.instantiation());
+        let mut layer = Some(&**top);
+        while let Some(l) = layer {
+            if let Some(finds) = l.steps.get(&key)
+                && find.is_none_or(|f| finds.contains(f))
+            {
+                return true;
+            }
+            layer = l.below.as_deref();
+        }
+        false
+    }
+}
+
+/// One layer with the steps of `top` and all layers below it.
+fn flatten(top: &Layer) -> Layer {
+    let mut steps: FxMap<(RuleId, Instantiation), Finds> = FxMap::default();
+    let mut layer = Some(top);
+    while let Some(l) = layer {
+        for (k, finds) in &l.steps {
+            steps
+                .entry(k.clone())
+                .or_default()
+                .extend(finds.iter().cloned());
+        }
+        layer = l.below.as_deref();
+    }
+    Layer {
+        steps,
+        below: None,
+        depth: 0,
+    }
+}
+
+impl Drop for Layer {
+    /// Without recursion, as for the list.
+    fn drop(&mut self) {
+        let mut cur = self.below.take();
+        while let Some(l) = cur {
+            cur = match Arc::try_unwrap(l) {
+                Ok(mut layer) => layer.below.take(),
+                Err(_) => None,
+            };
+        }
     }
 }
 

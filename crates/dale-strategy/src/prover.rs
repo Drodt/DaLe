@@ -365,11 +365,13 @@ impl<C: CostModel> Shared<'_, C> {
         .unwrap_or_else(|e| panic!("applying rule {} failed: {e:?}", best.rule));
         let depth = depth0 + tree.node(g.node).depth() + 1;
         let hist = if self.costs.needs_history() {
-            g.hist.with(StepRecord {
+            let mut hist = std::mem::take(&mut g.hist);
+            hist.push(StepRecord {
                 rule: best.rule,
                 find: FindAt::of(rule, &seq, best.find.as_ref(), &best.bindings),
                 inst: best.bindings.instantiation(),
-            })
+            });
+            hist
         } else {
             History::default()
         };
