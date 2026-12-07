@@ -18,6 +18,13 @@
 //! (`m(x, x)` and `m(y, sk)` give `x := sk`), but only a closed binding of the variable to
 //! instantiate counts (KeY keeps only ground substitutions too).
 //!
+//! A trigger with existential variables of the prefix
+//! ([`UniTrigger::needs_unify`](crate::triggers::UniTrigger::needs_unify), as `hates(x, y)` of
+//! `\forall x. \exists y. not hates(x, y)`) is only matched two-sidedly, its existential variables
+//! unified like the others: against a closed term it yields nothing, as in KeY (`NEEDS_UNIFY`
+//! in `UniTrigger.computeSubstitutionsForTerm`), since `y` stands for a witness that no closed
+//! term of the goal names.
+//!
 //! [`InstCache`] keeps, per worker, the triggers of each quantified formula and, for each trigger
 //! and formula, the terms matching yields: both depend on the terms alone, so they are computed
 //! once however many goals the formulas occur in.
@@ -47,9 +54,9 @@ use crate::triggers::{self, TriggerOps, TriggerSet};
 pub struct InstCache {
     /// The triggers of each formula ([`triggers::select`]); `None` if it has none.
     triggers: FxMap<TermIdx, Option<Arc<TriggerSet>>>,
-    /// `(trigger, variable, formula)`: what matching the trigger in the formula binds the variable
+    /// `(trigger, variable, formula, unify only)`: what matching the trigger in the formula binds the variable
     /// to, in the order found, without repetitions.
-    matches: FxMap<(TermIdx, u32, TermIdx), Arc<[TermIdx]>>,
+    matches: FxMap<(TermIdx, u32, TermIdx, bool), Arc<[TermIdx]>>,
     /// The polarities of formulas, for the tie-break of instances (`polarity_occurrences`).
     pub(crate) polarities: std::cell::RefCell<crate::eval::Polarities>,
     /// The assumed literals of the goal last asked about, for predicting instances.
@@ -91,10 +98,12 @@ impl InstCache {
         var: u32,
         formula: TermIdx,
     ) -> Arc<[TermIdx]> {
-        self.matches_ref(pool, ops, trigger, var, formula).clone()
+        self.matches_ref(pool, ops, trigger, var, formula, false)
+            .clone()
     }
 
-    /// [`matches`](Self::matches), borrowed: no reference count to change.
+    /// [`matches`](Self::matches), borrowed: no reference count to change. With `unify_only`
+    /// (a trigger with existential variables), only the two-sided matches.
     pub(crate) fn matches_ref(
         &mut self,
         pool: &mut TermPool,
@@ -102,12 +111,13 @@ impl InstCache {
         trigger: TermIdx,
         var: u32,
         formula: TermIdx,
+        unify_only: bool,
     ) -> &Arc<[TermIdx]> {
         self.matches
-            .entry((trigger, var, formula))
+            .entry((trigger, var, formula, unify_only))
             .or_insert_with(|| {
                 let mut out = Vec::new();
-                matches_in(pool, ops, trigger, var, formula, &mut out);
+                collect_matches(pool, ops, trigger, var, formula, unify_only, &mut out);
                 out.into()
             })
     }
@@ -123,6 +133,19 @@ pub fn matches_in(
     formula: TermIdx,
     out: &mut Vec<TermIdx>,
 ) {
+    collect_matches(pool, ops, trigger, var, formula, false, out)
+}
+
+/// [`matches_in`], or with `unify_only` only its two-sided matches.
+fn collect_matches(
+    pool: &mut TermPool,
+    ops: &TriggerOps,
+    trigger: TermIdx,
+    var: u32,
+    formula: TermIdx,
+    unify_only: bool,
+    out: &mut Vec<TermIdx>,
+) {
     let mut seen = FxSet::default();
     let mut found = FxSet::default();
     let mut stack: Vec<TermIdx> = vec![formula];
@@ -133,7 +156,8 @@ pub fn matches_in(
         }
         if pool[t].is_closed() {
             binding.clear();
-            if match_at(pool, &ops.arith, trigger, t, 0, false, &mut binding)
+            if !unify_only
+                && match_at(pool, &ops.arith, trigger, t, 0, false, &mut binding)
                 && let Some(&(_, b)) = binding.iter().find(|(v, _)| *v == var)
                 && found.insert(b)
             {

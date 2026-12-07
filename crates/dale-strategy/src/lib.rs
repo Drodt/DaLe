@@ -36,9 +36,9 @@
 //!   so that the search does not start over for the instantiated formula.
 //! * Matching against other quantified formulas (KeY's `TwoSidedMatching`) unifies a trigger
 //!   with a term of the other formula, its de Bruijn variables treated as unifiable (see the
-//!   `matching` module). TODO (gamma, unification): triggers with existential variables
-//!   ([`UniTrigger::needs_unify`](triggers::UniTrigger::needs_unify), skipped for now), whose
-//!   existential prefix variables have to be treated as unifiable too.
+//!   `matching` module). A trigger with existential variables
+//!   ([`UniTrigger::needs_unify`](triggers::UniTrigger::needs_unify)) is only matched that way,
+//!   its existential variables unified like the others, as KeY's `NEEDS_UNIFY` triggers.
 //! * Theory solving (KeY's `solveForVariable`) is done for integers, by the `arith` module over
 //!   the `\arithmetic` roles: an affine index below the top of a trigger is solved where it does
 //!   not match. TODO: other kinds of solving (bit vectors, strings), if a theory needs them, as

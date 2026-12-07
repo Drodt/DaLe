@@ -241,14 +241,10 @@ impl CostModel for CompiledCosts {
                 Trigger::Uni(u) => std::slice::from_ref(u),
                 Trigger::Multi { elements, .. } => &elements[..],
             };
-            // TODO: triggers with existential variables need unification
-            for e in elements
-                .iter()
-                .filter(|e| e.vars & first != 0 && !e.needs_unify)
-            {
+            for e in elements.iter().filter(|e| e.vars & first != 0) {
                 for (_, f) in cx.seq.iter() {
                     for &t in cache
-                        .matches_ref(pool, &self.trigger_ops, e.term, var, f)
+                        .matches_ref(pool, &self.trigger_ops, e.term, var, f, e.needs_unify)
                         .iter()
                     {
                         if seen.insert(t) {

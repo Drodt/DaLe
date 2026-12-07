@@ -106,8 +106,9 @@ pub struct UniTrigger {
     pub term: TermIdx,
     /// The universal variables of its clause it mentions.
     pub vars: u64,
-    /// It also mentions existential variables of the prefix, so matching it needs unification
-    /// (KeY's `NEEDS_UNIFY`).
+    /// It also mentions existential variables of the prefix, so it is only matched two-sidedly,
+    /// against terms of other quantified formulas (KeY's `NEEDS_UNIFY`; see the `matching`
+    /// module).
     pub needs_unify: bool,
 }
 

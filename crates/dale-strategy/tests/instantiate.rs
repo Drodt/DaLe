@@ -409,6 +409,25 @@ fn std_gamma_two_sided_closed_only() {
     assert!(got.is_empty(), "{got:?}");
 }
 
+/// A trigger with an existential variable is unified with terms of other quantified formulas:
+/// `q(g(x, y))` of `\forall x. \exists y. not q(g(x, y))` with `q(g(c, z))` gives `x := c`
+/// (KeY's `NEEDS_UNIFY`; the shape of TPTP `PUZ001p1`).
+#[test]
+fn std_gamma_existential_trigger_unifies() {
+    let (_, out, got) =
+        run_std("all<Any>(exists<Any>(not(q(g(var(1), var(0)))))), all<Any>(q(g(c, var(0)))) ==>");
+    assert!(out.closed, "{got:?}");
+    assert_eq!(got.first().map(String::as_str), Some("c"), "{got:?}");
+}
+
+/// ... but it does not match closed terms: no closed term names the witness `y`.
+#[test]
+fn std_gamma_existential_trigger_not_against_closed_terms() {
+    let (_, out, got) = run_std("all<Any>(exists<Any>(not(q(g(var(1), var(0)))))), q(g(c, d)) ==>");
+    assert!(!out.closed);
+    assert!(got.is_empty(), "{got:?}");
+}
+
 #[test]
 fn std_gamma_is_automatic() {
     let th = load("==> p0");
