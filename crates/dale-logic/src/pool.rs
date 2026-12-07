@@ -730,8 +730,6 @@ impl TermPool {
         let od = self.ops.get(term.op.as_u32());
         if let Some(n) = od.var_index {
             // `loose > depth` means n >= depth.
-            // TODO: relax the equality to subsorts if bound variables may be instantiated with
-            // subsorts anyway (`instantiate` already accepts those).
             if n == depth as u64 && term.sort != var_sort {
                 return Err(LogicError::BindSort {
                     expected: var_sort,
