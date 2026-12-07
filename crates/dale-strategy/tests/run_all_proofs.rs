@@ -24,6 +24,7 @@
 //! * `DALE_PROBLEMS_DIR`: another collection to run instead of `problems/` (relative to the
 //!   workspace, e.g. `problems-pending`);
 //! * `DALE_PROBLEMS_THREADS`: the number of problems run at once (default: the number of CPUs);
+//! * `DALE_PROBLEMS_WORKERS`: the number of workers per problem ([`Config::threads`], default 1);
 //! * `DALE_PROBLEMS_VERBOSE`: for a provable problem that is not proved, also print the first
 //!   goal the strategy got stuck on.
 
@@ -173,6 +174,10 @@ fn run(case: &Case) -> Verdict {
     let costs = CompiledCosts::new(&th);
     let cfg = Config {
         stop_on_failure: true,
+        threads: std::env::var("DALE_PROBLEMS_WORKERS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1),
         ..Config::default()
     };
     let out = prove_theory(&mut th, &costs, root, &cfg);
