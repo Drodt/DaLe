@@ -26,10 +26,20 @@
 //!
 //! TODO: KeY normalises the literals modulo the goal's equations (its `Congruence`); here they
 //! are compared syntactically.
+//!
+//! A worker keeps the assumed literals of the goal it works on ([`Assumed`], in its
+//! [`InstCache`](crate::InstCache)), indexed by a structural hash of their atoms, so that a
+//! literal of the matrix is only compared with the assumed literals that can be equal to it and
+//! with the comparisons, rather than with all of them. The prediction is the same: the first
+//! assumed literal (in the order of the goal) that decides a literal decides it either way.
+
+use std::hash::{Hash, Hasher};
 
 use dale_logic::{Sequent, Side, TermIdx, TermPool};
+use smallvec::SmallVec;
 
 use crate::arith::Atom;
+use crate::hash::FxMap;
 use crate::triggers::{
     self, CONJUNCTION, DISJUNCTION, EQUALITY, EXISTENTIAL, FALSITY, NEGATION, TRUTH, TriggerOps,
     UNIVERSAL,
@@ -52,6 +62,141 @@ pub(crate) fn predict(
     formula: TermIdx,
     t: TermIdx,
 ) -> Option<i64> {
+    let mut a = Assumed::default();
+    a.set_goal(pool, ops, seq);
+    predict_with(pool, ops, &mut a, formula, t)
+}
+
+/// The assumed literals of a goal, indexed (see the module docs). Kept by a worker and refilled
+/// when it asks about another goal.
+#[derive(Default)]
+pub(crate) struct Assumed {
+    /// The goal the literals are of; holding its sequent keeps the address of its sides unique.
+    goal: Option<Sequent>,
+    lits: Vec<Lit>,
+    /// The literals by the hash of their atom ([`ground_hash`]), in order.
+    by_hash: FxMap<u64, SmallVec<[u32; 2]>>,
+    /// The literals whose atom is a comparison, in order.
+    comparisons: Vec<u32>,
+    /// [`ground_hash`] of the terms hashed so far.
+    hashes: FxMap<TermIdx, u64>,
+}
+
+impl Assumed {
+    /// Forgets everything: the indices may denote other terms in another pool.
+    pub(crate) fn clear(&mut self) {
+        *self = Assumed::default();
+    }
+
+    /// Makes `seq` the goal, unless it is already.
+    fn set_goal(&mut self, pool: &TermPool, ops: &TriggerOps, seq: &Sequent) {
+        let same_side =
+            |a: &[TermIdx], b: &[TermIdx]| a.as_ptr() == b.as_ptr() && a.len() == b.len();
+        if self.goal.as_ref().is_some_and(|g| {
+            same_side(g.antecedent(), seq.antecedent()) && same_side(g.succedent(), seq.succedent())
+        }) {
+            return;
+        }
+        if self.hashes.len() > 1 << 20 {
+            self.hashes.clear();
+        }
+        self.goal = Some(seq.clone());
+        self.lits.clear();
+        self.by_hash.clear();
+        self.comparisons.clear();
+        for (side, f) in seq.iter() {
+            if ops.has(pool, f, UNIVERSAL | EXISTENTIAL) {
+                continue;
+            }
+            let mut l = strip(pool, ops, f, false);
+            l.neg ^= side == Side::Succedent;
+            let i = self.lits.len() as u32;
+            let h = ground_hash(pool, &mut self.hashes, l.atom);
+            self.by_hash.entry(h).or_default().push(i);
+            if ops.arith.is_comparison(pool, l.atom) {
+                self.comparisons.push(i);
+            }
+            self.lits.push(l);
+        }
+    }
+}
+
+/// A hash of the structure of `t`: equal for terms that [`same`] relates (operators, with their
+/// variables, and the hashes of the arguments).
+fn ground_hash(pool: &TermPool, memo: &mut FxMap<TermIdx, u64>, t: TermIdx) -> u64 {
+    if let Some(&h) = memo.get(&t) {
+        return h;
+    }
+    let subs: SmallVec<[u64; 4]> = pool
+        .subs_of(t)
+        .iter()
+        .map(|&s| ground_hash(pool, memo, s))
+        .collect();
+    let h = combine(pool, t, &subs);
+    memo.insert(t, h);
+    h
+}
+
+fn combine(pool: &TermPool, t: TermIdx, subs: &[u64]) -> u64 {
+    let mut h = dale_util::hash::Fx::default();
+    pool.op_of(t).hash(&mut h);
+    subs.hash(&mut h);
+    h.finish()
+}
+
+/// [`ground_hash`] of the matrix term `t` read with `sub`, at `depth` binders below the context
+/// of the matrix; `None` if it has another variable of the prefix, so that it equals no term of
+/// the goal.
+fn pattern_hash(
+    pool: &TermPool,
+    memo: &mut FxMap<TermIdx, u64>,
+    sub: &Sub,
+    t: TermIdx,
+    depth: u32,
+) -> Option<u64> {
+    if pool[t].loose() <= depth {
+        return Some(ground_hash(pool, memo, t));
+    }
+    if let Some(k) = pool[pool.op_of(t)]
+        .var_index()
+        .filter(|&k| k >= depth as u64)
+    {
+        return ((k - depth as u64) as u32 == sub.var).then(|| ground_hash(pool, memo, sub.t));
+    }
+    let op = &pool[pool.op_of(t)];
+    let mut subs: SmallVec<[u64; 4]> = SmallVec::new();
+    for (i, &s) in pool.subs_of(t).iter().enumerate() {
+        subs.push(pattern_hash(
+            pool,
+            memo,
+            sub,
+            s,
+            depth + u32::from(op.binds(i)),
+        )?);
+    }
+    Some(combine(pool, t, &subs))
+}
+
+/// [`predict`] with the worker's assumed literals.
+pub(crate) fn predict_cached(
+    pool: &TermPool,
+    ops: &TriggerOps,
+    assumed: &mut Assumed,
+    seq: &Sequent,
+    formula: TermIdx,
+    t: TermIdx,
+) -> Option<i64> {
+    assumed.set_goal(pool, ops, seq);
+    predict_with(pool, ops, assumed, formula, t)
+}
+
+fn predict_with(
+    pool: &TermPool,
+    ops: &TriggerOps,
+    a: &mut Assumed,
+    formula: TermIdx,
+    t: TermIdx,
+) -> Option<i64> {
     if !ops.has(pool, formula, UNIVERSAL) {
         return None;
     }
@@ -62,19 +207,12 @@ pub(crate) fn predict(
         matrix = pool.subs_of(matrix)[0];
     }
     let sub = Sub { var: prefix - 1, t };
-    let mut assumed: Vec<Lit> = Vec::new();
-    for (side, f) in seq.iter() {
-        if ops.has(pool, f, UNIVERSAL | EXISTENTIAL) {
-            continue;
-        }
-        let mut l = strip(pool, ops, f, false);
-        l.neg ^= side == Side::Succedent;
-        assumed.push(l);
-    }
+    // the units the clauses refine to, assumed after the goal's literals
+    let mut units: Vec<Lit> = Vec::new();
     let mut clauses = Vec::new();
     triggers::flatten(pool, ops, matrix, CONJUNCTION, &mut clauses);
     let mut cost: i64 = 1;
-    let (mut open, mut units) = (false, false);
+    let (mut open, mut has_units) = (false, false);
     let mut disjuncts = Vec::new();
     'clauses: for c in clauses {
         disjuncts.clear();
@@ -82,7 +220,7 @@ pub(crate) fn predict(
         let mut left: Vec<Lit> = Vec::new();
         for &d in &disjuncts {
             let l = strip(pool, ops, d, true);
-            match decide(pool, ops, &sub, l, &assumed) {
+            match decide(pool, ops, &sub, l, a, &units) {
                 Some(true) => continue 'clauses,
                 Some(false) => {}
                 None => {
@@ -95,8 +233,8 @@ pub(crate) fn predict(
         match left.len() {
             0 => return Some(0),
             1 => {
-                units = true;
-                assumed.push(left[0]);
+                has_units = true;
+                units.push(left[0]);
             }
             n => {
                 open = true;
@@ -104,7 +242,7 @@ pub(crate) fn predict(
             }
         }
     }
-    Some(if !open && !units { -1 } else { cost })
+    Some(if !open && !has_units { -1 } else { cost })
 }
 
 /// `t` without its negations.
@@ -117,8 +255,16 @@ fn strip(pool: &TermPool, ops: &TriggerOps, mut t: TermIdx, pat: bool) -> Lit {
     Lit { atom: t, neg, pat }
 }
 
-/// `Some(true)` if `l` is proved, `Some(false)` if it is refuted, `None` if undecided.
-fn decide(pool: &TermPool, ops: &TriggerOps, sub: &Sub, l: Lit, assumed: &[Lit]) -> Option<bool> {
+/// `Some(true)` if `l` is proved, `Some(false)` if it is refuted, `None` if undecided: by itself,
+/// or by the first literal of the goal (`a`), then of `units`, that decides it.
+fn decide(
+    pool: &TermPool,
+    ops: &TriggerOps,
+    sub: &Sub,
+    l: Lit,
+    a: &mut Assumed,
+    units: &[Lit],
+) -> Option<bool> {
     if ops.has(pool, l.atom, TRUTH) {
         return Some(!l.neg);
     }
@@ -147,24 +293,56 @@ fn decide(pool: &TermPool, ops: &TriggerOps, sub: &Sub, l: Lit, assumed: &[Lit])
     if let Some(b) = arith.decide(pool, (l.atom, l.pat), l.neg, &leaf, &eq) {
         return Some(b);
     }
-    for a in assumed {
-        if same(pool, sub, (l.atom, l.pat), (a.atom, a.pat), 0) {
-            return Some(a.neg == l.neg);
+    let by = |m: &Lit| -> Option<bool> {
+        if same(pool, sub, (l.atom, l.pat), (m.atom, m.pat), 0) {
+            return Some(m.neg == l.neg);
         }
-        let from = arith.decide_from(
+        arith.decide_from(
             pool,
             (l.atom, l.pat),
             l.neg,
-            (a.atom, a.pat),
-            a.neg,
+            (m.atom, m.pat),
+            m.neg,
             &leaf,
             &eq,
-        );
-        if from.is_some() {
-            return from;
+        )
+    };
+    // the goal's literals that can decide `l`, in order: those whose atom may be the same, and
+    // the comparisons
+    let same_hash = if l.pat {
+        pattern_hash(pool, &mut a.hashes, sub, l.atom, 0)
+    } else {
+        Some(ground_hash(pool, &mut a.hashes, l.atom))
+    };
+    let empty = SmallVec::new();
+    let bucket = same_hash.and_then(|h| a.by_hash.get(&h)).unwrap_or(&empty);
+    let (mut i, mut j) = (0, 0);
+    loop {
+        let next = match (bucket.get(i), a.comparisons.get(j)) {
+            (None, None) => break,
+            (Some(&x), Some(&y)) if x == y => {
+                i += 1;
+                j += 1;
+                x
+            }
+            (Some(&x), Some(&y)) if x < y => {
+                i += 1;
+                x
+            }
+            (Some(&x), None) => {
+                i += 1;
+                x
+            }
+            (_, Some(&y)) => {
+                j += 1;
+                y
+            }
+        };
+        if let Some(b) = by(&a.lits[next as usize]) {
+            return Some(b);
         }
     }
-    None
+    units.iter().find_map(by)
 }
 
 fn same_lit(pool: &TermPool, sub: &Sub, a: Lit, b: Lit) -> bool {

@@ -183,6 +183,15 @@ impl ArithOps {
         }
     }
 
+    /// Whether `t` is a comparison: only those can decide another comparison
+    /// ([`decide_from`](Self::decide_from)).
+    pub(crate) fn is_comparison(&self, pool: &TermPool, t: TermIdx) -> bool {
+        matches!(
+            self.role(pool, t),
+            Some(Role::Le | Role::Lt | Role::Ge | Role::Gt)
+        )
+    }
+
     fn role(&self, pool: &TermPool, t: TermIdx) -> Option<Role> {
         self.roles.get(&pool[pool.op_of(t)].decl()).copied()
     }

@@ -248,7 +248,7 @@ impl CostModel for CompiledCosts {
             {
                 for (_, f) in cx.seq.iter() {
                     for &t in cache
-                        .matches(pool, &self.trigger_ops, e.term, var, f)
+                        .matches_ref(pool, &self.trigger_ops, e.term, var, f)
                         .iter()
                     {
                         if seen.insert(t) {
@@ -271,6 +271,7 @@ impl CostModel for CompiledCosts {
             let extra = eval::to_cost(
                 Ev::new(&c, &self.order, &self.trigger_ops, spec.slots)
                     .with_polarities(&cache.polarities)
+                    .with_assumed(&cache.assumed)
                     .eval(&spec.cost),
             )
             .unwrap_or(Cost::TOP);

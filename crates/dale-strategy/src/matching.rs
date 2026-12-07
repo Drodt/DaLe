@@ -44,6 +44,8 @@ pub struct InstCache {
     matches: FxMap<(TermIdx, u32, TermIdx), Arc<[TermIdx]>>,
     /// The polarities of formulas, for the tie-break of instances (`polarity_occurrences`).
     pub(crate) polarities: std::cell::RefCell<crate::eval::Polarities>,
+    /// The assumed literals of the goal last asked about, for predicting instances.
+    pub(crate) assumed: std::cell::RefCell<crate::predict::Assumed>,
 }
 
 impl InstCache {
@@ -53,6 +55,7 @@ impl InstCache {
         self.triggers.clear();
         self.matches.clear();
         self.polarities.get_mut().clear();
+        self.assumed.get_mut().clear();
     }
 
     /// The triggers of `formula`.
@@ -80,6 +83,18 @@ impl InstCache {
         var: u32,
         formula: TermIdx,
     ) -> Arc<[TermIdx]> {
+        self.matches_ref(pool, ops, trigger, var, formula).clone()
+    }
+
+    /// [`matches`](Self::matches), borrowed: no reference count to change.
+    pub(crate) fn matches_ref(
+        &mut self,
+        pool: &mut TermPool,
+        ops: &TriggerOps,
+        trigger: TermIdx,
+        var: u32,
+        formula: TermIdx,
+    ) -> &Arc<[TermIdx]> {
         self.matches
             .entry((trigger, var, formula))
             .or_insert_with(|| {
@@ -87,7 +102,6 @@ impl InstCache {
                 matches_in(pool, ops, trigger, var, formula, &mut out);
                 out.into()
             })
-            .clone()
     }
 }
 

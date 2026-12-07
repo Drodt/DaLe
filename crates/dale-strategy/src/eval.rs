@@ -661,6 +661,8 @@ pub(crate) struct Ev<'a, 'c> {
     walked: Option<Walk>,
     /// The worker's polarities of formulas, if the caller has them (instantiation).
     polarities: Option<&'a std::cell::RefCell<Polarities>>,
+    /// The worker's assumed literals of the goal, if the caller has them (instantiation).
+    assumed: Option<&'a std::cell::RefCell<predict::Assumed>>,
 }
 
 impl<'a, 'c> Ev<'a, 'c> {
@@ -696,12 +698,19 @@ impl<'a, 'c> Ev<'a, 'c> {
             locals: SmallVec::from_elem(Val::Err, slots as usize),
             walked: None,
             polarities: None,
+            assumed: None,
         }
     }
 
     /// Evaluates `polarity_occurrences` with the worker's cache of formula polarities.
     pub(crate) fn with_polarities(mut self, p: &'a std::cell::RefCell<Polarities>) -> Self {
         self.polarities = Some(p);
+        self
+    }
+
+    /// Evaluates `predict_instance` with the worker's assumed literals.
+    pub(crate) fn with_assumed(mut self, a: &'a std::cell::RefCell<predict::Assumed>) -> Self {
+        self.assumed = Some(a);
         self
     }
 
@@ -1093,9 +1102,18 @@ impl<'a, 'c> Ev<'a, 'c> {
                 _ => Val::Err,
             },
             B::PredictInstance => match (term(0), term(1)) {
-                (Some(f), Some(t)) => {
-                    predict::predict(pool, self.roles, self.cx.seq, f, t).map_or(Val::Err, Val::Int)
+                (Some(f), Some(t)) => match self.assumed {
+                    Some(a) => predict::predict_cached(
+                        pool,
+                        self.roles,
+                        &mut a.borrow_mut(),
+                        self.cx.seq,
+                        f,
+                        t,
+                    ),
+                    None => predict::predict(pool, self.roles, self.cx.seq, f, t),
                 }
+                .map_or(Val::Err, Val::Int),
                 _ => Val::Err,
             },
             B::NotApplied | B::NotAppliedModPos => {
@@ -1133,6 +1151,10 @@ impl<'a, 'c> Ev<'a, 'c> {
 pub(crate) struct Polarities {
     /// Per formula, side and connectives: [`formula_polarities`].
     of: FxMap<(TermIdx, Side, Conns), FxMap<TermIdx, bool>>,
+    /// The goal of `results`; holding its sequent keeps the address of its sides unique.
+    goal: Option<dale_logic::Sequent>,
+    /// The results for the terms asked about in `goal` (several instances share a term).
+    results: FxMap<(TermIdx, Conns), i64>,
 }
 
 impl Polarities {
@@ -1142,6 +1164,8 @@ impl Polarities {
     /// Forgets everything: the indices may denote other terms in another pool.
     pub(crate) fn clear(&mut self) {
         self.of.clear();
+        self.goal = None;
+        self.results.clear();
     }
 
     /// [`polarity_occurrences`], from the cached polarities of the formulas of `seq`.
@@ -1152,6 +1176,17 @@ impl Polarities {
         seq: &dale_logic::Sequent,
         t: TermIdx,
     ) -> i64 {
+        let same_side =
+            |a: &[TermIdx], b: &[TermIdx]| a.as_ptr() == b.as_ptr() && a.len() == b.len();
+        if !self.goal.as_ref().is_some_and(|g| {
+            same_side(g.antecedent(), seq.antecedent()) && same_side(g.succedent(), seq.succedent())
+        }) {
+            self.goal = Some(seq.clone());
+            self.results.clear();
+        }
+        if let Some(&n) = self.results.get(&(t, *c)) {
+            return n;
+        }
         if self.of.len() > Self::MAX {
             self.of.clear();
         }
@@ -1166,6 +1201,7 @@ impl Polarities {
                 n += 1 + i64::from(constant && goal);
             }
         }
+        self.results.insert((t, *c), n);
         n
     }
 }
