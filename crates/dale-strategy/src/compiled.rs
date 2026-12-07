@@ -247,7 +247,10 @@ impl CostModel for CompiledCosts {
                 .filter(|e| e.vars & first != 0 && !e.needs_unify)
             {
                 for (_, f) in cx.seq.iter() {
-                    for &t in cache.matches(pool, e.term, var, f).iter() {
+                    for &t in cache
+                        .matches(pool, &self.trigger_ops, e.term, var, f)
+                        .iter()
+                    {
                         if seen.insert(t) {
                             terms.push(t);
                         }

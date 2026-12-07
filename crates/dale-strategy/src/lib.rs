@@ -39,10 +39,10 @@
 //!   ([`UniTrigger::needs_unify`](triggers::UniTrigger::needs_unify), skipped for now). DaLe has
 //!   no metavariables: the de Bruijn variables of the other formula, or the existential prefix
 //!   variables, have to be treated as unifiable. After the regression tests E1–E4 run.
-//! * TODO (gamma, theory solving): solving at a failed position (KeY's `solveByTheory`, e.g.
-//!   `i + 1` against `t` gives `i := t - 1`). Theory knowledge, so supplied by the theories as
-//!   solving rules in `.dale` (keeps the Rust code free of operator names) rather than a Rust hook
-//!   per theory. Matters for Int, Seq and Heap triggers (E5, E6).
+//! * Theory solving (KeY's `solveForVariable`) is done for integers, by the `arith` module over
+//!   the `\arithmetic` roles: an affine index below the top of a trigger is solved where it does
+//!   not match. TODO: other kinds of solving (bit vectors, strings), if a theory needs them, as
+//!   solving rules in `.dale` tried where no role applies.
 //! * TODO (gamma, sorts): an instance whose sort is a supersort of the variable's sort is dropped
 //!   (by [`Bindings::set`](dale_logic::Bindings::set)); KeY casts it (`HeuristicInstantiation`).
 //!   If needed, a `\cast` trigger role.
@@ -93,6 +93,7 @@
 //! [`Theory`]: dale_theory::Theory
 
 mod agenda;
+mod arith;
 mod cache;
 mod candidate;
 mod compiled;

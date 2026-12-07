@@ -33,6 +33,7 @@
 use dale_logic::{OpDeclId, TermIdx, TermPool};
 use dale_theory::TriggerDecls;
 
+use crate::arith::ArithOps;
 use crate::hash::FxMap;
 
 pub(crate) const UNIVERSAL: u16 = 1;
@@ -57,6 +58,8 @@ pub struct TriggerOps {
     prefer: FxMap<OpDeclId, Option<Box<[u32]>>>,
     /// `\branches`: the positions of the branches.
     branches: FxMap<OpDeclId, Box<[u32]>>,
+    /// The arithmetic roles.
+    pub(crate) arith: ArithOps,
 }
 
 impl TriggerOps {
@@ -82,6 +85,7 @@ impl TriggerOps {
             flags,
             prefer: d.prefer_enclosing.iter().cloned().collect(),
             branches: d.branches.iter().cloned().collect(),
+            arith: ArithOps::new(d),
         }
     }
 

@@ -20,13 +20,16 @@
 //! literals are compared with `x` read as `t` (only the first variable of the prefix is
 //! instantiated, as in KeY; literals with the other variables are never decided).
 //!
-//! TODO: theory decisions of literals (KeY's `decideStrippedSelf` / `decideFromAxiom` of the
-//! theory supports: integer comparisons, ...), from the theories' roles (step 6).
+//! Integer comparisons (and equations of integers) are decided by the `arith` module, on their
+//! own (`1 <= 2`, `t < t + 1`) and from an assumed comparison (`t <= c` from `t <= c - 1`), as
+//! KeY's `IntegerTheorySupport` does with `HandleArith`.
+//!
 //! TODO: KeY normalises the literals modulo the goal's equations (its `Congruence`); here they
 //! are compared syntactically.
 
 use dale_logic::{Sequent, Side, TermIdx, TermPool};
 
+use crate::arith::Atom;
 use crate::triggers::{
     self, CONJUNCTION, DISJUNCTION, EQUALITY, EXISTENTIAL, FALSITY, NEGATION, TRUTH, TriggerOps,
     UNIVERSAL,
@@ -122,16 +125,46 @@ fn decide(pool: &TermPool, ops: &TriggerOps, sub: &Sub, l: Lit, assumed: &[Lit])
     if ops.has(pool, l.atom, FALSITY) {
         return Some(l.neg);
     }
+    let leaf = |(a, pat): Atom| {
+        (pat && pool[a].loose() > 0 && pool[pool.op_of(a)].var_index() == Some(sub.var as u64))
+            .then_some((sub.t, false))
+    };
+    let eq = |x: Atom, y: Atom| same(pool, sub, x, y, 0);
+    let arith = &ops.arith;
     if ops.has(pool, l.atom, EQUALITY) {
         let s = pool.subs_of(l.atom);
         if same(pool, sub, (s[0], l.pat), (s[1], l.pat), 0) {
             return Some(!l.neg);
         }
+        // sides that differ by a constant (KeY's `HandleArith`, `a == b`)
+        let side = |i: usize| arith.poly(pool, (s[i], l.pat), &leaf, &eq);
+        if let (Some(a), Some(b)) = (side(0), side(1))
+            && let Some(d) = arith.difference(a, b, &eq)
+        {
+            return Some((d == 0) != l.neg);
+        }
     }
-    assumed
-        .iter()
-        .find(|a| same(pool, sub, (l.atom, l.pat), (a.atom, a.pat), 0))
-        .map(|a| a.neg == l.neg)
+    if let Some(b) = arith.decide(pool, (l.atom, l.pat), l.neg, &leaf, &eq) {
+        return Some(b);
+    }
+    for a in assumed {
+        if same(pool, sub, (l.atom, l.pat), (a.atom, a.pat), 0) {
+            return Some(a.neg == l.neg);
+        }
+        let from = arith.decide_from(
+            pool,
+            (l.atom, l.pat),
+            l.neg,
+            (a.atom, a.pat),
+            a.neg,
+            &leaf,
+            &eq,
+        );
+        if from.is_some() {
+            return from;
+        }
+    }
+    None
 }
 
 fn same_lit(pool: &TermPool, sub: &Sub, a: Lit, b: Lit) -> bool {

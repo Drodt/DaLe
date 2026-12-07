@@ -494,3 +494,58 @@ fn std_gamma_decides_reflexive_equations() {
     assert!(!got.contains(&"c".to_string()), "{got:?}");
     assert!(got.contains(&"d".to_string()), "{got:?}");
 }
+
+/// Integer declarations: `fi`'s argument is `\preferEnclosing`, so that a trigger `fi(x + 1)` is
+/// solved where it meets `fi(t)` (as a sequence read in KeY).
+const INT_DECLS: &str = "\\use std::Int::*;
+  \\predicates { qi(int); } \\functions { fi(int) -> int; ci -> int; di -> int; }
+  \\triggers { \\preferEnclosing fi(0); }";
+
+fn run_int(seq: &str) -> (Theory, Outcome, Vec<String>) {
+    let mut th = prop_problem_with(
+        INT_DECLS,
+        &format!("\\use std::FOL::*; \\use std::Eq::*; \\use std::Int::*; {seq}"),
+    );
+    let s = th.problem.clone().unwrap();
+    let costs = CompiledCosts::new(&th);
+    let out = prove_theory(&mut th, &costs, s, &cfg());
+    let got = instances(&th, &out).into_iter().map(|(_, t)| t).collect();
+    (th, out, got)
+}
+
+/// Comparisons decided on their own (KeY's `HandleArith`): `3 <= 5` makes the instance `3`
+/// useless; `7` refutes both literals, so the prediction says it closes the goal (`Int` has no
+/// rules yet to close `7 <= 5`, so the proof does not).
+#[test]
+fn std_gamma_decides_integer_comparisons() {
+    let (_, _, got) = run_int(
+        "all<int>(or(leq(var(0), Z(_5(num))), qi(var(0)))) ==> qi(Z(_3(num))), qi(Z(_7(num)))",
+    );
+    assert!(
+        !got.is_empty() && got.iter().all(|t| t == "Z(_7(num))"),
+        "{got:?}"
+    );
+}
+
+/// Comparisons decided from an assumed one: `ci < 5` follows from `ci <= 3`, so the instance
+/// `ci` is useless.
+#[test]
+fn std_gamma_decides_comparisons_from_assumptions() {
+    let (_, _, got) = run_int(
+        "leq(ci, Z(_3(num))), all<int>(or(lt(var(0), Z(_5(num))), qi(var(0)))) ==> qi(ci), qi(di)",
+    );
+    assert!(!got.contains(&"ci".to_string()), "{got:?}");
+    assert!(got.contains(&"di".to_string()), "{got:?}");
+}
+
+/// Solving (KeY's `solveForVariable`, E6): the trigger `fi(x + 1)` meets `fi(ci)`, and `x + 1 =
+/// ci` is solved to `x = ci - 1`.
+#[test]
+fn std_gamma_solves_affine_indices() {
+    let (_, _, got) = run_int("all<int>(qi(fi(add(var(0), Z(_1(num)))))) ==> qi(fi(ci))");
+    assert_eq!(
+        got.first().map(String::as_str),
+        Some("add(ci, Z(negLit(_1(num))))"),
+        "{got:?}"
+    );
+}
