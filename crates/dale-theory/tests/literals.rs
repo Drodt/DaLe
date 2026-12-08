@@ -7,7 +7,7 @@ use dale_theory::Theory;
 
 fn int_problem(seq: &str) -> (Theory, Sequent) {
     let text = format!(
-        "\\theory D {{ \\use std::Prop::*; \\use std::Eq::*; \\use std::Int::*; \\functions {{ x -> int; }} }}\n\
+        "\\theory D {{ \\use std::Prop::*; \\use std::Eq::*; \\use std::Int::*; \\functions {{ x -> int; y -> int; z -> int; }} }}\n\
          \\problem {{ \\use std::Prop::*; \\use std::Eq::*; \\use std::Int::*; \\use D::*;\n  {seq}\n}}\n"
     );
     let th = Theory::load_text("Lit.dale", text).unwrap_or_else(|e| panic!("{e}"));
@@ -203,4 +203,81 @@ fn eval_operators_are_checked() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("need the number literals"), "{e}");
+}
+
+#[test]
+fn rounding_to_the_smallest_remainder() {
+    use dale_logic::numeral::divide_min_rem;
+    // KeY's `Monomial.divide`: the remainder smallest by absolute value, positive before negative
+    for (a, c, q) in [
+        (7, 2, 3),
+        (-7, 2, -4),
+        (5, 3, 2),
+        (4, 3, 1),
+        (-5, 3, -2),
+        (7, -2, -3),
+        (6, 3, 2),
+    ] {
+        assert_eq!(
+            divide_min_rem(&BigInt::from(a), &BigInt::from(c)),
+            BigInt::from(q),
+            "{a} / {c}"
+        );
+    }
+}
+
+fn show_all(th: &Theory, s: &Sequent, side: Side) -> Vec<String> {
+    s.semisequent(side)
+        .iter()
+        .map(|&f| th.pool.show_term(th.names(), f).to_string())
+        .collect()
+}
+
+#[test]
+fn apply_eq_monomials_divides_by_the_equation() {
+    let (mut th, seq) = int_problem(&format!(
+        "eq(mul(x, {}), y) ==> eq(mul(mul(x, x), {}), z)",
+        lit(&BigInt::from(2)),
+        lit(&BigInt::from(7))
+    ));
+    // the dividend over 2x is x * 3 (7 = 3 * 2 + 1: remainder 1 beats -1)
+    let got = rewrite_anywhere(&mut th, "apply_eq_monomials", &seq);
+    assert_eq!(
+        got.as_deref(),
+        Some(
+            "eq(add(mul(mul(x, Z(_3(num))), add(y, mul(mul(x, Z(_2(num))), Z(negLit(_1(num)))))), \
+             mul(mul(x, x), Z(_7(num)))), z)"
+        )
+    );
+}
+
+#[test]
+fn critical_pairs_of_equations() {
+    let (mut th, seq) = int_problem(&format!(
+        "eq(mul(x, {}), y), eq(mul(x, {}), z), eq(mul(x, {}), y) ==>",
+        lit(&BigInt::from(2)),
+        lit(&BigInt::from(3)),
+        lit(&BigInt::from(0))
+    ));
+    let r = th.rule_named("polySimp_critPair").unwrap();
+    let rule = &th.rules[r as usize];
+    let mut b = Bindings::new(rule);
+    let mut ms = Vec::new();
+    let _ = match_sequent(&th.pool, rule, &seq, &mut b, &mut |m| {
+        ms.push(m.clone());
+        ControlFlow::Continue(())
+    });
+    // not with the equation of coefficient 0, as assumption or find: pairs of the two others,
+    // and each with itself
+    assert_eq!(ms.len(), 4);
+    let mut added = Vec::new();
+    for m in &ms {
+        let a = apply_rule(&mut th.pool, rule, r, &seq, None, m, SortCheck::Enforce).unwrap();
+        let ante = show_all(&th, &a.branches[0].sequent, Side::Antecedent);
+        added.push(ante.last().unwrap().clone());
+    }
+    // 3 * (2x - y) + 2 * (z - 3x) = 0
+    let want = "eq(add(mul(Z(_3(num)), add(mul(Z(negLit(_1(num))), y), mul(x, Z(_2(num))))), \
+                mul(Z(_2(num)), add(z, mul(Z(negLit(_1(num))), mul(x, Z(_3(num))))))), Z(_0(num)))";
+    assert!(added.iter().any(|f| f == want), "{added:#?}");
 }

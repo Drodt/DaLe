@@ -304,7 +304,7 @@ impl Ctx<'_> {
             .rule
             .evals
             .iter()
-            .all(|&t| crate::apply::tmpl_value(self.pool, self.rule, b, t).is_some())
+            .all(|&t| crate::apply::tmpl_evaluable(self.pool, self.rule, b, t))
     }
 
     /// Matches the remaining find steps against sequent formulas, then the `\assumes` patterns,

@@ -81,8 +81,9 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// Gives the signature the operators of number literals (from the `\\numerals` and `\\digits`
-/// triggers, and `\\truth` for comparisons), which `\\eval` operators need.
+/// Gives the signature the operators of number literals (from the `\numerals` and `\digits`
+/// triggers, `\truth` for comparisons, the multiplication of `\arithmetic` for monomials),
+/// which `\eval` operators need.
 fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(), LoadError> {
     let evals: Vec<_> = sig
         .op_decls()
@@ -110,12 +111,19 @@ fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(),
             "comparing \\eval operators need the \\truth and \\falsity triggers".into(),
         ]));
     }
+    let mul = t.arithmetic.first().map(|a| a[2]);
+    if mul.is_none() && evals.iter().any(|(_, e)| e.is_monomial()) {
+        return Err(LoadError::Signature(vec![
+            "monomial \\eval operators need the multiplication (\\arithmetic trigger)".into(),
+        ]));
+    }
     sig.set_numerals(dale_logic::Numerals {
         lit,
         end,
         neg,
         digits,
         truth,
+        mul,
     });
     Ok(())
 }

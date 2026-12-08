@@ -14,6 +14,10 @@
 //! truth constants. The matcher only accepts matches for which every evaluated operator of the
 //! rule's templates can be evaluated (both arguments literals, no division by zero, a
 //! non-negative exponent of bounded size), so that applying a match never fails.
+//!
+//! The monomial operators (KeY's `#divideMonomials`, `#divideLCRMonomials`) take any terms: a
+//! term is read as a [`Monomial`], a product (by the multiplication of [`Numerals::mul`]) of a
+//! coefficient (the product of its literals) and its other factors.
 
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -36,6 +40,9 @@ pub struct Numerals {
     pub digits: [OpDeclId; 10],
     /// `true` and `false`, if declared: needed by the comparison operators.
     pub truth: Option<[OpDeclId; 2]>,
+    /// The multiplication (`mul(int, int) -> int`), if declared: needed by the monomial
+    /// operators.
+    pub mul: Option<OpDeclId>,
 }
 
 /// What an evaluated operator computes ([`crate::OpKind::Eval`]). The arithmetic
@@ -56,6 +63,14 @@ pub enum EvalOp {
     Leq,
     Geq,
     Eq,
+    /// `a / b` for monomials `a`, `b` (KeY's `#divideMonomials`): the factors of `a` without
+    /// those of `b` (as multisets), times the quotient of the coefficients rounded to the
+    /// smallest remainder ([`divide_min_rem`]); 0 if a coefficient is 0.
+    DivideMonomials,
+    /// For monomials `a`, `b` (KeY's `#divideLCRMonomials`): the least common reducible of
+    /// `a` and `b` divided by `b`, i.e. the factors of `a` without those of `b`, times
+    /// `coeff(a) / gcd(coeff(a), coeff(b))`. Not evaluable if a coefficient is 0.
+    DivideLcrMonomials,
 }
 
 /// The largest number of bits [`EvalOp::Pow`] computes a result of.
@@ -69,7 +84,7 @@ pub enum Value {
 }
 
 impl EvalOp {
-    pub const ALL: [EvalOp; 10] = [
+    pub const ALL: [EvalOp; 12] = [
         EvalOp::Add,
         EvalOp::Sub,
         EvalOp::Mul,
@@ -80,6 +95,8 @@ impl EvalOp {
         EvalOp::Leq,
         EvalOp::Geq,
         EvalOp::Eq,
+        EvalOp::DivideMonomials,
+        EvalOp::DivideLcrMonomials,
     ];
 
     /// The name used in `\eval(name)`.
@@ -95,6 +112,8 @@ impl EvalOp {
             EvalOp::Leq => "leq",
             EvalOp::Geq => "geq",
             EvalOp::Eq => "eq",
+            EvalOp::DivideMonomials => "divideMonomials",
+            EvalOp::DivideLcrMonomials => "divideLCRMonomials",
         }
     }
 
@@ -110,7 +129,13 @@ impl EvalOp {
         )
     }
 
-    /// The value for the arguments `a` and `b`, if the operator is defined there.
+    /// Whether the operator works on monomials (any terms) rather than on literals.
+    pub fn is_monomial(self) -> bool {
+        matches!(self, EvalOp::DivideMonomials | EvalOp::DivideLcrMonomials)
+    }
+
+    /// The value for the literal arguments `a` and `b`, if the operator is defined there
+    /// (`None` for the [monomial](Self::is_monomial) operators).
     pub fn apply(self, a: &BigInt, b: &BigInt) -> Option<Value> {
         Some(match self {
             EvalOp::Add => Value::Int(a + b),
@@ -123,6 +148,7 @@ impl EvalOp {
             EvalOp::Leq => Value::Bool(a <= b),
             EvalOp::Geq => Value::Bool(a >= b),
             EvalOp::Eq => Value::Bool(a == b),
+            EvalOp::DivideMonomials | EvalOp::DivideLcrMonomials => return None,
         })
     }
 }
@@ -168,6 +194,85 @@ pub fn pow(a: &BigInt, e: &BigInt) -> Option<BigInt> {
         return None;
     }
     Some(num_traits::pow::Pow::pow(a, e))
+}
+
+/// KeY's order on integers for reductions: by absolute value, a positive number below the
+/// negative one of the same absolute value.
+fn compare_red(a: &BigInt, b: &BigInt) -> std::cmp::Ordering {
+    a.abs().cmp(&b.abs()).then(b.sign().cmp(&a.sign()))
+}
+
+/// `a / c` rounded such that the remainder is smallest in KeY's reduction order (by absolute
+/// value, positive before negative), as KeY's `Monomial.divide`. `c` must not be 0.
+pub fn divide_min_rem(a: &BigInt, c: &BigInt) -> BigInt {
+    use std::cmp::Ordering::Less;
+    let mut q = a / c;
+    let mut r = a - &q * c;
+    loop {
+        let r1 = &r - c;
+        if compare_red(&r1, &r) == Less {
+            q += 1;
+            r = r1;
+            continue;
+        }
+        let r2 = &r + c;
+        if compare_red(&r2, &r) == Less {
+            q -= 1;
+            r = r2;
+            continue;
+        }
+        return q;
+    }
+}
+
+/// A monomial: `coeff` times the product of `parts` (in KeY's order: the last factor first).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Monomial {
+    pub parts: Vec<TermIdx>,
+    pub coeff: BigInt,
+}
+
+impl Monomial {
+    /// `a` without the elements of `b`, as multisets (KeY's `Monomial.difference`).
+    fn difference(a: &[TermIdx], b: &[TermIdx]) -> Vec<TermIdx> {
+        let mut res = a.to_vec();
+        for x in b {
+            if res.is_empty() {
+                break;
+            }
+            if let Some(i) = res.iter().position(|y| y == x) {
+                res.remove(i);
+            }
+        }
+        res
+    }
+
+    /// `self / by` ([`EvalOp::DivideMonomials`]; KeY's `by.reduce(self)`).
+    pub fn reduce(&self, by: &Monomial) -> Monomial {
+        if self.coeff.is_zero() || by.coeff.is_zero() {
+            return Monomial {
+                parts: Vec::new(),
+                coeff: BigInt::zero(),
+            };
+        }
+        Monomial {
+            parts: Self::difference(&self.parts, &by.parts),
+            coeff: divide_min_rem(&self.coeff, &by.coeff),
+        }
+    }
+
+    /// The least common reducible of `self` and `by`, divided by `by`
+    /// ([`EvalOp::DivideLcrMonomials`]; KeY's `by.divideLCR(self)`); `None` if a coefficient is 0.
+    pub fn divide_lcr(&self, by: &Monomial) -> Option<Monomial> {
+        if self.coeff.is_zero() || by.coeff.is_zero() {
+            return None;
+        }
+        let gcd = num_integer::Integer::gcd(&self.coeff, &by.coeff);
+        Some(Monomial {
+            parts: Self::difference(&self.parts, &by.parts),
+            coeff: &self.coeff / gcd,
+        })
+    }
 }
 
 impl Numerals {
@@ -257,6 +362,66 @@ impl TermPool {
         }
     }
 
+    /// `t` as a monomial: its factors (below `mul`) that are literals multiply the coefficient,
+    /// the others are its parts. `None` if the signature has no multiplication.
+    pub fn monomial(&self, t: TermIdx) -> Option<Monomial> {
+        let mul = self.signature().numerals()?.mul?;
+        let mut m = Monomial {
+            parts: Vec::new(),
+            coeff: BigInt::from(1),
+        };
+        let mut todo = vec![t];
+        // in order, as KeY's `Analyser`; KeY prepends the parts, so they are reversed at the end
+        while let Some(t) = todo.pop() {
+            if self[self.op_of(t)].decl() == mul {
+                let [a, b] = self.subs_of(t) else {
+                    return None;
+                };
+                todo.push(*b);
+                todo.push(*a);
+            } else if let Some(c) = self.literal_value(t) {
+                m.coeff *= c;
+            } else {
+                m.parts.push(t);
+            }
+        }
+        m.parts.reverse();
+        Some(m)
+    }
+
+    /// The term of a monomial, as KeY's `JMonomial.toTerm`: the parts multiplied from the left,
+    /// times the coefficient unless it is 1 (the coefficient alone without parts).
+    pub fn mk_monomial(&mut self, m: &Monomial) -> Result<TermIdx, LogicError> {
+        let mul = self
+            .signature()
+            .numerals()
+            .and_then(|n| n.mul)
+            .ok_or(LogicError::NoNumerals)?;
+        let mul = self.mk_op(mul, &[], &[])?;
+        let c = self.mk_literal(&m.coeff)?;
+        let Some((first, rest)) = m.parts.split_first() else {
+            return Ok(c);
+        };
+        let mut t = *first;
+        for p in rest {
+            t = self.mk(mul, &[t, *p])?;
+        }
+        if m.coeff != BigInt::from(1) {
+            t = self.mk(mul, &[t, c])?;
+        }
+        Ok(t)
+    }
+
+    /// The monomial operator `e` on `a` and `b`, if it is defined there.
+    pub fn eval_monomial(&self, e: EvalOp, a: TermIdx, b: TermIdx) -> Option<Monomial> {
+        let (a, b) = (self.monomial(a)?, self.monomial(b)?);
+        match e {
+            EvalOp::DivideMonomials => Some(a.reduce(&b)),
+            EvalOp::DivideLcrMonomials => a.divide_lcr(&b),
+            _ => None,
+        }
+    }
+
     /// The value `t` stands for as an argument of an evaluated operator: a literal's number.
     pub fn eval_value(&self, t: TermIdx) -> Option<Value> {
         self.literal_value(t).map(Value::Int)
@@ -279,6 +444,17 @@ impl TermPool {
     /// build. A term that cannot be evaluated (an argument is not a literal, a division by zero,
     /// ...) is returned as it is.
     pub fn eval_op(&mut self, t: TermIdx) -> Result<TermIdx, LogicError> {
+        if let OpKind::Eval(e) = self.signature().op_decl(self[self.op_of(t)].decl()).kind
+            && e.is_monomial()
+        {
+            let [a, b] = self.subs_of(t) else {
+                return Ok(t);
+            };
+            return match self.eval_monomial(e, *a, *b) {
+                Some(m) => self.mk_monomial(&m),
+                None => Ok(t),
+            };
+        }
         match self.eval_value_of(t) {
             Some(v) => self.mk_value(&v),
             None => Ok(t),

@@ -42,7 +42,7 @@ use crate::error::LogicError;
 use crate::ids::{SortIdx, TermIdx};
 use crate::index::RuleId;
 use crate::matcher::Bindings;
-use crate::numeral::Value;
+use crate::numeral::{EvalOp, Value};
 use crate::pattern::{Find, GenTmpl, Replace, Rule, SortReq, SvId, SvKind, TmplId, TmplNode};
 use crate::pool::TermPool;
 use crate::pos::{PosInOccurrence, PosInTerm, SortCheck};
@@ -413,6 +413,8 @@ fn instance_is_at(
             // a substitution is evaluated when built: not comparable without building it
             match pool.signature().op_decl(*decl).kind {
                 OpKind::Subst => return false,
+                // a monomial operator: not comparable without building it
+                OpKind::Eval(e) if e.is_monomial() => return false,
                 // an evaluated operator: compare its value
                 OpKind::Eval(_) => {
                     return tmpl_value(pool, rule, b, t).is_some_and(|v| match v {
@@ -464,6 +466,57 @@ pub(crate) fn tmpl_value(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId) 
     };
     let [x, y] = &args[..] else { return None };
     e.apply(&tmpl_int(pool, rule, b, *x)?, &tmpl_int(pool, rule, b, *y)?)
+}
+
+/// Whether the template `t` of an evaluated operator can be evaluated for the match `b` (see
+/// [`tmpl_value`]); the matcher only accepts matches for which this holds for all of them.
+pub(crate) fn tmpl_evaluable(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId) -> bool {
+    let TmplNode::App { decl, args, .. } = rule.tmpl(t) else {
+        return false;
+    };
+    match pool.signature().op_decl(*decl).kind {
+        // any terms are monomials, so dividing them only needs the multiplication
+        OpKind::Eval(EvalOp::DivideMonomials) => {
+            pool.signature().numerals().is_some_and(|n| n.mul.is_some())
+        }
+        OpKind::Eval(EvalOp::DivideLcrMonomials) => {
+            pool.signature().numerals().is_some_and(|n| n.mul.is_some())
+                && args
+                    .iter()
+                    .all(|&a| tmpl_coeff(pool, rule, b, a).is_some_and(|c| c != BigInt::ZERO))
+        }
+        OpKind::Eval(_) => tmpl_value(pool, rule, b, t).is_some(),
+        _ => false,
+    }
+}
+
+/// The coefficient of the monomial the template `t` builds (see [`TermPool::monomial`]), if it
+/// can be told without building it.
+fn tmpl_coeff(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId) -> Option<BigInt> {
+    let n = pool.signature().numerals()?;
+    match rule.tmpl(t) {
+        TmplNode::Ground(g) => Some(pool.monomial(*g)?.coeff),
+        TmplNode::Sv(sv) => Some(pool.monomial(b.get(*sv)?)?.coeff),
+        TmplNode::App { decl, args, .. } => {
+            if Some(*decl) == n.mul {
+                let mut c = BigInt::from(1);
+                for &a in args.iter() {
+                    c *= tmpl_coeff(pool, rule, b, a)?;
+                }
+                Some(c)
+            } else if *decl == n.lit {
+                tmpl_int(pool, rule, b, t)
+            } else {
+                match pool.signature().op_decl(*decl).kind {
+                    // the coefficient of a quotient is only known once it is built
+                    OpKind::Eval(e) if e.is_monomial() => None,
+                    OpKind::Eval(_) => tmpl_int(pool, rule, b, t),
+                    // a factor of its own
+                    _ => Some(BigInt::from(1)),
+                }
+            }
+        }
+    }
 }
 
 /// The number the template `t` builds, if it builds a literal.

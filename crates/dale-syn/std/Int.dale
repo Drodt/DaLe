@@ -46,6 +46,13 @@
     \rigid \eval(mul) lit_mul(int, int) -> int;
     \rigid \eval(div) lit_div(int, int) -> int;
     \rigid \eval(pow) lit_pow(int, int) -> int;
+    // On monomials, i.e. products of factors and literals (KeY's `#divideMonomials` and
+    // `#divideLCRMonomials`): `mono_div(a, b)` is `a / b`, the factors of `a` without those of
+    // `b` times the quotient of the coefficients (rounded to the smallest remainder, 0 if one
+    // is 0); `mono_div_lcr(a, b)` is the least common reducible of `a` and `b` divided by `b`
+    // (not evaluable if a coefficient is 0).
+    \rigid \eval(divideMonomials) mono_div(int, int) -> int;
+    \rigid \eval(divideLCRMonomials) mono_div_lcr(int, int) -> int;
   }
 
   \predicates {
@@ -147,6 +154,7 @@
     polySimp_expand { arith(SIMPLIFY) }
     polySimp_directEquations { arith(SOLVE) }
     polySimp_leftNonUnit { arith(ENLARGE) }
+    polySimp_saturate { arith(DEFAULT) }
 
     polySimp_elimSubNeg { arith(POLY_EXPAND) }
     polySimp_elimOneLeft { arith(POLY_EXPAND) }
@@ -177,6 +185,15 @@
     // TODO: `invertRight` the literal 0 and `invertLeft` a negative monomial, then
     // `LinearEquationCost.BALANCE`.
     polySimp_normalise { top }
+    // TODO: the find not directly below `mul`, the `\assumes` matched, and the equation's left
+    // side a monomial that reduces the find (`ReducibleMonomialsFeature`; for a find in an
+    // equation with two or more linear combinations only in the antecedent), then
+    // `LinearEquationCost.APPLY_EQ_MONOMIAL_TIEBREAK`.
+    polySimp_applyEq { top }
+    // TODO: the `\assumes` matched, `cpLeft1` smaller than `cpLeft2`
+    // (`MonomialsSmallerThanFeature`), and their least common reducible not trivial
+    // (`TrivialMonomialLCRFeature`).
+    polySimp_critPair { top }
     // TODO: KeY instantiates `aePseudoTargetFactor` (the quotient of the monomials).
     polySimp_applyEqPseudo { top }
     // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv` (the gcd of the
@@ -1204,6 +1221,27 @@
     // --------------------------------------------------------------------
     // normalisation of polynomials
     // --------------------------------------------------------------------
+
+    apply_eq_monomials {
+      \schemaVar applyEqDivisor: int;
+      \schemaVar i0: int;
+      \schemaVar applyEqDividend: int;
+      \assumes(eq(applyEqDivisor, i0) ==>)
+      \find(applyEqDividend)
+      \replacewith(add(mul(mono_div(applyEqDividend, applyEqDivisor), add(i0, mul(applyEqDivisor, Z(negLit(_1(num)))))), applyEqDividend))
+      \rulesets(polySimp_applyEq, apply_equations, notHumanReadable)
+    }
+
+    polySimp_critPair {
+      \schemaVar cpLeft1: int;
+      \schemaVar cpRight1: int;
+      \schemaVar cpLeft2: int;
+      \schemaVar cpRight2: int;
+      \assumes(eq(cpLeft1, cpRight1) ==>)
+      \find(eq(cpLeft2, cpRight2) ==>)
+      \add(eq(add(mul(mono_div_lcr(cpLeft2, cpLeft1), add(mul(Z(negLit(_1(num))), cpRight1), cpLeft1)), mul(mono_div_lcr(cpLeft1, cpLeft2), add(cpRight2, mul(Z(negLit(_1(num))), cpLeft2)))), Z(_0(num))) ==>)
+      \rulesets(polySimp_saturate, polySimp_critPair, notHumanReadable)
+    }
 
     polySimp_addLiterals {
       \schemaVar i: int;

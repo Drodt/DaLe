@@ -94,6 +94,7 @@ dependencies = [
  "dale-util",
  "hashbrown 0.15.5",
  "num-bigint",
+ "num-integer",
  "num-traits",
  "smallvec",
 ]
