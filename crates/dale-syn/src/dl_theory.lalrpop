@@ -437,7 +437,8 @@ SortModifiers: SortModifiers = {
 // Generic parameters and arguments are sorts: `Seq<E>`, `Seq<int>`.
 GenericParam: GenericParam = <name:Ident> => GenericParam { name, id: ctx.id() };
 
-// Terms of rules; generic arguments may be explicit (`all<S>(b)`, with a `\sortVar S`).
+// Terms of rules; generic arguments may be explicit (`all<S>(b)`, with a `\sortVar S`), and
+// number literals are meta arguments (`var(0)`, a de Bruijn index).
 Term: Term = {
     <start: @L> <p:Path> "(" <args:Comma<Term>> ")" <end: @R> => Term {
         id: ctx.id(),
@@ -458,7 +459,12 @@ Term: Term = {
         id: ctx.id(),
         span: ctx.span(start, end),
         kind: TermKind::Path(p)
-    }
+    },
+    <start: @L> <n:Int> <end: @R> => Term {
+        id: ctx.id(),
+        span: ctx.span(start, end),
+        kind: TermKind::Num(n as u64)
+    },
 }
 
 Rule: Rule = {

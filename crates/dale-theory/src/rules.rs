@@ -27,7 +27,12 @@
 //!   patterns does not occur in what `b` matched ([`Cond::NoFreeVar`]); `\notFreeIn(b, i)` names
 //!   the `i`-th binder outwards. `b` must occur in a pattern.
 //!
-//! Not supported yet (the rule is skipped with a message): meta arguments in rules, sort
+//! * `var(n)` is the variable of the `n`-th binder outwards in the same pattern or template (a
+//!   de Bruijn index, as in problems). Its sort is the one that binder binds; `var<S>(n)` states
+//!   it, and must agree. A binder written without generic arguments in a template (`exists(..)`)
+//!   leaves the sort unknown, so its variables need `var<S>(n)` there.
+//!
+//! Not supported yet (the rule is skipped with a message): other meta arguments in rules, sort
 //! variables inside other sorts (`Seq<S>`), a term in `\assumes` or `\add`.
 
 use dale_util::hash::FxMap;
@@ -35,8 +40,9 @@ use std::sync::Arc;
 
 use dale_logic::Side;
 use dale_logic::{
-    Cond, GenPat, GenTmpl, GoalTemplate, OpDeclId, PatId, Replace, Rule, RuleBuilder, Signature,
-    SortDeclId, SortIdx, SortReq, SvId, SvKind, TermIdx, TermPool, TmplId,
+    Cond, GenPat, GenTmpl, GoalTemplate, MetaPat, MetaValue, OpDeclId, OpKind, PatId, Replace,
+    Rule, RuleBuilder, Signature, SortDeclId, SortIdx, SortPat, SortReq, SvId, SvKind, TermIdx,
+    TermPool, TmplId, binds_arg,
 };
 use dale_syn::Parsed;
 use dale_syn::ir::{
@@ -91,6 +97,7 @@ pub(crate) fn lower_rules(
                     .map(|(i, p)| (p.id, i as u32))
                     .collect(),
                 slots: r.sort_vars.len() as u32,
+                binders: Vec::new(),
             };
             match l.rule(r) {
                 Ok(rule) => {
@@ -136,6 +143,18 @@ struct RuleLower<'a> {
     /// The generic slot of each `\sortVar` of the rule.
     sort_vars: FxMap<DefId, u32>,
     slots: u32,
+    /// The sorts the binders around the current subterm bind, innermost last.
+    binders: Vec<BoundSort>,
+}
+
+/// The sort a binder binds, as far as the rule states it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundSort {
+    Sort(SortIdx),
+    /// A `\sortVar` or a pattern's generic slot.
+    Slot(u32),
+    /// Inferred when the template is instantiated.
+    Unknown,
 }
 
 /// A generic argument written in a rule: a sort, or a `\sortVar` (its slot).
@@ -148,6 +167,8 @@ enum GenArg {
 enum Head<'ir> {
     Sv(SvId),
     Op(OpDeclId, &'ir [SortRef<'ir>], &'ir [Term<'ir>]),
+    /// `var(n)` or `var<S>(n)`.
+    Var(OpDeclId, &'ir [SortRef<'ir>], u64),
 }
 
 impl RuleLower<'_> {
@@ -346,6 +367,21 @@ impl RuleLower<'_> {
             return fail(t.span, "not an operator of the signature");
         };
         let d = self.sig.op_decl(op);
+        if d.kind == OpKind::BoundVar {
+            let [
+                Term {
+                    kind: TermKind::Num(n),
+                    ..
+                },
+            ] = subs
+            else {
+                return fail(t.span, "a bound variable is `var(n)`, with a number `n`");
+            };
+            if gens.len() > 1 {
+                return fail(t.span, "a bound variable has one sort argument");
+            }
+            return Ok(Head::Var(op, gens, *n));
+        }
         if !d.meta.is_empty() {
             return fail(
                 t.span,
@@ -358,34 +394,117 @@ impl RuleLower<'_> {
         Ok(Head::Op(op, gens, subs))
     }
 
-    /// The term, if it has no schema variables.
+    /// The term, if it has no schema variables and no sort variables, and the sorts of its
+    /// bound variables are known.
     fn ground(&mut self, t: &Term<'static>) -> Res2<Option<TermIdx>> {
-        let Head::Op(op, gens, subs) = self.head(t)? else {
-            return Ok(None);
+        let (op, gens, subs) = match self.head(t)? {
+            Head::Sv(_) => return Ok(None),
+            Head::Var(_, gens, n) => {
+                let BoundSort::Sort(s) = self.var_sort(t.span, gens, n)? else {
+                    return Ok(None);
+                };
+                let v = self.pool.mk_var(s, n);
+                return v.map(Some).map_err(|e| (Some(t.span), e.to_string()));
+            }
+            Head::Op(op, gens, subs) => (op, gens, subs),
         };
         if gens.iter().any(|g| self.sort_var(g).is_some()) {
             return Ok(None);
         }
+        let n_gens = self.sig.op_decl(op).generics.len();
+        let infer = gens.is_empty() && n_gens > 0;
+        let mut ga = Vec::with_capacity(gens.len());
+        for g in gens {
+            ga.push(self.sort(g)?);
+        }
+        let bound: Vec<BoundSort> = if infer {
+            vec![BoundSort::Unknown; n_gens]
+        } else {
+            ga.iter().map(|&s| BoundSort::Sort(s)).collect()
+        };
         let mut args = Vec::with_capacity(subs.len());
-        for s in subs {
-            match self.ground(s)? {
+        for (i, s) in subs.iter().enumerate() {
+            let x = self.under_binder(op, &bound, i, |l| l.ground(s))?;
+            match x {
                 Some(x) => args.push(x),
                 None => return Ok(None),
             }
         }
-        let n_gens = self.sig.op_decl(op).generics.len();
-        let r = if gens.is_empty() && n_gens > 0 {
+        let r = if infer {
             self.pool.mk_inferred(op, &[], &args)
         } else {
-            let mut ga = Vec::with_capacity(gens.len());
-            for g in gens {
-                ga.push(self.sort(g)?);
-            }
             self.pool
                 .mk_op(op, &ga, &[])
                 .and_then(|o| self.pool.mk(o, &args))
         };
         r.map(Some).map_err(|e| (Some(t.span), e.to_string()))
+    }
+
+    /// Runs `f` for the argument `i` of `op`, with the variable `op` binds there (if any) on the
+    /// binder stack. `gens` are the generic arguments of `op`.
+    fn under_binder<T>(
+        &mut self,
+        op: OpDeclId,
+        gens: &[BoundSort],
+        i: usize,
+        f: impl FnOnce(&mut Self) -> Res2<T>,
+    ) -> Res2<T> {
+        let bound = match &self.sig.op_decl(op).bind {
+            Some(b) if binds_arg(b.mask(), i) => Some(b.var_sort.clone()),
+            _ => None,
+        };
+        let Some(var_sort) = bound else {
+            return f(self);
+        };
+        let s = self.bound_sort(&var_sort, gens);
+        self.binders.push(s);
+        let r = f(self);
+        self.binders.pop();
+        r
+    }
+
+    /// The sort `p` of a binder's declaration with its generic arguments `gens`.
+    fn bound_sort(&mut self, p: &SortPat, gens: &[BoundSort]) -> BoundSort {
+        match p {
+            SortPat::Param(i) => gens.get(*i as usize).copied().unwrap_or(BoundSort::Unknown),
+            SortPat::Inst { decl, args } => {
+                let mut a = Vec::with_capacity(args.len());
+                for x in args {
+                    match self.bound_sort(x, gens) {
+                        BoundSort::Sort(s) => a.push(s),
+                        _ => return BoundSort::Unknown,
+                    }
+                }
+                self.pool
+                    .mk_sort(*decl, &a)
+                    .map_or(BoundSort::Unknown, BoundSort::Sort)
+            }
+        }
+    }
+
+    /// The sort of `var(n)` (`var<S>(n)` if `gens` has `S`) here.
+    fn var_sort(&mut self, span: Span, gens: &[SortRef<'static>], n: u64) -> Res2<BoundSort> {
+        let Some(i) = (self.binders.len() as u64)
+            .checked_sub(n + 1)
+            .map(|i| i as usize)
+        else {
+            return fail(span, format!("`var({n})` is not bound here"));
+        };
+        let bound = self.binders[i];
+        let Some(g) = gens.first() else {
+            return Ok(bound);
+        };
+        let stated = match self.gen_arg(g)? {
+            GenArg::Sort(s) => BoundSort::Sort(s),
+            GenArg::Var(i) => BoundSort::Slot(i),
+        };
+        if bound != BoundSort::Unknown && bound != stated {
+            return fail(
+                span,
+                format!("`var({n})` has another sort than its binder binds"),
+            );
+        }
+        Ok(stated)
     }
 
     fn pat(&mut self, t: &Term<'static>) -> Res2<PatId> {
@@ -395,6 +514,18 @@ impl RuleLower<'_> {
         let err = |e| (Some(t.span), format!("{e:?}"));
         match self.head(t)? {
             Head::Sv(sv) => self.b.sv(sv).map_err(err),
+            Head::Var(op, gens, n) => {
+                let g = match self.var_sort(t.span, gens, n)? {
+                    BoundSort::Sort(s) => GenPat::Exact(s),
+                    BoundSort::Slot(i) => GenPat::Slot(i),
+                    BoundSort::Unknown => {
+                        self.slots += 1;
+                        GenPat::Slot(self.slots - 1)
+                    }
+                };
+                let meta = [MetaPat::Exact(MetaValue::Nat(n))];
+                self.b.app(op, &[g], &meta, &[]).map_err(err)
+            }
             Head::Op(op, gens, subs) => {
                 let n_gens = self.sig.op_decl(op).generics.len();
                 let gp: Vec<GenPat> = if gens.is_empty() {
@@ -414,7 +545,17 @@ impl RuleLower<'_> {
                         })
                         .collect::<Res2<_>>()?
                 };
-                let args = subs.iter().map(|s| self.pat(s)).collect::<Res2<Vec<_>>>()?;
+                let bound: Vec<BoundSort> = gp
+                    .iter()
+                    .map(|g| match g {
+                        GenPat::Exact(s) => BoundSort::Sort(*s),
+                        GenPat::Slot(i) => BoundSort::Slot(*i),
+                    })
+                    .collect();
+                let mut args = Vec::with_capacity(subs.len());
+                for (i, s) in subs.iter().enumerate() {
+                    args.push(self.under_binder(op, &bound, i, |l| l.pat(s))?);
+                }
                 self.b.app(op, &gp, &[], &args).map_err(err)
             }
         }
@@ -432,6 +573,24 @@ impl RuleLower<'_> {
         let err = |e| (Some(t.span), format!("{e:?}"));
         match self.head(t)? {
             Head::Sv(sv) => self.b.tmpl_sv(sv).map_err(err),
+            Head::Var(op, gens, n) => {
+                let g = match self.var_sort(t.span, gens, n)? {
+                    BoundSort::Sort(s) => GenTmpl::Exact(s),
+                    BoundSort::Slot(i) => GenTmpl::Slot(i),
+                    BoundSort::Unknown => {
+                        return fail(
+                            t.span,
+                            format!(
+                                "the sort of `var({n})` is not known: write `var<S>({n})` or \
+                                 give its binder generic arguments"
+                            ),
+                        );
+                    }
+                };
+                self.b
+                    .tmpl_app(op, &[g], &[MetaValue::Nat(n)], &[])
+                    .map_err(err)
+            }
             Head::Op(op, gens, subs) => {
                 let n_gens = self.sig.op_decl(op).generics.len();
                 let gt: Vec<GenTmpl> = if gens.is_empty() {
@@ -446,7 +605,18 @@ impl RuleLower<'_> {
                         })
                         .collect::<Res2<_>>()?
                 };
-                let args = self.tmpls(subs)?;
+                let bound: Vec<BoundSort> = gt
+                    .iter()
+                    .map(|g| match g {
+                        GenTmpl::Exact(s) => BoundSort::Sort(*s),
+                        GenTmpl::Slot(i) => BoundSort::Slot(*i),
+                        GenTmpl::Infer => BoundSort::Unknown,
+                    })
+                    .collect();
+                let mut args = Vec::with_capacity(subs.len());
+                for (i, s) in subs.iter().enumerate() {
+                    args.push(self.under_binder(op, &bound, i, |l| l.tmpl(s))?);
+                }
                 self.b.tmpl_app(op, &gt, &[], &args).map_err(err)
             }
         }
