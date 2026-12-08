@@ -2,6 +2,9 @@
 // `\use std::Int::*;`). Within the library, theories name each other by their bare names.
 
 \theory Int {
+  \use Prop::*;
+  \use Eq::*;
+
   \sorts {
     numbers;
     int;
@@ -59,6 +62,10 @@
     \arithmetic add, sub, mul, neg;
     \numerals Z, num, negLit;
     \digits _0, _1, _2, _3, _4, _5, _6, _7, _8, _9;
+  }
+
+  \rulesets {
+    simplify_int { top }
   }
 
   \rules {
@@ -175,7 +182,7 @@
       \schemaVar i4: int;
       \find(leq(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
       \replacewith(leq(i2, add(mul(sub(i3, i0), i1), i4)))
-    };
+    }
 
     // reviewed 04/16/2004, St.S.
     leq_diff1_eq {
@@ -188,131 +195,176 @@
 
     // reviewed 04/16/2004, St.S.
     le1_add1_eq_le {
-        \find(lt(i0, add(i1, 1)))
-        \replacewith(leq(i0, i1))
-        \rulesets(simplify_int)
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(lt(i0, add(i1, Z(_1(num)))))
+      \replacewith(leq(i0, i1))
+      \rulesets(simplify_int)
+    }
 
     // reviewed 04/16/2004, St.S.
     zadd_left_cancel0 {
-        \find(i0 = add(i0, i1))
-        \replacewith(i1 = 0)
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(eq(i0, add(i0, i1)))
+      \replacewith(eq(i1, Z(_0(num))))
+    }
 
     // reviewed 04/16/2004, St.S.
     int_diff_minus_eq {
-        \find(sub(i0, neg(i1)))
-        \replacewith(add(i0, i1))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(sub(i0, neg(i1)))
+      \replacewith(add(i0, i1))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_pos {
-        \find(lt(0, i0) & lt(0, i1))
-        \replacewith(lt(0, mul(i0, i1)))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(and(lt(Z(_0(num)), i0), lt(Z(_0(num)), i1)))
+      \replacewith(lt(Z(_0(num)), mul(i0, i1)))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_neg {
-        \find(lt(i0, 0) & lt(i1, 0))
-        \replacewith(lt(0, mul(i0, i1)))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(and(lt(i0, Z(_0(num))), lt(i1, Z(_0(num)))))
+      \replacewith(lt(Z(_0(num)), mul(i0, i1)))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_pos_neg {
-        \find(lt(i0, 0) & lt(0, i1))
-        \replacewith(lt(mul(i0, i1), 0))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(and(lt(i0, Z(_0(num))), lt(Z(_0(num)), i1)))
+      \replacewith(lt(mul(i0, i1), Z(_0(num))))
+    }
 
     // reviewed 04/16/2004, St.S.
     zero_less_mult_iff {
-        \find(lt(0, mul(i0, i1)))
-        \replacewith(lt(0, i0) & lt(0, i1) | lt(i0, 0) & lt(i1, 0))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(lt(Z(_0(num)), mul(i0, i1)))
+      \replacewith(or(and(lt(Z(_0(num)), i0), lt(Z(_0(num)), i1)), and(lt(i0, Z(_0(num))), lt(i1, Z(_0(num))))))
+    }
 
     // reviewed 04/16/2004, St.S.
     zero_leq_mult_iff {
-        \find(leq(0, mul(i0, i1)))
-        \replacewith(leq(0, i0) & leq(0, i1) | leq(i0, 0) & leq(i1, 0))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(leq(Z(_0(num)), mul(i0, i1)))
+      \replacewith(or(and(leq(Z(_0(num)), i0), leq(Z(_0(num)), i1)), and(leq(i0, Z(_0(num))), leq(i1, Z(_0(num))))))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_less_0_iff {
-        \find(lt(mul(i0, i1), 0))
-        \replacewith(lt(i0, 0) & lt(0, i1) | lt(0, i0) & lt(i1, 0))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(lt(mul(i0, i1), Z(_0(num))))
+      \replacewith(or(and(lt(i0, Z(_0(num))), lt(Z(_0(num)), i1)), and(lt(Z(_0(num)), i0), lt(i1, Z(_0(num))))))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_leq_0_iff {
-        \find(leq(mul(i0, i1), 0))
-        \replacewith(leq(i0, 0) & leq(0, i1) | leq(0, i0) & leq(i1, 0))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(leq(mul(i0, i1), Z(_0(num))))
+      \replacewith(or(and(leq(i0, Z(_0(num))), leq(Z(_0(num)), i1)), and(leq(Z(_0(num)), i0), leq(i1, Z(_0(num))))))
+    }
 
     // reviewed 04/16/2004, St.S.
     square_nonneg {
-        \find(leq(0, mul(i0, i0)))
-        \replacewith(true) \rulesets(simplify_int)
-    };
+      \schemaVar i0: int;
+      \find(leq(Z(_0(num)), mul(i0, i0)))
+      \replacewith(true) 
+      \rulesets(simplify_int)
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_eq_self_iff {
-        \find(i0 = mul(i0, i1))
-        \replacewith(i0 = 0 | i1 = 1)
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(eq(i0, mul(i0, i1)))
+      \replacewith(or(eq(i0, Z(_0(num))), eq(i1, Z(_1(num)))))
+    }
 
     // reviewed 04/16/2004, St.S.
     less_1_mult {
-        \find(lt(1, i0) & lt(1, i1))
-        \replacewith(lt(1, mul(i0, i1)))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(and(lt(Z(_1(num)), i0), lt(Z(_1(num)), i1)))
+      \replacewith(lt(Z(_1(num)), mul(i0, i1)))
+    }
 
     // reviewed 04/16/2004, St.S.
     pos_mult_eq_1_iff {
-        \find(lt(0, i0) -> mul(i0, i1) = 1)
-        \replacewith(i0 = 1 & i1 = 1)
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(imp(lt(Z(_0(num)), i0), eq(mul(i0, i1), Z(_1(num)))))
+      \replacewith(and(eq(i0, Z(_1(num))), eq(i1, Z(_1(num)))))
+    }
 
     // reviewed 04/16/2004, St.S.
     mult_eq_1_iff {
-        \find(mul(i0, i1) = 1)
-        \replacewith(i0 = 1 & i1 = 1 | i0 = Z(neglit(1(#))) & i1 = Z(neglit(1(#))))
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(eq(mul(i0, i1), Z(_1(num))))
+      \replacewith(or(and(eq(i0, Z(_1(num))), eq(i1, Z(_1(num)))), and(eq(i0, Z(negLit(_1(num)))), eq(i1, Z(negLit(_1(num)))))))
+    }
 
     // reviewed 04/16/2004, St.S.
     multiply_distribute_1 {
-        \find(mul(add(i0, i1), add(j0, j1)))
-        \replacewith
-        (add(add(mul(i0, j0), mul(i0, j1)), add(mul(i1, j0), mul(i1, j1))))
-        \displayname "multiply_distribute"
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar j0: int;
+      \schemaVar j1: int;
+      \find(mul(add(i0, i1), add(j0, j1)))
+      \replacewith(add(add(mul(i0, j0), mul(i0, j1)), add(mul(i1, j0), mul(i1, j1))))
+      \displayname "multiply_distribute"
+    }
 
     // reviewed 04/16/2004, St.S.
     multiply_distribute_2 {
-        \find(mul(add(i0, i1), sub(j0, j1)))
-        \replacewith
-        (add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j0), mul(i1, j1))))
-        \displayname "multiply_distribute"
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar j0: int;
+      \schemaVar j1: int;
+      \find(mul(add(i0, i1), sub(j0, j1)))
+      \replacewith(add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j0), mul(i1, j1))))
+      \displayname "multiply_distribute"
+    }
 
     // reviewed 04/16/2004, St.S.
     multiply_distribute_3 {
-        \find(mul(sub(i0, i1), sub(j0, j1)))
-        \replacewith
-        (add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j1), mul(i1, j0))))
-        \displayname "multiply_distribute"
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar j0: int;
+      \schemaVar j1: int;
+      \find(mul(sub(i0, i1), sub(j0, j1)))
+      \replacewith(add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j1), mul(i1, j0))))
+      \displayname "multiply_distribute"
+    }
 
     // reviewed 12/21/2004, St.S.
     mul_distribute_4 {
-        \find(mul(i0, add(i1, i2)))
-        \replacewith(add(mul(i0, i1), mul(i0, i2)))
-        \displayname "multiply_distribute"
-    };
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \find(mul(i0, add(i1, i2)))
+      \replacewith(add(mul(i0, i1), mul(i0, i2)))
+      \displayname "multiply_distribute"
+    }
 
     // reviewed 12/21/2004, St.S.
     mul_distribute_5 {
-        \find(mul(add(i1, i2), i0))
-        \replacewith(add(mul(i0, i1), mul(i0, i2)))
-        \displayname "multiply_distribute"
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \find(mul(add(i1, i2), i0))
+      \replacewith(add(mul(i0, i1), mul(i0, i2)))
+      \displayname "multiply_distribute"
     }
   }
 }
