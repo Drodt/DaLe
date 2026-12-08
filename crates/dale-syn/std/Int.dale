@@ -60,4 +60,259 @@
     \numerals Z, num, negLit;
     \digits _0, _1, _2, _3, _4, _5, _6, _7, _8, _9;
   }
+
+  \rules {
+    // --------------------------------------------------------------------
+    // some of these taclets are from Isabelle theory IntArith
+    // --------------------------------------------------------------------
+
+    // reviewed 04/16/2004, St.S.
+    less_iff_diff_less_0 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(lt(i0, i1))
+      \replacewith(lt(sub(i0, i1), Z(_0(num))))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    leq_iff_diff_leq_0 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(leq(i0, i1))
+      \replacewith(leq(sub(i0, i1), Z(_0(num))))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    minus_distribute_1 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(neg(add(i0, i1)))
+      \replacewith(add(neg(i0), neg(i1)))
+      \rulesets(simplify_int)
+      \displayname "minus_distribute"
+    }
+    // reviewed 04/16/2004, St.S.
+    minus_distribute_2 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(neg(sub(i0, i1)))
+      \replacewith(add(neg(i0), i1))
+      \rulesets(simplify_int)
+      \displayname "minus_distribute"
+    }
+
+    // reviewed 04/16/2004, St.S.
+    left_add_mult_distrib {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \find(add(mul(i0, i1), add(mul(i2, i1), i3)))
+      \replacewith(add(mul(add(i0, i2), i1), i3))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    eq_add_iff1 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(eq(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(eq(add(mul(sub(i0, i3), i1), i2), i4))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    eq_add_iff2 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(eq(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(eq(i2, add(mul(sub(i3, i0), i1), i4)))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    less_add_iff1 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(lt(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(lt(add(mul(sub(i0, i3), i1), i2), i4))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    less_add_iff2 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(lt(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(lt(i2, add(mul(sub(i3, i0), i1), i4)))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    leq_add_iff1 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(leq(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(leq(add(mul(sub(i0, i3), i1), i2), i4))
+    }
+
+    // reviewed 04/16/2004, St.S.
+    leq_add_iff2 {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \schemaVar i2: int;
+      \schemaVar i3: int;
+      \schemaVar i4: int;
+      \find(leq(add(mul(i0, i1), i2), add(mul(i3, i1), i4)))
+      \replacewith(leq(i2, add(mul(sub(i3, i0), i1), i4)))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    leq_diff1_eq {
+      \schemaVar i0: int;
+      \schemaVar i1: int;
+      \find(leq(i0, sub(i1, Z(_1(num)))))
+      \replacewith(lt(i0, i1))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/16/2004, St.S.
+    le1_add1_eq_le {
+        \find(lt(i0, add(i1, 1)))
+        \replacewith(leq(i0, i1))
+        \rulesets(simplify_int)
+    };
+
+    // reviewed 04/16/2004, St.S.
+    zadd_left_cancel0 {
+        \find(i0 = add(i0, i1))
+        \replacewith(i1 = 0)
+    };
+
+    // reviewed 04/16/2004, St.S.
+    int_diff_minus_eq {
+        \find(sub(i0, neg(i1)))
+        \replacewith(add(i0, i1))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_pos {
+        \find(lt(0, i0) & lt(0, i1))
+        \replacewith(lt(0, mul(i0, i1)))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_neg {
+        \find(lt(i0, 0) & lt(i1, 0))
+        \replacewith(lt(0, mul(i0, i1)))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_pos_neg {
+        \find(lt(i0, 0) & lt(0, i1))
+        \replacewith(lt(mul(i0, i1), 0))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    zero_less_mult_iff {
+        \find(lt(0, mul(i0, i1)))
+        \replacewith(lt(0, i0) & lt(0, i1) | lt(i0, 0) & lt(i1, 0))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    zero_leq_mult_iff {
+        \find(leq(0, mul(i0, i1)))
+        \replacewith(leq(0, i0) & leq(0, i1) | leq(i0, 0) & leq(i1, 0))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_less_0_iff {
+        \find(lt(mul(i0, i1), 0))
+        \replacewith(lt(i0, 0) & lt(0, i1) | lt(0, i0) & lt(i1, 0))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_leq_0_iff {
+        \find(leq(mul(i0, i1), 0))
+        \replacewith(leq(i0, 0) & leq(0, i1) | leq(0, i0) & leq(i1, 0))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    square_nonneg {
+        \find(leq(0, mul(i0, i0)))
+        \replacewith(true) \rulesets(simplify_int)
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_eq_self_iff {
+        \find(i0 = mul(i0, i1))
+        \replacewith(i0 = 0 | i1 = 1)
+    };
+
+    // reviewed 04/16/2004, St.S.
+    less_1_mult {
+        \find(lt(1, i0) & lt(1, i1))
+        \replacewith(lt(1, mul(i0, i1)))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    pos_mult_eq_1_iff {
+        \find(lt(0, i0) -> mul(i0, i1) = 1)
+        \replacewith(i0 = 1 & i1 = 1)
+    };
+
+    // reviewed 04/16/2004, St.S.
+    mult_eq_1_iff {
+        \find(mul(i0, i1) = 1)
+        \replacewith(i0 = 1 & i1 = 1 | i0 = Z(neglit(1(#))) & i1 = Z(neglit(1(#))))
+    };
+
+    // reviewed 04/16/2004, St.S.
+    multiply_distribute_1 {
+        \find(mul(add(i0, i1), add(j0, j1)))
+        \replacewith
+        (add(add(mul(i0, j0), mul(i0, j1)), add(mul(i1, j0), mul(i1, j1))))
+        \displayname "multiply_distribute"
+    };
+
+    // reviewed 04/16/2004, St.S.
+    multiply_distribute_2 {
+        \find(mul(add(i0, i1), sub(j0, j1)))
+        \replacewith
+        (add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j0), mul(i1, j1))))
+        \displayname "multiply_distribute"
+    };
+
+    // reviewed 04/16/2004, St.S.
+    multiply_distribute_3 {
+        \find(mul(sub(i0, i1), sub(j0, j1)))
+        \replacewith
+        (add(sub(mul(i0, j0), mul(i0, j1)), sub(mul(i1, j1), mul(i1, j0))))
+        \displayname "multiply_distribute"
+    };
+
+    // reviewed 12/21/2004, St.S.
+    mul_distribute_4 {
+        \find(mul(i0, add(i1, i2)))
+        \replacewith(add(mul(i0, i1), mul(i0, i2)))
+        \displayname "multiply_distribute"
+    };
+
+    // reviewed 12/21/2004, St.S.
+    mul_distribute_5 {
+        \find(mul(add(i1, i2), i0))
+        \replacewith(add(mul(i0, i1), mul(i0, i2)))
+        \displayname "multiply_distribute"
+    }
+  }
 }
