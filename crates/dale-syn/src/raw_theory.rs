@@ -266,6 +266,9 @@ pub struct FunctionModifiers {
     /// `\\subst`: the substitution operator (`subst<S, T>{S: 1}(S, T) -> T`), evaluated in rule
     /// templates.
     pub subst: bool,
+    /// `\\eval(add)`: evaluated on number literals in rule templates (KeY's `#add`, ...); the
+    /// name says what it computes.
+    pub eval: Option<Ident>,
 }
 
 /// `{S: 0, 1}` in an operator declaration: a variable of sort `S` is bound in the arguments 0
@@ -308,6 +311,8 @@ pub type PredicateDecls = Vec<PredicateDecl>;
 pub struct PredicateDecl {
     pub id: NodeId,
     pub rigid: bool,
+    /// `\\eval(lt)`: evaluated on number literals (see [`FunctionModifiers::eval`]).
+    pub eval: Option<Ident>,
     pub name: Ident,
     pub params: Vec<GenericParam>,
     /// `{S: 0, 1}`: where the operator binds a variable, and its sort.
@@ -389,6 +394,8 @@ pub enum VarCond {
     /// the closest one) around the schema variable `b` in the patterns does not occur in what `b`
     /// matched. Patterns use de Bruijn indices, so a binder is named by its distance.
     NotFreeIn { span: Span, sv: Term, index: u64 },
+    /// `\isNumberLiteral(d)`: the schema variable `d` matched the digits of a number literal.
+    IsNumberLiteral { span: Span, sv: Term },
 }
 
 /// A declaration at the start of a rule: a sort variable or a schema variable (in any order).

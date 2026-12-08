@@ -331,64 +331,76 @@ FunctionDecl: FunctionDecl = {
 }
 
 FunctionModifiers: FunctionModifiers = {
-    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> <subst:"\\subst"?> => FunctionModifiers {
+    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> <subst:"\\subst"?> <eval:("\\eval" "(" <Ident> ")")?> => FunctionModifiers {
         rigid: rigid.is_some(),
         unique: unique.is_some(),
         skolem: skolem.is_some(),
         bound_var: bound_var.is_some(),
         subst: subst.is_some(),
+        eval,
     }
 }
 
 PredicateDecl: PredicateDecl = {
-    <rigid:"\\rigid"?> <name:Ident> ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params: vec![],
         bind: None,
         arg_sorts: vec![]
     },
-    <rigid:"\\rigid"?> <name:Ident> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params: vec![],
         bind: None,
         arg_sorts
     },
-    <rigid:"\\rigid"?> <name:Ident> <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params: vec![],
         bind: Some(bind),
         arg_sorts,
     },
-    <rigid:"\\rigid"?> <name:Ident> "<" <params:Comma<GenericParam>> ">" ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params,
         bind: None,
         arg_sorts: vec![],
     },
-    <rigid:"\\rigid"?> <name:Ident> "<" <params:Comma<GenericParam>> ">" "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params,
         bind: None,
         arg_sorts
     },
-    <rigid:"\\rigid"?> <name:Ident> "<" <params:Comma<GenericParam>> ">" <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
+    <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
-        rigid: rigid.is_some(),
+        rigid: m.0,
+        eval: m.1,
         name,
         params,
         bind: Some(bind),
         arg_sorts
     }
+}
+
+// `\rigid`, then `\eval(lt)` (see `FunctionModifiers`).
+PredicateModifiers: (bool, Option<Ident>) = {
+    <rigid:"\\rigid"?> <eval:("\\eval" "(" <Ident> ")")?> => (rigid.is_some(), eval),
 }
 
 // `{S: 0, 1}`: the operator binds a variable of sort `S` in the arguments 0 and 1.
@@ -501,7 +513,7 @@ Rule: Rule = {
     }
 }
 
-// `\varcond(\notFreeIn(b), \notFreeIn(c, 1))`
+// `\varcond(\notFreeIn(b), \notFreeIn(c, 1), \isNumberLiteral(d))`
 VarConds: Vec<VarCond> = "\\varcond" "(" <cs:Comma<VarCond>> ")" => cs;
 
 VarCond: VarCond = {
@@ -513,6 +525,8 @@ VarCond: VarCond = {
         };
         Ok(VarCond::NotFreeIn { span: ctx.span(start, end), sv, index })
     },
+    <start: @L> "\\isNumberLiteral" "(" <sv:Term> ")" <end: @R> =>
+        VarCond::IsNumberLiteral { span: ctx.span(start, end), sv },
 }
 
 // The declarations at the start of a rule, in any order: `\sortVar S;` and schema variables.

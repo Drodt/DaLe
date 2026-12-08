@@ -1,0 +1,18 @@
+\theory D {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  
+  \functions {
+    x -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use D::*;
+  
+  ==> lt(Z(_1(num)), Z(_2(num)))
+}

@@ -43,6 +43,9 @@ pub enum LogicError {
     RollbackPastFork,
     /// `lower` was asked to move a term whose variable with this index would drop below 0.
     CannotLower(u64),
+    /// A number literal or truth constant was to be built, but the signature declares no
+    /// [`Numerals`](crate::Numerals) (or no truth constants).
+    NoNumerals,
     /// `instantiate` was called on a term whose operator binds no variable.
     NotABinder,
     /// `instantiate` was called on a binder that binds its variable in several arguments.

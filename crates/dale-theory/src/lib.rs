@@ -81,6 +81,45 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+/// Gives the signature the operators of number literals (from the `\\numerals` and `\\digits`
+/// triggers, and `\\truth` for comparisons), which `\\eval` operators need.
+fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(), LoadError> {
+    let evals: Vec<_> = sig
+        .op_decls()
+        .filter_map(|(_, d)| match d.kind {
+            dale_logic::OpKind::Eval(e) => Some((d.name, e)),
+            _ => None,
+        })
+        .collect();
+    let (Some(&[lit, end, neg]), Some(&digits)) = (t.numerals.first(), t.digits.first()) else {
+        return if evals.is_empty() {
+            Ok(())
+        } else {
+            Err(LoadError::Signature(vec![
+                "\\eval operators need the number literals (\\numerals and \\digits triggers)"
+                    .into(),
+            ]))
+        };
+    };
+    let truth = match (t.truth.first(), t.falsity.first()) {
+        (Some(&tt), Some(&ff)) => Some([tt, ff]),
+        _ => None,
+    };
+    if truth.is_none() && evals.iter().any(|(_, e)| e.is_comparison()) {
+        return Err(LoadError::Signature(vec![
+            "comparing \\eval operators need the \\truth and \\falsity triggers".into(),
+        ]));
+    }
+    sig.set_numerals(dale_logic::Numerals {
+        lit,
+        end,
+        neg,
+        digits,
+        truth,
+    });
+    Ok(())
+}
+
 impl From<dale_syn::Error> for LoadError {
     fn from(e: dale_syn::Error) -> Self {
         LoadError::Front(e)
@@ -143,7 +182,9 @@ impl Theory {
             triggers::lower_triggers(&parsed, &lowered.sig, &lowered.ops).map_err(|diags| {
                 LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
             })?;
-        let sig = Arc::new(lowered.sig);
+        let mut sig = lowered.sig;
+        set_numerals(&mut sig, &triggers)?;
+        let sig = Arc::new(sig);
         let mut pool = TermPool::new(sig.clone());
         let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
         for (id, d) in sig.op_decls() {

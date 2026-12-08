@@ -18,8 +18,8 @@
 use dale_util::hash::{FxMap, FxSet};
 
 use dale_logic::{
-    Binding, GenParam, MetaKind, OpDecl, OpDeclId, OpFlags, OpKind, Signature, SignatureBuilder,
-    SortDecl, SortDeclId, SortKind, SortPat,
+    Binding, EvalOp, GenParam, MetaKind, OpDecl, OpDeclId, OpFlags, OpKind, Signature,
+    SignatureBuilder, SortDecl, SortDeclId, SortKind, SortPat,
 };
 use dale_syn::Parsed;
 use dale_syn::ir::{self, DefId, GenericParam, ItemKind, Res, SortRef, Span};
@@ -84,6 +84,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: false,
                     subst: false,
+                    eval: None,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -102,6 +103,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: d.modifiers.bound_var,
                     subst: d.modifiers.subst,
+                    eval: d.modifiers.eval,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -119,6 +121,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: false,
                     subst: false,
+                    eval: d.eval,
                     params: d.params,
                     bind: d.bind,
                     args: d.arg_sort_refs,
@@ -183,6 +186,7 @@ struct OpLike<'ir> {
     flags: OpFlags,
     bound_var: bool,
     subst: bool,
+    eval: Option<ir::Ident>,
     params: &'ir [GenericParam],
     bind: Option<ir::BindSpec<'ir>>,
     args: &'ir [SortRef<'ir>],
@@ -330,13 +334,30 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
             }
         };
         let mut op = OpDecl::new(d.name.name, args, result);
-        op.kind = match (d.bound_var, d.subst) {
-            (true, true) => {
-                return self.err(d.name.span, "an operator cannot be \\boundVar and \\subst");
+        op.kind = match (d.bound_var, d.subst, d.eval) {
+            (false, false, None) => OpKind::Normal,
+            (true, false, None) => OpKind::BoundVar,
+            (false, true, None) => OpKind::Subst,
+            (false, false, Some(e)) => {
+                let name = (self.name)(e.name);
+                match EvalOp::from_name(&name) {
+                    Some(e) => OpKind::Eval(e),
+                    None => {
+                        let names: Vec<_> = EvalOp::ALL.iter().map(|e| e.name()).collect();
+                        let msg = format!(
+                            "unknown \\eval operation `{name}` (one of {})",
+                            names.join(", ")
+                        );
+                        return self.err(e.span, &msg);
+                    }
+                }
             }
-            (true, false) => OpKind::BoundVar,
-            (false, true) => OpKind::Subst,
-            (false, false) => OpKind::Normal,
+            _ => {
+                return self.err(
+                    d.name.span,
+                    "an operator can only be one of \\boundVar, \\subst and \\eval",
+                );
+            }
         };
         op.flags = d.flags;
         op.generics = generics;

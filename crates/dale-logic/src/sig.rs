@@ -9,6 +9,7 @@
 use dale_util::symbol::Symbol;
 
 use crate::ids::{OpDeclId, SortDeclId};
+use crate::numeral::{EvalOp, Numerals};
 
 /// A generic parameter of a declaration. Generic parameters are instantiated with sorts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +113,11 @@ pub enum OpKind {
     /// as KeY's taclet application does; elsewhere (problems, patterns) it is an ordinary
     /// operator.
     Subst,
+    /// An operator that rule templates evaluate on number literals (`\eval(add) lit_add(int,
+    /// int) -> int`, KeY's `#add`): two arguments, no generic or meta arguments, no binder. A
+    /// template builds its value instead ([`TermPool::eval_op`](crate::TermPool::eval_op), see
+    /// [`crate::numeral`]); elsewhere it is an ordinary operator.
+    Eval(EvalOp),
 }
 
 /// Which Skolem constant an operator of kind [`OpKind::Skolem`] is.
@@ -222,6 +228,8 @@ pub enum SigError {
     BadSkolem(Symbol),
     /// A substitution operator that does not have the shape of [`OpKind::Subst`].
     BadSubst(Symbol),
+    /// An evaluated operator that does not have the shape of [`OpKind::Eval`].
+    BadEval(Symbol),
 }
 
 /// The declarations of a logic. Built with a [`SignatureBuilder`], immutable afterwards.
@@ -231,9 +239,21 @@ pub struct Signature {
     ops: Vec<OpDecl>,
     top: SortDeclId,
     formula: SortDeclId,
+    numerals: Option<Numerals>,
 }
 
 impl Signature {
+    /// The operators of number literals, if the loader set them ([`set_numerals`](Self::set_numerals)).
+    pub fn numerals(&self) -> Option<&Numerals> {
+        self.numerals.as_ref()
+    }
+
+    /// Says which operators build number literals (see [`crate::numeral`]). Called by the loader
+    /// before the signature is shared.
+    pub fn set_numerals(&mut self, n: Numerals) {
+        self.numerals = Some(n);
+    }
+
     pub fn sort_decl(&self, id: SortDeclId) -> &SortDecl {
         &self.sorts[id.index()]
     }
@@ -361,6 +381,15 @@ impl SignatureBuilder {
                 return Err(SigError::BadSubst(decl.name));
             }
         }
+        if let OpKind::Eval(_) = decl.kind {
+            let ok = decl.generics.is_empty()
+                && decl.meta.is_empty()
+                && decl.args.len() == 2
+                && decl.bind.is_none();
+            if !ok {
+                return Err(SigError::BadEval(decl.name));
+            }
+        }
         if let OpKind::Skolem { definitional } = decl.kind {
             let ok = decl.generics.len() == 1
                 && decl.meta == [MetaKind::Nat, MetaKind::Nat]
@@ -395,6 +424,7 @@ impl SignatureBuilder {
             formula: self.formula.ok_or(SigError::MissingFormula)?,
             sorts: self.sorts,
             ops: self.ops,
+            numerals: None,
         })
     }
 

@@ -30,6 +30,7 @@ mod error;
 mod ids;
 mod index;
 mod matcher;
+pub mod numeral;
 mod order;
 mod pattern;
 mod pool;
@@ -52,6 +53,8 @@ pub use matcher::{
     Bindings, Instantiation, SetError, match_assumes, match_no_find, match_no_find_at,
     match_sequent, match_sequent_at, match_sequent_find_at, match_term, match_term_find,
 };
+pub use num_bigint::BigInt;
+pub use numeral::{EvalOp, Numerals, Value};
 pub use order::TermOrder;
 pub use pattern::{
     Assumes, Cond, Find, GenPat, MetaPat, PatId, PatNode, PatternError, Rule, RuleBuilder, SortReq,

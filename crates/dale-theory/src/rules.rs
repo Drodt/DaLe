@@ -238,6 +238,12 @@ impl RuleLower<'_> {
                     };
                     self.b.cond(Cond::NoFreeVar { sv, index });
                 }
+                ir::VarCond::IsNumberLiteral { span, sv } => {
+                    let Head::Sv(sv) = self.head(sv)? else {
+                        return fail(span, "\\isNumberLiteral needs a schema variable");
+                    };
+                    self.b.cond(Cond::NumberLiteral { sv });
+                }
             }
         }
         if let GoalSpecs::Specs(specs, _) = r.goal_specs {

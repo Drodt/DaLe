@@ -192,6 +192,9 @@ pub enum Cond {
     /// index is relative to the position of `sv` in the pattern: `\all(phi)` with `NoFreeVar { phi,
     /// 0 }` is "the variable bound by this quantifier is unused in `phi`".
     NoFreeVar { sv: SvId, index: u32 },
+    /// What `sv` matched are the digits of a number literal (KeY's `\isNumberLiteral`): see
+    /// [`TermPool::digits_value`](crate::TermPool::digits_value).
+    NumberLiteral { sv: SvId },
 }
 
 #[derive(Debug)]
@@ -215,6 +218,9 @@ pub struct Rule {
     /// The schema variables that occur in an `\add` template: what they match has to be closed
     /// up to the pattern's own binders (see [`added_svs`](Self::added_svs)).
     pub(crate) added: Vec<SvId>,
+    /// The template nodes of evaluated operators ([`OpKind::Eval`](crate::OpKind::Eval)): a
+    /// match is only accepted if all of them can be evaluated.
+    pub(crate) evals: Vec<TmplId>,
 }
 
 impl Rule {
@@ -567,12 +573,16 @@ impl RuleBuilder {
         }
         let is_skolem = |s: SvId| matches!(self.svs[s.0 as usize].kind, SvKind::Skolem { .. });
         for c in &self.conds {
-            let Cond::NoFreeVar { sv, index } = c;
-            if binders
-                .get(sv.0 as usize)
-                .copied()
-                .flatten()
-                .is_some_and(|b| b <= *index)
+            let (sv, index) = match c {
+                Cond::NoFreeVar { sv, index } => (sv, Some(index)),
+                Cond::NumberLiteral { sv } => (sv, None),
+            };
+            if let Some(index) = index
+                && binders
+                    .get(sv.0 as usize)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|b| b <= *index)
             {
                 return Err(PatternError::CondBinderMissing {
                     sv: *sv,
@@ -657,8 +667,18 @@ impl RuleBuilder {
             .map(SvId)
             .filter(|s| in_add[s.0 as usize])
             .collect();
+        let evals = (0..n_tmpl)
+            .map(TmplId)
+            .filter(|t| match &self.tmpls[t.0 as usize] {
+                TmplNode::App { decl, .. } => {
+                    matches!(self.sig.op_decl(*decl).kind, crate::sig::OpKind::Eval(_))
+                }
+                _ => false,
+            })
+            .collect();
         Ok(Rule {
             added,
+            evals,
             tmpls: self.tmpls,
             goals: self.goals,
             name: self.name,

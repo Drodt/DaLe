@@ -31,19 +31,25 @@
 //! (as in KeY). A rule like `apply_subst { \find(subst(t, b)) \replacewith(subst(t, b)) }`
 //! thereby evaluates substitutions that a problem contains.
 //!
-//! TODO: `\new` program variables, meta operations (`#typeof`, ...), `\addrules`, update
+//! Literal operations: every node of an evaluated operator ([`OpKind::Eval`], KeY's `#add`,
+//! `#less`, ...) is replaced by its value as it is built ([`TermPool::eval_op`]). The matcher only
+//! accepts matches for which all of them can be evaluated, so applying never fails on them.
+//!
+//! TODO: `\new` program variables, other meta operations (`#typeof`, ...), `\addrules`, update
 //! handling.
 
 use crate::error::LogicError;
 use crate::ids::{SortIdx, TermIdx};
 use crate::index::RuleId;
 use crate::matcher::Bindings;
+use crate::numeral::Value;
 use crate::pattern::{Find, GenTmpl, Replace, Rule, SortReq, SvId, SvKind, TmplId, TmplNode};
 use crate::pool::TermPool;
 use crate::pos::{PosInOccurrence, PosInTerm, SortCheck};
 use crate::proof::{Application, Branch};
 use crate::sequent::{Sequent, SequentError, Side, SideEdit};
 use crate::sig::{OpKind, SkolemId, SortPat, binds_arg};
+use num_bigint::BigInt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyError {
@@ -347,7 +353,8 @@ fn inst(
             };
             if gens.iter().any(|g| matches!(g, GenTmpl::Infer)) {
                 let t = pool.mk_inferred(*decl, meta, a)?;
-                return Ok(pool.eval_subst(t)?);
+                let t = pool.eval_subst(t)?;
+                return Ok(pool.eval_op(t)?);
             }
             let mut ga = Vec::with_capacity(gens.len());
             for g in gens.iter() {
@@ -362,8 +369,10 @@ fn inst(
                 SortCheck::Enforce => pool.mk(op, a)?,
                 SortCheck::Skip => pool.mk_unchecked(op, a),
             };
-            // `subst(t, b)` is evaluated (see `TermPool::eval_subst`)
-            Ok(pool.eval_subst(t)?)
+            // `subst(t, b)` and `\eval` operators are evaluated (see `TermPool::eval_subst` and
+            // `TermPool::eval_op`)
+            let t = pool.eval_subst(t)?;
+            Ok(pool.eval_op(t)?)
         }
     }
 }
@@ -402,8 +411,20 @@ fn instance_is_at(
             bind_mask,
         } => {
             // a substitution is evaluated when built: not comparable without building it
-            if pool.signature().op_decl(*decl).kind == OpKind::Subst {
-                return false;
+            match pool.signature().op_decl(*decl).kind {
+                OpKind::Subst => return false,
+                // an evaluated operator: compare its value
+                OpKind::Eval(_) => {
+                    return tmpl_value(pool, rule, b, t).is_some_and(|v| match v {
+                        Value::Int(i) => pool.literal_value(term) == Some(i),
+                        Value::Bool(x) => pool
+                            .signature()
+                            .numerals()
+                            .and_then(|n| n.truth)
+                            .is_some_and(|tf| pool[pool.op_of(term)].decl() == tf[usize::from(!x)]),
+                    });
+                }
+                _ => {}
             }
             let op = &pool[pool.op_of(term)];
             if op.decl() != *decl || op.meta() != &meta[..] || op.arity() != args.len() {
@@ -426,6 +447,75 @@ fn instance_is_at(
                 let d = depth + binds_arg(*bind_mask, i) as u32;
                 instance_is_at(pool, rule, b, x, d, subs[i])
             })
+        }
+    }
+}
+
+/// The value of the template `t` of an evaluated operator ([`OpKind::Eval`]) for the match `b`,
+/// computed without building anything; `None` if it cannot be evaluated (see
+/// [`TermPool::eval_op`]). Applying a rule evaluates such templates, so the matcher only accepts
+/// matches for which this is `Some` for all of them.
+pub(crate) fn tmpl_value(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId) -> Option<Value> {
+    let TmplNode::App { decl, args, .. } = rule.tmpl(t) else {
+        return None;
+    };
+    let OpKind::Eval(e) = pool.signature().op_decl(*decl).kind else {
+        return None;
+    };
+    let [x, y] = &args[..] else { return None };
+    e.apply(&tmpl_int(pool, rule, b, *x)?, &tmpl_int(pool, rule, b, *y)?)
+}
+
+/// The number the template `t` builds, if it builds a literal.
+fn tmpl_int(pool: &TermPool, rule: &Rule, b: &Bindings, t: TmplId) -> Option<BigInt> {
+    match rule.tmpl(t) {
+        TmplNode::Ground(g) => pool.literal_value(*g),
+        TmplNode::Sv(sv) => pool.literal_value(b.get(*sv)?),
+        TmplNode::App { decl, args, .. } => {
+            if pool.signature().numerals()?.lit == *decl {
+                tmpl_digits(pool, rule, b, *args.first()?, false)
+            } else {
+                match tmpl_value(pool, rule, b, t)? {
+                    Value::Int(i) => Some(i),
+                    Value::Bool(_) => None,
+                }
+            }
+        }
+    }
+}
+
+/// The value of the digits the template `t` builds (`under_digit`: below a digit, where no
+/// negation may be).
+fn tmpl_digits(
+    pool: &TermPool,
+    rule: &Rule,
+    b: &Bindings,
+    t: TmplId,
+    under_digit: bool,
+) -> Option<BigInt> {
+    let n = *pool.signature().numerals()?;
+    let term_digits = |x: TermIdx| {
+        if under_digit && pool[pool.op_of(x)].decl() == n.neg {
+            None
+        } else {
+            pool.digits_value(x)
+        }
+    };
+    match rule.tmpl(t) {
+        TmplNode::Ground(g) => term_digits(*g),
+        TmplNode::Sv(sv) => term_digits(b.get(*sv)?),
+        TmplNode::App { decl, args, .. } => {
+            if *decl == n.end {
+                Some(BigInt::ZERO)
+            } else if *decl == n.neg {
+                if under_digit {
+                    return None;
+                }
+                Some(-tmpl_digits(pool, rule, b, *args.first()?, false)?)
+            } else {
+                let d = n.digits.iter().position(|x| x == decl)?;
+                Some(tmpl_digits(pool, rule, b, *args.first()?, true)? * 10u32 + d as u32)
+            }
         }
     }
 }

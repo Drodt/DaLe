@@ -36,6 +36,16 @@
     \rigid mod(int, int) -> int;
     \rigid pow(int, int) -> int;
     \rigid log(int, int) -> int;
+
+    // Evaluated on number literals when a rule builds them (KeY's `#add`, `#less`, ...): a rule
+    // only applies if its literal operations can be evaluated (both arguments literals, no
+    // division by zero, no negative exponent). `div` rounds as `div` does (a non-negative
+    // remainder). They never occur in a proof.
+    \rigid \eval(add) lit_add(int, int) -> int;
+    \rigid \eval(sub) lit_sub(int, int) -> int;
+    \rigid \eval(mul) lit_mul(int, int) -> int;
+    \rigid \eval(div) lit_div(int, int) -> int;
+    \rigid \eval(pow) lit_pow(int, int) -> int;
   }
 
   \predicates {
@@ -43,6 +53,13 @@
     \rigid lt(int, int);
     \rigid geq(int, int);
     \rigid gt(int, int);
+
+    // Evaluated to `true` or `false` on number literals (see `lit_add`).
+    \rigid \eval(lt) lit_lt(int, int);
+    \rigid \eval(gt) lit_gt(int, int);
+    \rigid \eval(leq) lit_leq(int, int);
+    \rigid \eval(geq) lit_geq(int, int);
+    \rigid \eval(eq) lit_eq(int, int);
   }
 
   // As KeY's literal weights: number literals (0) < `neg` (1) < `add` (6) < `mul` (7) < `div` (8),
@@ -116,6 +133,12 @@
     int_arithmetic { DEFAULT }
 
     simplify_literals { ELIMINATE }
+
+    // Not twice at the same place (KeY's `EqNonDuplicateAppFeature`; cost 0).
+    nonDuplicateAppCheckEq {
+      guard eq_no_duplicate_app;
+      0
+    }
 
     // KeY's `FOLStrategy`.
     simplify_enlarging { ENLARGE }
@@ -835,6 +858,96 @@
       \rulesets(simplify_literals)
     }
 
+    add_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(add(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_add(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    sub_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(sub(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_sub(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    mul_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(mul(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_mul(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    div_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(div(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_div(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    less_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(lt(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_lt(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    greater_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(gt(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_gt(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    leq_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(leq(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_leq(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    qeq_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(geq(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_geq(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    equal_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(eq(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_eq(Z(iz), Z(jz)))
+      \rulesets(simplify_literals)
+    }
+
+    pow_literals {
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(pow(Z(iz), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(lit_pow(Z(iz), Z(jz)))
+      \rulesets(simplify_literals, nonDuplicateAppCheckEq)
+    }
+
     // --------------------------------------------------------------------
     // multiply both sides of an (in)equation with some term
     // --------------------------------------------------------------------
@@ -1091,6 +1204,26 @@
     // --------------------------------------------------------------------
     // normalisation of polynomials
     // --------------------------------------------------------------------
+
+    polySimp_addLiterals {
+      \schemaVar i: int;
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(add(add(i, Z(iz)), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(add(i, lit_add(Z(iz), Z(jz))))
+      \rulesets(simplify_literals)
+    }
+
+    polySimp_mulLiterals {
+      \schemaVar i: int;
+      \schemaVar iz: numbers;
+      \schemaVar jz: numbers;
+      \find(mul(mul(i, Z(iz)), Z(jz)))
+      \varcond(\isNumberLiteral(iz), \isNumberLiteral(jz))
+      \replacewith(mul(i, lit_mul(Z(iz), Z(jz))))
+      \rulesets(simplify_literals)
+    }
 
     polySimp_elimSub {
       \schemaVar i: int;

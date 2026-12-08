@@ -12,3 +12,5 @@ dale-macros = { path = "../dale-macros" }
 dale-util = { path = "../dale-util" }
 hashbrown = { version = "0.15", default-features = false, features = ["inline-more"] }
 smallvec = { version = "1", features = ["union"] }
+num-bigint = "0.4"
+num-traits = "0.2"

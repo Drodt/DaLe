@@ -1,0 +1,18 @@
+\theory D {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  
+  \functions {
+    x -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use D::*;
+  
+  ==> eq(mul(mul(x, Z(_2(num))), Z(negLit(_3(num)))), mul(x, Z(negLit(_6(num)))))
+}

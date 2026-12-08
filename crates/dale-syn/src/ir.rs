@@ -310,6 +310,8 @@ pub struct FunctionModifiers {
     pub bound_var: bool,
     /// `\\subst`: the substitution operator.
     pub subst: bool,
+    /// `\\eval(name)`: evaluated on number literals.
+    pub eval: Option<Ident>,
 }
 
 /// `{S: 0, 1}`: the operator binds a variable of sort `S` in the arguments 0 and 1.
@@ -356,6 +358,8 @@ pub struct DataTypeDecls {}
 pub struct PredicateDecl<'ir> {
     pub id: DefId,
     pub rigid: bool,
+    /// `\\eval(name)`: evaluated on number literals.
+    pub eval: Option<Ident>,
     pub name: Ident,
     pub params: &'ir [GenericParam],
     pub bind: Option<BindSpec<'ir>>,
@@ -420,6 +424,8 @@ pub enum VarCond<'ir> {
         sv: &'ir Term<'ir>,
         index: u64,
     },
+    /// `\isNumberLiteral(sv)`: `sv` matched the digits of a number literal.
+    IsNumberLiteral { span: Span, sv: &'ir Term<'ir> },
 }
 
 #[derive(Debug, Clone, Copy)]

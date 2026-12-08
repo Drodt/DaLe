@@ -297,7 +297,14 @@ impl Ctx<'_> {
                 Some(t) => !self.pool[t].may_have_free(index),
                 None => false,
             },
-        })
+            Cond::NumberLiteral { sv } => b
+                .get(sv)
+                .is_some_and(|t| self.pool.digits_value(t).is_some()),
+        }) && self
+            .rule
+            .evals
+            .iter()
+            .all(|&t| crate::apply::tmpl_value(self.pool, self.rule, b, t).is_some())
     }
 
     /// Matches the remaining find steps against sequent formulas, then the `\assumes` patterns,

@@ -480,6 +480,7 @@ impl<'ir> LowerCtx<'ir> {
         let pd = PredicateDecl {
             id,
             rigid: o.rigid,
+            eval: o.eval.as_ref().map(|i| self.lower_ident(i)),
             name,
             params,
             bind,
@@ -540,6 +541,10 @@ impl<'ir> LowerCtx<'ir> {
                     sv: self.arena.alloc(self.lower_term(sv)),
                     index: *index,
                 },
+                raw::VarCond::IsNumberLiteral { span, sv } => VarCond::IsNumberLiteral {
+                    span: self.lower_span(span),
+                    sv: self.arena.alloc(self.lower_term(sv)),
+                },
             }));
         let goal_specs = self.lower_goal_specs(&r.goal_specs);
         let rule_sets: Option<(Span, &[RuleSetRef<'_>])> = r.rule_sets.as_ref().map(|rs| {
@@ -574,6 +579,7 @@ impl<'ir> LowerCtx<'ir> {
             skolem: m.skolem,
             bound_var: m.bound_var,
             subst: m.subst,
+            eval: m.eval.as_ref().map(|i| self.lower_ident(i)),
         }
     }
 

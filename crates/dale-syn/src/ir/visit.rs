@@ -329,7 +329,7 @@ pub fn visit_rule<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Rule<'a>) {
     }
     for c in x.var_conds {
         match c {
-            VarCond::NotFreeIn { sv, .. } => v.visit_term(sv),
+            VarCond::NotFreeIn { sv, .. } | VarCond::IsNumberLiteral { sv, .. } => v.visit_term(sv),
         }
     }
     v.visit_goal_specs(&x.goal_specs);
