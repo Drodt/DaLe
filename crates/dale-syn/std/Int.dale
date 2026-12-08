@@ -4,6 +4,8 @@
 \theory Int {
   \use Prop::*;
   \use Eq::*;
+  \use FOL::apply_equations_andOr;
+  \use IfThenElse::ifThenElse;
 
   \sorts {
     numbers;
@@ -64,8 +66,176 @@
     \digits _0, _1, _2, _3, _4, _5, _6, _7, _8, _9;
   }
 
+  \costs {
+    // KeY's cost bands (`CostBand`) that `Prop` does not define.
+    const ELIMINATE: Cost = -8000;
+    const SOLVE: Cost = -3000;
+    const ENLARGE: Cost = -2000;
+
+    // KeY's arithmetic costs (`PolynomialCost`, `LinearInequationCost`,
+    // `NonlinearArithmeticCost`).
+    const POLY_EXPAND: Cost = -120;
+    const INEQ_PROPAGATION: Cost = -2400;
+    const INEQ_SATURATE: Cost = -1900;
+    const INEQ_PULLOUT_GCD_CONFLUENT: Cost = -2150;
+    const INEQ_FOR_NORMALISATION: Cost = -1100;
+    const INEQ_MOVE_LEFT: Cost = -90;
+    const INEQ_MAKE_NON_STRICT: Cost = -80;
+    const INEQ_STRENGTHEN: Cost = -30;
+    const INEQ_ANTISYMM: Cost = -20;
+    const INEQ_PULLOUT_GCD_ANTEC: Cost = -10;
+    const NONLIN_DIVIDE_INEQUATION: Cost = -1400;
+
+    // The cost `c` of a ruleset of KeY's polynomial and inequation normalisation
+    // (`polySimp_*`, `inEqSimp_*`).
+    // TODO: `c`, once the rulesets that are `top` below are expressible. Until then the whole
+    // normalisation is off: its expanding half alone only makes integer goals harder (e.g.
+    // `==> leq(x, add(x, 1))` is moved to the antecedent by `inEqSimp_leqRight` and then stuck).
+    fn arith(c: Cost) -> Cost {
+      top
+    }
+  }
+
+  // The rulesets of KeY's `IntegerStrategy` (with KeY's default arithmetic treatment, `BASIC`:
+  // no non-linear reasoning). A rule's cost is the sum of its rulesets, so a rule is automatic
+  // only if none of its rulesets is `top`.
+  //
+  // KeY splits the arithmetic rules into primary categories with a fixed cost (`polySimp_expand`,
+  // `inEqSimp_propagation`, ...) and secondary rulesets whose cost guards the application by
+  // the shape of the instantiation: whether a schema variable is a monomial, a polynomial or a
+  // literal, the order of monomials (`MonomialsSmallerThanFeature`), the gcd of coefficients, or
+  // by instantiating schema variables the `\find` does not bind. The cost language has none of
+  // these yet, so those rulesets are `top` (marked TODO with the KeY feature). Without their
+  // guards, rules such as `polySimp_addComm0` would rewrite without end. The primary categories
+  // keep KeY's cost, but behind `arith`, which is `top` until the guarded ones exist.
   \rulesets {
+    // KeY: infinite.
     simplify_int { top }
+
+    // Not bound in KeY (cost 0).
+    int_arithmetic { DEFAULT }
+
+    simplify_literals { ELIMINATE }
+
+    // KeY's `FOLStrategy`.
+    simplify_enlarging { ENLARGE }
+
+    // ---- normalisation of polynomials (Gaussian elimination, Buchberger) ----
+    polySimp_expand { arith(SIMPLIFY) }
+    polySimp_directEquations { arith(SOLVE) }
+    polySimp_leftNonUnit { arith(ENLARGE) }
+
+    polySimp_elimSubNeg { arith(POLY_EXPAND) }
+    polySimp_elimOneLeft { arith(POLY_EXPAND) }
+    polySimp_elimOneRight { arith(POLY_EXPAND) }
+    // TODO: `homoRight` a polynomial other than 0, and `homoLeft` a sum, a negative monomial,
+    // or not smaller than `homoRight` (`MonomialsSmallerThanFeature`).
+    polySimp_homo { top }
+    // TODO: `pullOutLeft` / `pullOutRight` literals (non-strict), then `PolynomialCost.EXPAND`.
+    polySimp_pullOutFactor { top }
+    // TODO: `commRight` a monomial; `commLeft` a sum, or an atom smaller than `commRight`
+    // (`AtomsSmallerThanFeature`); then `PolynomialCost.MUL_ORDER`.
+    polySimp_mulOrder { top }
+    // TODO: `mulAssocMono0`, `mulAssocMono1` monomials and `mulAssocAtom` an atom, then
+    // `PolynomialCost.MUL_ASSOC`.
+    polySimp_mulAssoc { top }
+    // TODO: `commLeft` a monomial, `commRight` a polynomial, monomial order, then
+    // `PolynomialCost.ADD_ORDER`.
+    polySimp_addOrder { top }
+    // TODO: `addAssocPoly0`, `addAssocPoly1` polynomials and `addAssocMono` a monomial, then
+    // `PolynomialCost.ADD_ASSOC`.
+    polySimp_addAssoc { top }
+    // TODO: `distSummand0`, `distSummand1` polynomials, `distCoeff` a monomial or polynomial,
+    // then `PolynomialCost.DISTRIBUTE`.
+    polySimp_dist { top }
+    // TODO: `sepResidue` a polynomial, `sepPosMono` / `sepNegMono` a non-negative / negative
+    // monomial, monomial order, then `LinearEquationCost.BALANCE`.
+    polySimp_balance { top }
+    // TODO: `invertRight` the literal 0 and `invertLeft` a negative monomial, then
+    // `LinearEquationCost.BALANCE`.
+    polySimp_normalise { top }
+    // TODO: KeY instantiates `aePseudoTargetFactor` (the quotient of the monomials).
+    polySimp_applyEqPseudo { top }
+    // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv` (the gcd of the
+    // coefficients and the quotients), at `PolynomialCost.PULLOUT_GCD`.
+    polySimp_pullOutGcd { top }
+    // TODO: KeY instantiates `newSymDef` (`newSymLeftCoeff` a literal of at least 2).
+    polySimp_newSym { top }
+
+    // ---- normalisation of inequations (Omega test, Fourier-Motzkin) ----
+    inEqSimp_expand { arith(SIMPLIFY + 100) }
+    inEqSimp_directInEquations { arith(SOLVE + 100) }
+    inEqSimp_propagation { arith(INEQ_PROPAGATION) }
+    inEqSimp_pullOutGcd { arith(INEQ_PULLOUT_GCD_CONFLUENT) }
+    inEqSimp_saturate {
+      guard no_duplicate_app;
+      arith(INEQ_SATURATE)
+    }
+    inEqSimp_forNormalisation { arith(INEQ_FOR_NORMALISATION) }
+
+    inEqSimp_moveLeft { arith(INEQ_MOVE_LEFT) }
+    inEqSimp_makeNonStrict { arith(INEQ_MAKE_NON_STRICT) }
+    inEqSimp_antiSymm { arith(INEQ_ANTISYMM) }
+    inEqSimp_strengthen { arith(INEQ_STRENGTHEN) }
+    inEqSimp_pullOutGcd_antec { arith(INEQ_PULLOUT_GCD_ANTEC) }
+    // TODO: `commRight` a monomial, `commLeft` a polynomial, monomial order, then
+    // `LinearInequationCost.COMMUTE`.
+    inEqSimp_commute { top }
+    // TODO: as `polySimp_homo`.
+    inEqSimp_homo { top }
+    // TODO: as `polySimp_balance`.
+    inEqSimp_balance { top }
+    // TODO: as `polySimp_normalise`.
+    inEqSimp_normalise { top }
+    // TODO: `esLeft` a monomial without coefficient, `esCoeff1` / `esCoeff2` non-negative
+    // literals, `esRight1` / `esRight2` polynomials.
+    inEqSimp_exactShadow { top }
+    // TODO: `contradLeft` a monomial, the right sides polynomials and compared
+    // (`polyLt`), the `\assumes` matched and different from the find, then
+    // `LinearInequationCost.CONTRAD`.
+    inEqSimp_contradInEqs { top }
+    // TODO: as `inEqSimp_contradInEqs`.
+    inEqSimp_contradEqs { top }
+    // TODO: `subsumLeft` a monomial, the right sides polynomials and compared (`polyLeq`),
+    // the coefficients positive literals.
+    inEqSimp_subsumption { top }
+    // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv`.
+    inEqSimp_pullOutGcd_leq { top }
+    // TODO: as `inEqSimp_pullOutGcd_leq`.
+    inEqSimp_pullOutGcd_geq { top }
+
+    // Normalisation of formulas (e.g. quantified ones).
+    // TODO: the left side a monomial, the right sides polynomials, compared with `polyLt`.
+    inEqSimp_and_contradInEqs { top }
+    // TODO: as above, compared with `polyLeq`.
+    inEqSimp_andOr_subsumption { top }
+    // TODO: as above, compared with `polyLt`.
+    inEqSimp_and_subsumptionEq { top }
+    // TODO: as above, compared with `polyLeq`.
+    inEqSimp_or_tautInEqs { top }
+    // TODO: as above, the right sides one apart (`polyEq`).
+    inEqSimp_or_weaken { top }
+    // TODO: as above, the right sides two apart (`polyEq`).
+    inEqSimp_or_antiSymm { top }
+
+    // ---- non-linear arithmetic ----
+    inEqSimp_special_nonLin {
+      guard no_duplicate_app;
+      arith(NONLIN_DIVIDE_INEQUATION)
+    }
+    // `BASIC` arithmetic: no cross-multiplication, equation splitting or sign cases.
+    inEqSimp_nonLin { top }
+    inEqSimp_nonLin_multiply { top }
+    inEqSimp_split_eq { top }
+    inEqSimp_signCases { top }
+    // TODO: KeY instantiates `divY`.
+    inEqSimp_nonLin_divide { top }
+    // TODO: as `inEqSimp_nonLin_divide`.
+    inEqSimp_nonLin_pos { top }
+    // TODO: as `inEqSimp_nonLin_divide`.
+    inEqSimp_nonLin_neg { top }
+    // TODO: KeY instantiates `squareFac` with the factors of squares in the sequent.
+    inEqSimp_nonNegSquares { top }
   }
 
   \rules {
@@ -365,6 +535,1765 @@
       \find(mul(add(i1, i2), i0))
       \replacewith(add(mul(i0, i1), mul(i0, i2)))
       \displayname "multiply_distribute"
+    }
+
+    // reviewed 04/16/2004, St.S.
+    leq_diff_1 {
+      \schemaVar i0: int;
+      \find(leq(i0, add(i0, Z(_1(num)))))
+      \replacewith(true)
+      \rulesets(int_arithmetic)
+    }
+
+    // reviewed 04/16/2004, St.S.
+    lt_diff_1 {
+      \schemaVar i0: int;
+      \find(lt(i0, add(i0, Z(_1(num)))))
+      \replacewith(true)
+      \rulesets(int_arithmetic)
+    }
+
+    // reviewed 04/16/2004, St.S.
+    geq_diff_1 {
+      \schemaVar i0: int;
+      \find(geq(add(i0, Z(_1(num))), i0))
+      \replacewith(true)
+      \rulesets(int_arithmetic)
+    }
+
+    // reviewed 04/16/2004, St.S.
+    gt_diff_1 {
+      \schemaVar i0: int;
+      \find(gt(add(i0, Z(_1(num))), i0))
+      \replacewith(true)
+      \rulesets(int_arithmetic)
+    }
+
+    // reviewed 04/16/2004, St.S.
+    i_minus_i_is_zero {
+      \schemaVar i: int;
+      \find(sub(i, i))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_one_1 {
+      \schemaVar i: int;
+      \find(mul(i, Z(_1(num))))
+      \replacewith(i)
+      \rulesets(simplify_int)
+      \displayname "times_one"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_one_2 {
+      \schemaVar i: int;
+      \find(mul(Z(_1(num)), i))
+      \replacewith(i)
+      \rulesets(simplify_int)
+      \displayname "times_one"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_minus_one_1 {
+      \schemaVar i: int;
+      \find(mul(i, Z(negLit(_1(num)))))
+      \replacewith(neg(i))
+      \rulesets(simplify_int)
+      \displayname "times_minus_one"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_minus_one_2 {
+      \schemaVar i: int;
+      \find(mul(Z(negLit(_1(num))), i))
+      \replacewith(neg(i))
+      \rulesets(simplify_int)
+      \displayname "times_minus_one"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_zero_1 {
+      \schemaVar i: int;
+      \find(mul(i, Z(_0(num))))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_literals)
+      \displayname "times_zero"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    times_zero_2 {
+      \schemaVar i: int;
+      \find(mul(Z(_0(num)), i))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_literals)
+      \displayname "times_zero"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    less_base {
+      \schemaVar i: int;
+      \find(lt(i, i))
+      \replacewith(false)
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_zero_left {
+      \schemaVar i: int;
+      \find(add(Z(_0(num)), i))
+      \replacewith(i)
+      \rulesets(simplify_literals)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_zero_right {
+      \schemaVar i: int;
+      \find(add(i, Z(_0(num))))
+      \replacewith(i)
+      \rulesets(simplify_literals)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_eq_back {
+      \schemaVar i1: int;
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(eq(add(i1, i), add(i1, i0)))
+      \replacewith(eq(i, i0))
+      \rulesets(simplify_int)
+    }
+
+    // new, not reviewed but proven.
+    add_eq_back_2 {
+      \schemaVar i: int;
+      \schemaVar i1: int;
+      \schemaVar i0: int;
+      \find(eq(add(i, i1), add(i0, i1)))
+      \replacewith(eq(i, i0))
+      \rulesets(simplify_int)
+      \displayname "add_eq_back"
+    }
+
+    // new, not reviewed, but proven.
+    add_eq_back_2_fst_comm {
+      \schemaVar i1: int;
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(eq(add(i1, i), add(i0, i1)))
+      \replacewith(eq(i, i0))
+      \rulesets(simplify_int)
+      \displayname "add_eq_back"
+    }
+
+    // new, not reviewed, but proven.
+    add_eq_back_3 {
+      \schemaVar i1: int;
+      \schemaVar i0: int;
+      \find(eq(i1, add(i1, i0)))
+      \replacewith(eq(Z(_0(num)), i0))
+      \rulesets(simplify_int)
+      \displayname "add_eq_back"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_less_back {
+      \schemaVar i1: int;
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(lt(add(i1, i), add(i1, i0)))
+      \replacewith(lt(i, i0))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_less_back_zero_1 {
+      \schemaVar i: int;
+      \schemaVar i1: int;
+      \find(lt(i, add(i, i1)))
+      \replacewith(lt(Z(_0(num)), i1))
+      \rulesets(simplify_int)
+      \displayname "add_less_back"
+    }
+
+    // new, not reviewed, but proven.
+    add_less_back_zero_1_comm {
+      \schemaVar i: int;
+      \schemaVar i1: int;
+      \find(lt(i, add(i1, i)))
+      \replacewith(lt(Z(_0(num)), i1))
+      \rulesets(simplify_int)
+      \displayname "add_less_back"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_less_back_zero_2 {
+      \schemaVar i: int;
+      \schemaVar i1: int;
+      \find(lt(add(i, i1), i))
+      \replacewith(lt(i1, Z(_0(num))))
+      \rulesets(simplify_int)
+      \displayname "add_less_back"
+    }
+
+    // new, not reviewed, but proven.
+    add_less_back_zero_2_comm {
+      \schemaVar i1: int;
+      \schemaVar i: int;
+      \find(lt(add(i1, i), i))
+      \replacewith(lt(i1, Z(_0(num))))
+      \rulesets(simplify_int)
+      \displayname "add_less_back"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    sub {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(sub(i, i0))
+      \replacewith(add(i, neg(i0)))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    sub_zero_1 {
+      \find(Z(negLit(_0(num))))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_literals)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    sub_zero_2 {
+      \schemaVar i: int;
+      \find(sub(i, Z(_0(num))))
+      \replacewith(i)
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_sub_elim_left {
+      \schemaVar i: int;
+      \find(add(neg(i), i))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    add_sub_elim_right {
+      \schemaVar i: int;
+      \find(add(i, neg(i)))
+      \replacewith(Z(_0(num)))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    sub_sub_elim {
+      \schemaVar i: int;
+      \find(neg(neg(i)))
+      \replacewith(i)
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    lt_to_leq_1 {
+      \schemaVar i: int;
+      \schemaVar j: int;
+      \find(or(lt(i, j), eq(i, j)))
+      \replacewith(leq(i, j))
+      \rulesets(simplify_int)
+    }
+
+    // reviewed 04/15/2004, St.S.
+    lt_to_leq_2 {
+      \schemaVar i: int;
+      \schemaVar j: int;
+      \assumes(==> lt(i, j))
+      \find(==> eq(i, j))
+      \replacewith(==> leq(i, j))
+      \rulesets(simplify_int)
+    }
+
+    // --------------------------------------------------------------------
+    // Rules for integer literals
+    // --------------------------------------------------------------------
+
+    // reviewed 04/20/2004, St.S.
+    double_unary_minus_literal {
+      \schemaVar iz: numbers;
+      \find(Z(negLit(negLit(iz))))
+      \replacewith(Z(iz))
+      \rulesets(simplify_literals)
+      \displayname "double_unary_minus"
+    }
+
+    // reviewed 04/15/2004, St.S.
+    neg_literal {
+      \schemaVar iz: numbers;
+      \find(neg(Z(iz)))
+      \replacewith(Z(negLit(iz)))
+      \rulesets(simplify_literals)
+    }
+
+    // --------------------------------------------------------------------
+    // multiply both sides of an (in)equation with some term
+    // --------------------------------------------------------------------
+
+    multiply_2_inEq0 {
+      \schemaVar multFacLeft: int;
+      \schemaVar multFacRight: int;
+      \schemaVar multLeft: int;
+      \schemaVar multRight: int;
+      \assumes(leq(multFacLeft, multFacRight) ==>)
+      \find(leq(multLeft, multRight) ==>)
+      \add(geq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
+      \rulesets(inEqSimp_nonLin_multiply)
+    }
+
+    multiply_2_inEq1 {
+      \schemaVar multFacLeft: int;
+      \schemaVar multFacRight: int;
+      \schemaVar multLeft: int;
+      \schemaVar multRight: int;
+      \assumes(geq(multFacLeft, multFacRight) ==>)
+      \find(leq(multLeft, multRight) ==>)
+      \add(leq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
+      \rulesets(inEqSimp_nonLin_multiply)
+    }
+
+    multiply_2_inEq2 {
+      \schemaVar multFacLeft: int;
+      \schemaVar multFacRight: int;
+      \schemaVar multLeft: int;
+      \schemaVar multRight: int;
+      \assumes(leq(multFacLeft, multFacRight) ==>)
+      \find(geq(multLeft, multRight) ==>)
+      \add(leq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
+      \rulesets(inEqSimp_nonLin_multiply)
+    }
+
+    multiply_2_inEq3 {
+      \schemaVar multFacLeft: int;
+      \schemaVar multFacRight: int;
+      \schemaVar multLeft: int;
+      \schemaVar multRight: int;
+      \assumes(geq(multFacLeft, multFacRight) ==>)
+      \find(geq(multLeft, multRight) ==>)
+      \add(geq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
+      \rulesets(inEqSimp_nonLin_multiply)
+    }
+
+    divide_inEq0 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonNeg: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundPos) ==>)
+      \find(leq(divProd, divProdBoundNonNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(geq(divProdBoundNonNeg, Z(_0(num))), leq(divY, div(divProdBoundNonNeg, divXBoundPos))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_inEq1 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNeg: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundNonNeg) ==>)
+      \find(leq(divProd, divProdBoundNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), leq(divY, Z(negLit(_1(num))))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+    }
+
+    divide_inEq2 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonPos: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundPos) ==>)
+      \find(geq(divProd, divProdBoundNonPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(leq(divProdBoundNonPos, Z(_0(num))), geq(divY, div(sub(add(divProdBoundNonPos, divXBoundPos), Z(_1(num))), divXBoundPos))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_inEq3 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundPos: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundNonNeg) ==>)
+      \find(geq(divProd, divProdBoundPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), geq(divY, Z(_1(num)))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+    }
+
+    divide_inEq4 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonPos: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNeg) ==>)
+      \find(geq(divProd, divProdBoundNonPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(leq(divProdBoundNonPos, Z(_0(num))), leq(divY, div(divProdBoundNonPos, divXBoundNeg))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_inEq5 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundPos: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNonPos) ==>)
+      \find(geq(divProd, divProdBoundPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), leq(divY, Z(negLit(_1(num))))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+    }
+
+    divide_inEq6 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonNeg: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNeg) ==>)
+      \find(leq(divProd, divProdBoundNonNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(geq(divProdBoundNonNeg, Z(_0(num))), geq(divY, div(divProdBoundNonNeg, divXBoundNeg))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_inEq7 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNeg: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNonPos) ==>)
+      \find(leq(divProd, divProdBoundNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), geq(divY, Z(_1(num)))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+    }
+
+    divide_eq0 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonNeg: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundPos) ==>)
+      \find(eq(divProd, divProdBoundNonNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(geq(divProdBoundNonNeg, Z(_0(num))), leq(divY, div(divProdBoundNonNeg, divXBoundPos))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_eq1 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNeg: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundNonNeg) ==>)
+      \find(eq(divProd, divProdBoundNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), leq(divY, Z(negLit(_1(num))))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+    }
+
+    divide_eq2 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonPos: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundPos) ==>)
+      \find(eq(divProd, divProdBoundNonPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(leq(divProdBoundNonPos, Z(_0(num))), geq(divY, div(sub(add(divProdBoundNonPos, divXBoundPos), Z(_1(num))), divXBoundPos))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_eq3 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundPos: int;
+      \schemaVar divY: int;
+      \assumes(geq(divX, divXBoundNonNeg) ==>)
+      \find(eq(divProd, divProdBoundPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), geq(divY, Z(_1(num)))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+    }
+
+    divide_eq4 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonPos: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNeg) ==>)
+      \find(eq(divProd, divProdBoundNonPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(leq(divProdBoundNonPos, Z(_0(num))), leq(divY, div(divProdBoundNonPos, divXBoundNeg))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_eq5 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundPos: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNonPos) ==>)
+      \find(eq(divProd, divProdBoundPos) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), leq(divY, Z(negLit(_1(num))))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+    }
+
+    divide_eq6 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNeg: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNonNeg: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNeg) ==>)
+      \find(eq(divProd, divProdBoundNonNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(geq(divProdBoundNonNeg, Z(_0(num))), geq(divY, div(divProdBoundNonNeg, divXBoundNeg))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+    }
+
+    divide_eq7 {
+      \schemaVar divX: int;
+      \schemaVar divXBoundNonPos: int;
+      \schemaVar divProd: int;
+      \schemaVar divProdBoundNeg: int;
+      \schemaVar divY: int;
+      \assumes(leq(divX, divXBoundNonPos) ==>)
+      \find(eq(divProd, divProdBoundNeg) ==>)
+      \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), geq(divY, Z(_1(num)))))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+    }
+
+    // --------------------------------------------------------------------
+    // split an equation into inequations
+    // --------------------------------------------------------------------
+
+    splitEquationSucc {
+      \schemaVar splitEqLeft: int;
+      \schemaVar splitEqRight: int;
+      \find(==> eq(splitEqLeft, splitEqRight))
+      \replacewith(==> geq(splitEqLeft, splitEqRight));
+      \replacewith(==> leq(splitEqLeft, splitEqRight))
+      \rulesets(inEqSimp_nonLin, inEqSimp_split_eq, notHumanReadable)
+    }
+
+    // --------------------------------------------------------------------
+    // normalisation of polynomials
+    // --------------------------------------------------------------------
+
+    polySimp_elimSub {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(sub(i, i0))
+      \replacewith(add(i, mul(i0, Z(negLit(_1(num))))))
+      \rulesets(polySimp_expand, polySimp_elimSubNeg)
+    }
+
+    polySimp_elimNeg {
+      \schemaVar i: int;
+      \find(neg(i))
+      \replacewith(mul(i, Z(negLit(_1(num)))))
+      \rulesets(polySimp_expand, polySimp_elimSubNeg)
+    }
+
+    polySimp_elimOne {
+      \schemaVar i: int;
+      \find(mul(i, Z(_1(num))))
+      \replacewith(i)
+      \rulesets(polySimp_expand, polySimp_elimOneRight)
+    }
+
+    polySimp_elimOneLeft0 {
+      \schemaVar i: int;
+      \find(mul(Z(_1(num)), i))
+      \replacewith(i)
+      \rulesets(polySimp_expand, polySimp_elimOneLeft)
+    }
+
+    polySimp_elimOneLeft1 {
+      \schemaVar i0: int;
+      \schemaVar i: int;
+      \find(mul(mul(i0, Z(_1(num))), i))
+      \replacewith(mul(i0, i))
+      \rulesets(polySimp_expand, polySimp_elimOneLeft)
+    }
+
+    polySimp_homoEq {
+      \schemaVar homoLeft: int;
+      \schemaVar homoRight: int;
+      \find(eq(homoLeft, homoRight))
+      \replacewith(eq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
+      \rulesets(polySimp_expand, polySimp_homo, notHumanReadable)
+    }
+
+    polySimp_rightDist {
+      \schemaVar distCoeff: int;
+      \schemaVar distSummand0: int;
+      \schemaVar distSummand1: int;
+      \find(mul(distCoeff, add(distSummand0, distSummand1)))
+      \replacewith(add(mul(distCoeff, distSummand0), mul(distSummand1, distCoeff)))
+      \rulesets(polySimp_expand, polySimp_dist)
+    }
+
+    polySimp_addAssoc {
+      \schemaVar addAssocPoly0: int;
+      \schemaVar addAssocPoly1: int;
+      \schemaVar addAssocMono: int;
+      \find(add(addAssocPoly0, add(addAssocPoly1, addAssocMono)))
+      \replacewith(add(add(addAssocPoly0, addAssocPoly1), addAssocMono))
+      \rulesets(polySimp_expand, polySimp_addAssoc)
+    }
+
+    polySimp_mulAssoc {
+      \schemaVar mulAssocMono0: int;
+      \schemaVar mulAssocMono1: int;
+      \schemaVar mulAssocAtom: int;
+      \find(mul(mulAssocMono0, mul(mulAssocMono1, mulAssocAtom)))
+      \replacewith(mul(mul(mulAssocMono0, mulAssocMono1), mulAssocAtom))
+      \rulesets(polySimp_expand, polySimp_mulAssoc)
+    }
+
+    polySimp_addComm0 {
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(add(commLeft, commRight))
+      \replacewith(add(commRight, commLeft))
+      \rulesets(polySimp_expand, polySimp_addOrder)
+    }
+
+    polySimp_addComm1 {
+      \schemaVar i0: int;
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(add(add(i0, commLeft), commRight))
+      \replacewith(add(add(i0, commRight), commLeft))
+      \rulesets(polySimp_expand, polySimp_addOrder)
+    }
+
+    polySimp_mulComm0 {
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(mul(commLeft, commRight))
+      \replacewith(mul(commRight, commLeft))
+      \rulesets(polySimp_expand, polySimp_mulOrder)
+    }
+
+    polySimp_mulComm1 {
+      \schemaVar i0: int;
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(mul(mul(i0, commLeft), commRight))
+      \replacewith(mul(mul(i0, commRight), commLeft))
+      \rulesets(polySimp_expand, polySimp_mulOrder)
+    }
+
+    polySimp_pullOutFactor0 {
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutLeft: int;
+      \schemaVar pullOutRight: int;
+      \find(add(mul(pullOutCommon, pullOutLeft), mul(pullOutCommon, pullOutRight)))
+      \replacewith(mul(pullOutCommon, add(pullOutLeft, pullOutRight)))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor1 {
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutRight: int;
+      \find(add(pullOutCommon, mul(pullOutCommon, pullOutRight)))
+      \replacewith(mul(pullOutCommon, add(Z(_1(num)), pullOutRight)))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor2 {
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutLeft: int;
+      \find(add(mul(pullOutCommon, pullOutLeft), pullOutCommon))
+      \replacewith(mul(pullOutCommon, add(pullOutLeft, Z(_1(num)))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor3 {
+      \schemaVar pullOutCommon: int;
+      \find(add(pullOutCommon, pullOutCommon))
+      \replacewith(mul(pullOutCommon, Z(_2(num))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor0b {
+      \schemaVar i0: int;
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutLeft: int;
+      \schemaVar pullOutRight: int;
+      \find(add(add(i0, mul(pullOutCommon, pullOutLeft)), mul(pullOutCommon, pullOutRight)))
+      \replacewith(add(i0, mul(pullOutCommon, add(pullOutLeft, pullOutRight))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor1b {
+      \schemaVar i0: int;
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutRight: int;
+      \find(add(add(i0, pullOutCommon), mul(pullOutCommon, pullOutRight)))
+      \replacewith(add(i0, mul(pullOutCommon, add(Z(_1(num)), pullOutRight))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor2b {
+      \schemaVar i0: int;
+      \schemaVar pullOutCommon: int;
+      \schemaVar pullOutLeft: int;
+      \find(add(add(i0, mul(pullOutCommon, pullOutLeft)), pullOutCommon))
+      \replacewith(add(i0, mul(pullOutCommon, add(pullOutLeft, Z(_1(num))))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_pullOutFactor3b {
+      \schemaVar i0: int;
+      \schemaVar pullOutCommon: int;
+      \find(add(add(i0, pullOutCommon), pullOutCommon))
+      \replacewith(add(i0, mul(pullOutCommon, Z(_2(num)))))
+      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+    }
+
+    polySimp_invertEq {
+      \schemaVar invertLeft: int;
+      \schemaVar invertRight: int;
+      \find(eq(invertLeft, invertRight))
+      \replacewith(eq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
+      \rulesets(polySimp_directEquations, polySimp_normalise)
+    }
+
+    polySimp_sepPosMonomial {
+      \schemaVar sepResidue: int;
+      \schemaVar sepPosMono: int;
+      \find(eq(add(sepResidue, sepPosMono), Z(_0(num))))
+      \replacewith(eq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
+      \rulesets(polySimp_directEquations, polySimp_balance, notHumanReadable)
+    }
+
+    polySimp_sepNegMonomial {
+      \schemaVar sepResidue: int;
+      \schemaVar sepNegMono: int;
+      \find(eq(add(sepResidue, sepNegMono), Z(_0(num))))
+      \replacewith(eq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
+      \rulesets(polySimp_directEquations, polySimp_balance)
+    }
+
+    apply_eq_pseudo_eq {
+      \schemaVar aePseudoLeft: int;
+      \schemaVar aePseudoLeftCoeff: int;
+      \schemaVar aePseudoRight: int;
+      \schemaVar aePseudoTargetLeft: int;
+      \schemaVar aePseudoTargetRight: int;
+      \schemaVar aePseudoTargetFactor: int;
+      \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
+      \find(eq(aePseudoTargetLeft, aePseudoTargetRight))
+      \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), not(eq(aePseudoLeftCoeff, Z(_0(num))))), eq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), eq(aePseudoTargetLeft, aePseudoTargetRight)))
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+    }
+
+    apply_eq_pseudo_leq {
+      \schemaVar aePseudoLeft: int;
+      \schemaVar aePseudoLeftCoeff: int;
+      \schemaVar aePseudoRight: int;
+      \schemaVar aePseudoTargetLeft: int;
+      \schemaVar aePseudoTargetRight: int;
+      \schemaVar aePseudoTargetFactor: int;
+      \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
+      \find(leq(aePseudoTargetLeft, aePseudoTargetRight))
+      \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), gt(aePseudoLeftCoeff, Z(_0(num)))), leq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), leq(aePseudoTargetLeft, aePseudoTargetRight)))
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+    }
+
+    apply_eq_pseudo_geq {
+      \schemaVar aePseudoLeft: int;
+      \schemaVar aePseudoLeftCoeff: int;
+      \schemaVar aePseudoRight: int;
+      \schemaVar aePseudoTargetLeft: int;
+      \schemaVar aePseudoTargetRight: int;
+      \schemaVar aePseudoTargetFactor: int;
+      \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
+      \find(geq(aePseudoTargetLeft, aePseudoTargetRight))
+      \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), gt(aePseudoLeftCoeff, Z(_0(num)))), geq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), geq(aePseudoTargetLeft, aePseudoTargetRight)))
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+    }
+
+    // --------------------------------------------------------------------
+    // normalisation of inequations
+    // --------------------------------------------------------------------
+
+    inEqSimp_ltRight {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(==> lt(i, i0))
+      \replacewith(geq(add(mul(Z(negLit(_1(num))), i0), i), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_expand, inEqSimp_moveLeft, notHumanReadable)
+    }
+
+    inEqSimp_gtRight {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(==> gt(i, i0))
+      \replacewith(leq(add(mul(Z(negLit(_1(num))), i0), i), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_expand, inEqSimp_moveLeft, notHumanReadable)
+    }
+
+    inEqSimp_leqRight {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(==> leq(i, i0))
+      \replacewith(geq(add(add(Z(negLit(_1(num))), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_expand, inEqSimp_moveLeft, notHumanReadable)
+    }
+
+    inEqSimp_geqRight {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(==> geq(i, i0))
+      \replacewith(leq(add(add(Z(_1(num)), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_expand, inEqSimp_moveLeft, notHumanReadable)
+    }
+
+    inEqSimp_ltToLeq {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(lt(i, i0))
+      \replacewith(leq(add(add(Z(_1(num)), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))))
+      \rulesets(inEqSimp_expand, inEqSimp_makeNonStrict, notHumanReadable)
+    }
+
+    inEqSimp_gtToGeq {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(gt(i, i0))
+      \replacewith(geq(add(add(Z(negLit(_1(num))), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))))
+      \rulesets(inEqSimp_expand, inEqSimp_makeNonStrict, notHumanReadable)
+    }
+
+    inEqSimp_commuteLeq {
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(leq(commLeft, commRight))
+      \replacewith(geq(commRight, commLeft))
+      \rulesets(inEqSimp_expand, inEqSimp_commute)
+    }
+
+    inEqSimp_commuteGeq {
+      \schemaVar commLeft: int;
+      \schemaVar commRight: int;
+      \find(geq(commLeft, commRight))
+      \replacewith(leq(commRight, commLeft))
+      \rulesets(inEqSimp_expand, inEqSimp_commute)
+    }
+
+    inEqSimp_homoInEq0 {
+      \schemaVar homoLeft: int;
+      \schemaVar homoRight: int;
+      \find(leq(homoLeft, homoRight))
+      \replacewith(geq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
+      \rulesets(inEqSimp_expand, inEqSimp_homo, notHumanReadable)
+    }
+
+    inEqSimp_homoInEq1 {
+      \schemaVar homoLeft: int;
+      \schemaVar homoRight: int;
+      \find(geq(homoLeft, homoRight))
+      \replacewith(leq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
+      \rulesets(inEqSimp_expand, inEqSimp_homo, notHumanReadable)
+    }
+
+    inEqSimp_invertInEq0 {
+      \schemaVar invertLeft: int;
+      \schemaVar invertRight: int;
+      \find(leq(invertLeft, invertRight))
+      \replacewith(geq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise, notHumanReadable)
+    }
+
+    inEqSimp_invertInEq1 {
+      \schemaVar invertLeft: int;
+      \schemaVar invertRight: int;
+      \find(geq(invertLeft, invertRight))
+      \replacewith(leq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise, notHumanReadable)
+    }
+
+    inEqSimp_sepPosMonomial0 {
+      \schemaVar sepResidue: int;
+      \schemaVar sepPosMono: int;
+      \find(leq(add(sepResidue, sepPosMono), Z(_0(num))))
+      \replacewith(leq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+    }
+
+    inEqSimp_sepNegMonomial0 {
+      \schemaVar sepResidue: int;
+      \schemaVar sepNegMono: int;
+      \find(leq(add(sepResidue, sepNegMono), Z(_0(num))))
+      \replacewith(geq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+    }
+
+    inEqSimp_sepPosMonomial1 {
+      \schemaVar sepResidue: int;
+      \schemaVar sepPosMono: int;
+      \find(geq(add(sepResidue, sepPosMono), Z(_0(num))))
+      \replacewith(geq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+    }
+
+    inEqSimp_sepNegMonomial1 {
+      \schemaVar sepResidue: int;
+      \schemaVar sepNegMono: int;
+      \find(geq(add(sepResidue, sepNegMono), Z(_0(num))))
+      \replacewith(leq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+    }
+
+    inEqSimp_antiSymm {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \assumes(leq(i, i0) ==>)
+      \find(geq(i, i0) ==>)
+      \add(eq(i, i0) ==>)
+      \rulesets(inEqSimp_saturate, inEqSimp_antiSymm)
+    }
+
+    inEqSimp_exactShadow0 {
+      \schemaVar esLeft: int;
+      \schemaVar esCoeff1: int;
+      \schemaVar esRight1: int;
+      \schemaVar esCoeff2: int;
+      \schemaVar esRight2: int;
+      \assumes(leq(mul(esLeft, esCoeff1), esRight1) ==>)
+      \find(geq(mul(esLeft, esCoeff2), esRight2) ==>)
+      \add(imp(and(gt(esCoeff1, Z(_0(num))), gt(esCoeff2, Z(_0(num)))), geq(add(mul(Z(negLit(_1(num))), mul(esCoeff1, esRight2)), mul(esCoeff2, esRight1)), Z(_0(num)))) ==>)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+    }
+
+    inEqSimp_exactShadow1 {
+      \schemaVar esLeft: int;
+      \schemaVar esRight1: int;
+      \schemaVar esCoeff2: int;
+      \schemaVar esRight2: int;
+      \assumes(leq(esLeft, esRight1) ==>)
+      \find(geq(mul(esLeft, esCoeff2), esRight2) ==>)
+      \add(imp(gt(esCoeff2, Z(_0(num))), geq(add(mul(Z(negLit(_1(num))), esRight2), mul(esCoeff2, esRight1)), Z(_0(num)))) ==>)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+    }
+
+    inEqSimp_exactShadow2 {
+      \schemaVar esLeft: int;
+      \schemaVar esCoeff1: int;
+      \schemaVar esRight1: int;
+      \schemaVar esRight2: int;
+      \assumes(leq(mul(esLeft, esCoeff1), esRight1) ==>)
+      \find(geq(esLeft, esRight2) ==>)
+      \add(imp(gt(esCoeff1, Z(_0(num))), geq(add(mul(Z(negLit(_1(num))), mul(esCoeff1, esRight2)), esRight1), Z(_0(num)))) ==>)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+    }
+
+    inEqSimp_exactShadow3 {
+      \schemaVar esLeft: int;
+      \schemaVar esRight1: int;
+      \schemaVar esRight2: int;
+      \assumes(leq(esLeft, esRight1) ==>)
+      \find(geq(esLeft, esRight2) ==>)
+      \add(geq(add(mul(Z(negLit(_1(num))), esRight2), esRight1), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+    }
+
+    inEqSimp_subsumption0 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \assumes(leq(subsumLeft, subsumRightSmaller) ==>)
+      \find(leq(subsumLeft, subsumRightBigger))
+      \replacewith(or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_subsumption1 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightBigger: int;
+      \schemaVar subsumRightSmaller: int;
+      \assumes(geq(subsumLeft, subsumRightBigger) ==>)
+      \find(geq(subsumLeft, subsumRightSmaller))
+      \replacewith(or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_subsumption2 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumCoeffSmaller: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumCoeffBigger: int;
+      \schemaVar subsumRightBigger: int;
+      \assumes(leq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller) ==>)
+      \find(leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger))
+      \replacewith(or(and(and(gt(subsumCoeffSmaller, Z(_0(num))), gt(subsumCoeffBigger, Z(_0(num)))), leq(mul(subsumCoeffBigger, subsumRightSmaller), mul(subsumCoeffSmaller, subsumRightBigger))), leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_subsumption4 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumCoeffBigger: int;
+      \schemaVar subsumRightBigger: int;
+      \assumes(leq(subsumLeft, subsumRightSmaller) ==>)
+      \find(leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger))
+      \replacewith(or(and(gt(subsumCoeffBigger, Z(_0(num))), leq(mul(subsumCoeffBigger, subsumRightSmaller), subsumRightBigger)), leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_subsumption5 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumCoeffBigger: int;
+      \schemaVar subsumRightBigger: int;
+      \schemaVar subsumCoeffSmaller: int;
+      \schemaVar subsumRightSmaller: int;
+      \assumes(geq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger) ==>)
+      \find(geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller))
+      \replacewith(or(and(and(gt(subsumCoeffSmaller, Z(_0(num))), gt(subsumCoeffBigger, Z(_0(num)))), leq(mul(subsumCoeffBigger, subsumRightSmaller), mul(subsumCoeffSmaller, subsumRightBigger))), geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_subsumption6 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightBigger: int;
+      \schemaVar subsumCoeffSmaller: int;
+      \schemaVar subsumRightSmaller: int;
+      \assumes(geq(subsumLeft, subsumRightBigger) ==>)
+      \find(geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller))
+      \replacewith(or(and(gt(subsumCoeffSmaller, Z(_0(num))), leq(subsumRightSmaller, mul(subsumCoeffSmaller, subsumRightBigger))), geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq0 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradRightBigger: int;
+      \assumes(leq(contradLeft, contradRightSmaller) ==>)
+      \find(geq(contradLeft, contradRightBigger))
+      \replacewith(and(geq(contradRightSmaller, contradRightBigger), geq(contradLeft, contradRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq1 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightBigger: int;
+      \schemaVar contradRightSmaller: int;
+      \assumes(geq(contradLeft, contradRightBigger) ==>)
+      \find(leq(contradLeft, contradRightSmaller))
+      \replacewith(and(geq(contradRightSmaller, contradRightBigger), leq(contradLeft, contradRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq2 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradCoeffSmaller: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradCoeffBigger: int;
+      \schemaVar contradRightBigger: int;
+      \assumes(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller) ==>)
+      \find(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger))
+      \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), mul(contradCoeffSmaller, contradRightBigger)))), geq(mul(contradLeft, contradCoeffBigger), contradRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq3 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradCoeffBigger: int;
+      \schemaVar contradRightBigger: int;
+      \assumes(leq(contradLeft, contradRightSmaller) ==>)
+      \find(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger))
+      \replacewith(and(imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), contradRightBigger)), geq(mul(contradLeft, contradCoeffBigger), contradRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq4 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradCoeffBigger: int;
+      \schemaVar contradRightBigger: int;
+      \schemaVar contradCoeffSmaller: int;
+      \schemaVar contradRightSmaller: int;
+      \assumes(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger) ==>)
+      \find(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller))
+      \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), mul(contradCoeffSmaller, contradRightBigger)))), leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradInEq5 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightBigger: int;
+      \schemaVar contradCoeffSmaller: int;
+      \schemaVar contradRightSmaller: int;
+      \assumes(geq(contradLeft, contradRightBigger) ==>)
+      \find(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller))
+      \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), geq(contradRightSmaller, mul(contradCoeffSmaller, contradRightBigger))), leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_strengthen0 {
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \assumes(==> eq(strengthenLeft, strengthenRight))
+      \find(leq(strengthenLeft, strengthenRight) ==>)
+      \replacewith(leq(strengthenLeft, add(Z(negLit(_1(num))), strengthenRight)) ==>)
+      \rulesets(inEqSimp_propagation, inEqSimp_strengthen, notHumanReadable)
+    }
+
+    inEqSimp_strengthen1 {
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \assumes(==> eq(strengthenLeft, strengthenRight))
+      \find(geq(strengthenLeft, strengthenRight) ==>)
+      \replacewith(geq(strengthenLeft, add(Z(_1(num)), strengthenRight)) ==>)
+      \rulesets(inEqSimp_propagation, inEqSimp_strengthen, notHumanReadable)
+    }
+
+    inEqSimp_contradEq3 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradRightBigger: int;
+      \assumes(leq(contradLeft, contradRightSmaller) ==>)
+      \find(eq(contradLeft, contradRightBigger))
+      \replacewith(and(geq(add(contradRightSmaller, mul(Z(negLit(_1(num))), contradRightBigger)), Z(_0(num))), eq(contradLeft, contradRightBigger)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs, notHumanReadable)
+    }
+
+    inEqSimp_contradEq7 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightBigger: int;
+      \schemaVar contradRightSmaller: int;
+      \assumes(geq(contradLeft, contradRightBigger) ==>)
+      \find(eq(contradLeft, contradRightSmaller))
+      \replacewith(and(leq(add(contradRightBigger, mul(Z(negLit(_1(num))), contradRightSmaller)), Z(_0(num))), eq(contradLeft, contradRightSmaller)))
+      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs, notHumanReadable)
+    }
+
+    irrflConcrete1 {
+      \schemaVar i: int;
+      \find(lt(i, i) ==>)
+      \replacewith(false ==>)
+      \rulesets(concrete)
+    }
+
+    irrflConcrete2 {
+      \schemaVar i: int;
+      \find(gt(i, i) ==>)
+      \replacewith(false ==>)
+      \rulesets(concrete)
+    }
+
+    // --------------------------------------------------------------------
+    // formula normalisation
+    // --------------------------------------------------------------------
+
+    inEqSimp_notLeq {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(not(leq(i, i0)))
+      \replacewith(geq(add(add(Z(negLit(_1(num))), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_notGeq {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(not(geq(i, i0)))
+      \replacewith(leq(add(add(Z(_1(num)), mul(Z(negLit(_1(num))), i0)), i), Z(_0(num))))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_and_antiSymm0 {
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(and(leq(i, i0), geq(i, i0)))
+      \replacewith(eq(i, i0))
+      \rulesets(inEqSimp_forNormalisation)
+    }
+
+    inEqSimp_and_antiSymm1 {
+      \schemaVar b: Formula;
+      \schemaVar i: int;
+      \schemaVar i0: int;
+      \find(and(and(b, leq(i, i0)), geq(i, i0)))
+      \replacewith(and(b, eq(i, i0)))
+      \rulesets(inEqSimp_forNormalisation)
+    }
+
+    inEqSimp_and_contradInEq0 {
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradRightBigger: int;
+      \find(and(leq(contradLeft, contradRightSmaller), geq(contradLeft, contradRightBigger)))
+      \replacewith(and(and(leq(contradLeft, contradRightSmaller), geq(contradLeft, contradRightBigger)), geq(contradRightSmaller, contradRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_and_contradInEq1 {
+      \schemaVar b: Formula;
+      \schemaVar contradLeft: int;
+      \schemaVar contradRightSmaller: int;
+      \schemaVar contradRightBigger: int;
+      \find(and(and(b, leq(contradLeft, contradRightSmaller)), geq(contradLeft, contradRightBigger)))
+      \replacewith(and(and(and(b, leq(contradLeft, contradRightSmaller)), geq(contradLeft, contradRightBigger)), geq(contradRightSmaller, contradRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs, notHumanReadable)
+    }
+
+    inEqSimp_and_strengthen0 {
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \find(and(leq(strengthenLeft, strengthenRight), not(eq(strengthenLeft, strengthenRight))))
+      \replacewith(leq(strengthenLeft, add(Z(negLit(_1(num))), strengthenRight)))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_and_strengthen1 {
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \find(and(geq(strengthenLeft, strengthenRight), not(eq(strengthenLeft, strengthenRight))))
+      \replacewith(geq(strengthenLeft, add(Z(_1(num)), strengthenRight)))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_and_strengthen2 {
+      \schemaVar b: Formula;
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \find(and(and(b, leq(strengthenLeft, strengthenRight)), not(eq(strengthenLeft, strengthenRight))))
+      \replacewith(and(b, leq(strengthenLeft, add(Z(negLit(_1(num))), strengthenRight))))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_and_strengthen3 {
+      \schemaVar b: Formula;
+      \schemaVar strengthenLeft: int;
+      \schemaVar strengthenRight: int;
+      \find(and(and(b, geq(strengthenLeft, strengthenRight)), not(eq(strengthenLeft, strengthenRight))))
+      \replacewith(and(b, geq(strengthenLeft, add(Z(_1(num)), strengthenRight))))
+      \rulesets(inEqSimp_forNormalisation, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption0 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(leq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(and(leq(subsumLeft, subsumRightSmaller), or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption1 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(and(b, leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(and(and(b, leq(subsumLeft, subsumRightSmaller)), or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption2 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(geq(subsumLeft, subsumRightSmaller), geq(subsumLeft, subsumRightBigger)))
+      \replacewith(and(or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption3 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(and(b, geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
+      \replacewith(and(and(b, or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller))), geq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption4 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(leq(subsumLeft, subsumRightSmaller), not(eq(subsumLeft, subsumRightBigger))))
+      \replacewith(and(leq(subsumLeft, subsumRightSmaller), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightBigger)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption5 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(and(and(b, leq(subsumLeft, subsumRightSmaller)), not(eq(subsumLeft, subsumRightBigger))))
+      \replacewith(and(and(b, leq(subsumLeft, subsumRightSmaller)), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightBigger)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption6 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightBigger: int;
+      \schemaVar subsumRightSmaller: int;
+      \find(and(geq(subsumLeft, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller))))
+      \replacewith(and(geq(subsumLeft, subsumRightBigger), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+    }
+
+    inEqSimp_and_subsumption7 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightBigger: int;
+      \schemaVar subsumRightSmaller: int;
+      \find(and(and(b, geq(subsumLeft, subsumRightBigger)), not(eq(subsumLeft, subsumRightSmaller))))
+      \replacewith(and(and(b, geq(subsumLeft, subsumRightBigger)), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+    }
+
+    inEqSimp_or_antiSymm0 {
+      \schemaVar antiSymmLeft: int;
+      \schemaVar antiSymmRightSmaller: int;
+      \schemaVar antiSymmRightBigger: int;
+      \find(or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger)))
+      \replacewith(ifThenElse(eq(add(Z(_2(num)), antiSymmRightSmaller), antiSymmRightBigger), not(eq(antiSymmLeft, add(Z(_1(num)), antiSymmRightSmaller))), or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm, notHumanReadable)
+    }
+
+    inEqSimp_or_antiSymm1 {
+      \schemaVar b: Formula;
+      \schemaVar antiSymmLeft: int;
+      \schemaVar antiSymmRightSmaller: int;
+      \schemaVar antiSymmRightBigger: int;
+      \find(or(or(b, leq(antiSymmLeft, antiSymmRightSmaller)), geq(antiSymmLeft, antiSymmRightBigger)))
+      \replacewith(or(b, ifThenElse(eq(add(Z(_2(num)), antiSymmRightSmaller), antiSymmRightBigger), not(eq(antiSymmLeft, add(Z(_1(num)), antiSymmRightSmaller))), or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm, notHumanReadable)
+    }
+
+    inEqSimp_or_tautInEq0 {
+      \schemaVar tautLeft: int;
+      \schemaVar tautRightBigger: int;
+      \schemaVar tautRightSmaller: int;
+      \find(or(leq(tautLeft, tautRightBigger), geq(tautLeft, tautRightSmaller)))
+      \replacewith(or(or(leq(tautLeft, tautRightBigger), geq(tautLeft, tautRightSmaller)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+    }
+
+    inEqSimp_or_tautInEq1 {
+      \schemaVar b: Formula;
+      \schemaVar tautLeft: int;
+      \schemaVar tautRightBigger: int;
+      \schemaVar tautRightSmaller: int;
+      \find(or(or(b, leq(tautLeft, tautRightBigger)), geq(tautLeft, tautRightSmaller)))
+      \replacewith(or(or(or(b, leq(tautLeft, tautRightBigger)), geq(tautLeft, tautRightSmaller)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+    }
+
+    inEqSimp_or_tautInEq2 {
+      \schemaVar tautLeft: int;
+      \schemaVar tautRightSmaller: int;
+      \schemaVar tautRightBigger: int;
+      \find(or(geq(tautLeft, tautRightSmaller), leq(tautLeft, tautRightBigger)))
+      \replacewith(or(or(geq(tautLeft, tautRightSmaller), leq(tautLeft, tautRightBigger)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+    }
+
+    inEqSimp_or_tautInEq3 {
+      \schemaVar b: Formula;
+      \schemaVar tautLeft: int;
+      \schemaVar tautRightSmaller: int;
+      \schemaVar tautRightBigger: int;
+      \find(or(or(b, geq(tautLeft, tautRightSmaller)), leq(tautLeft, tautRightBigger)))
+      \replacewith(or(or(or(b, geq(tautLeft, tautRightSmaller)), leq(tautLeft, tautRightBigger)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+    }
+
+    inEqSimp_or_weaken0 {
+      \schemaVar weakenLeft: int;
+      \schemaVar weakenRightSmaller: int;
+      \schemaVar weakenRightBigger: int;
+      \find(or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger)))
+      \replacewith(ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), leq(weakenLeft, weakenRightBigger), or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+    }
+
+    inEqSimp_or_weaken1 {
+      \schemaVar weakenLeft: int;
+      \schemaVar weakenRightSmaller: int;
+      \schemaVar weakenRightBigger: int;
+      \find(or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger)))
+      \replacewith(ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), geq(weakenLeft, weakenRightSmaller), or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+    }
+
+    inEqSimp_or_weaken2 {
+      \schemaVar b: Formula;
+      \schemaVar weakenLeft: int;
+      \schemaVar weakenRightSmaller: int;
+      \schemaVar weakenRightBigger: int;
+      \find(or(or(b, leq(weakenLeft, weakenRightSmaller)), eq(weakenLeft, weakenRightBigger)))
+      \replacewith(or(b, ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), leq(weakenLeft, weakenRightBigger), or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+    }
+
+    inEqSimp_or_weaken3 {
+      \schemaVar b: Formula;
+      \schemaVar weakenLeft: int;
+      \schemaVar weakenRightSmaller: int;
+      \schemaVar weakenRightBigger: int;
+      \find(or(or(b, eq(weakenLeft, weakenRightSmaller)), geq(weakenLeft, weakenRightBigger)))
+      \replacewith(or(b, ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), geq(weakenLeft, weakenRightSmaller), or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger)))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption0 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(leq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(and(geq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption1 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(or(b, leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(or(b, and(geq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightSmaller))), leq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption2 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(geq(subsumLeft, subsumRightSmaller), geq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(geq(subsumLeft, subsumRightSmaller), and(geq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption3 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(or(b, geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(or(b, geq(subsumLeft, subsumRightSmaller)), and(geq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption4 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(eq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption5 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(or(b, eq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(or(b, and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightSmaller))), leq(subsumLeft, subsumRightBigger)))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption6 {
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(geq(subsumLeft, subsumRightSmaller), eq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(geq(subsumLeft, subsumRightSmaller), and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    inEqSimp_or_subsumption7 {
+      \schemaVar b: Formula;
+      \schemaVar subsumLeft: int;
+      \schemaVar subsumRightSmaller: int;
+      \schemaVar subsumRightBigger: int;
+      \find(or(or(b, geq(subsumLeft, subsumRightSmaller)), eq(subsumLeft, subsumRightBigger)))
+      \replacewith(or(or(b, geq(subsumLeft, subsumRightSmaller)), and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightBigger))))
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+    }
+
+    applyEq_and_int0 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(and(geq(applyEqLeft, applyEqOther), eq(applyEqLeft, applyEqRight)))
+      \replacewith(and(geq(applyEqRight, applyEqOther), eq(applyEqLeft, applyEqRight)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int1 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(and(and(b, geq(applyEqLeft, applyEqOther)), eq(applyEqLeft, applyEqRight)))
+      \replacewith(and(and(b, geq(applyEqRight, applyEqOther)), eq(applyEqLeft, applyEqRight)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int2 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(and(leq(applyEqLeft, applyEqOther), eq(applyEqLeft, applyEqRight)))
+      \replacewith(and(leq(applyEqRight, applyEqOther), eq(applyEqLeft, applyEqRight)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int3 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(and(and(b, leq(applyEqLeft, applyEqOther)), eq(applyEqLeft, applyEqRight)))
+      \replacewith(and(and(b, leq(applyEqRight, applyEqOther)), eq(applyEqLeft, applyEqRight)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int4 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(and(eq(applyEqLeft, applyEqRight), geq(applyEqLeft, applyEqOther)))
+      \replacewith(and(eq(applyEqLeft, applyEqRight), geq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int5 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(and(and(b, eq(applyEqLeft, applyEqRight)), geq(applyEqLeft, applyEqOther)))
+      \replacewith(and(and(b, eq(applyEqLeft, applyEqRight)), geq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int6 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(and(eq(applyEqLeft, applyEqRight), leq(applyEqLeft, applyEqOther)))
+      \replacewith(and(eq(applyEqLeft, applyEqRight), leq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_and_int7 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(and(and(b, eq(applyEqLeft, applyEqRight)), leq(applyEqLeft, applyEqOther)))
+      \replacewith(and(and(b, eq(applyEqLeft, applyEqRight)), leq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int0 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(or(geq(applyEqLeft, applyEqOther), not(eq(applyEqLeft, applyEqRight))))
+      \replacewith(or(geq(applyEqRight, applyEqOther), not(eq(applyEqLeft, applyEqRight))))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int1 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(or(or(b, geq(applyEqLeft, applyEqOther)), not(eq(applyEqLeft, applyEqRight))))
+      \replacewith(or(or(b, geq(applyEqRight, applyEqOther)), not(eq(applyEqLeft, applyEqRight))))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int2 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(or(leq(applyEqLeft, applyEqOther), not(eq(applyEqLeft, applyEqRight))))
+      \replacewith(or(leq(applyEqRight, applyEqOther), not(eq(applyEqLeft, applyEqRight))))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int3 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqOther: int;
+      \schemaVar applyEqRight: int;
+      \find(or(or(b, leq(applyEqLeft, applyEqOther)), not(eq(applyEqLeft, applyEqRight))))
+      \replacewith(or(or(b, leq(applyEqRight, applyEqOther)), not(eq(applyEqLeft, applyEqRight))))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int4 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(or(not(eq(applyEqLeft, applyEqRight)), geq(applyEqLeft, applyEqOther)))
+      \replacewith(or(not(eq(applyEqLeft, applyEqRight)), geq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int5 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(or(or(b, not(eq(applyEqLeft, applyEqRight))), geq(applyEqLeft, applyEqOther)))
+      \replacewith(or(or(b, not(eq(applyEqLeft, applyEqRight))), geq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int6 {
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(or(not(eq(applyEqLeft, applyEqRight)), leq(applyEqLeft, applyEqOther)))
+      \replacewith(or(not(eq(applyEqLeft, applyEqRight)), leq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    applyEq_or_int7 {
+      \schemaVar b: Formula;
+      \schemaVar applyEqLeft: int;
+      \schemaVar applyEqRight: int;
+      \schemaVar applyEqOther: int;
+      \find(or(or(b, not(eq(applyEqLeft, applyEqRight))), leq(applyEqLeft, applyEqOther)))
+      \replacewith(or(or(b, not(eq(applyEqLeft, applyEqRight))), leq(applyEqRight, applyEqOther)))
+      \rulesets(apply_equations_andOr(applyEqLeft, applyEqRight))
+    }
+
+    // --------------------------------------------------------------------
+    // dividing equations and inequations by literals
+    // --------------------------------------------------------------------
+
+    cancel_equation {
+      \schemaVar eqLeft: int;
+      \schemaVar Fac: int;
+      \schemaVar eqRight: int;
+      \find(eq(mul(eqLeft, Fac), mul(eqRight, Fac)))
+      \replacewith(eq(eqLeft, eqRight));
+      \add(==> not(eq(Fac, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    elimGcdEq {
+      \schemaVar elimGcdLeft: int;
+      \schemaVar elimGcdRight: int;
+      \schemaVar elimGcdLeftDiv: int;
+      \schemaVar elimGcd: int;
+      \schemaVar elimGcdRightDiv: int;
+      \find(eq(elimGcdLeft, elimGcdRight))
+      \replacewith(ifThenElse(and(and(eq(mul(elimGcdLeftDiv, elimGcd), elimGcdLeft), leq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), add(Z(negLit(_1(num))), elimGcd))), geq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), Z(_0(num)))), and(eq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), Z(_0(num))), eq(elimGcdLeftDiv, elimGcdRightDiv)), eq(elimGcdLeft, elimGcdRight)))
+      \rulesets(polySimp_pullOutGcd, notHumanReadable)
+    }
+
+    elimGcdLeq {
+      \schemaVar elimGcdLeft: int;
+      \schemaVar elimGcdRight: int;
+      \schemaVar elimGcd: int;
+      \schemaVar elimGcdRightDiv: int;
+      \schemaVar elimGcdLeftDiv: int;
+      \find(leq(elimGcdLeft, elimGcdRight))
+      \replacewith(ifThenElse(and(leq(add(add(add(add(sub(Z(_1(num)), elimGcd), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num))), geq(add(add(add(mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), leq(elimGcdLeftDiv, elimGcdRightDiv), leq(elimGcdLeft, elimGcdRight)))
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq, notHumanReadable)
+    }
+
+    elimGcdGeq {
+      \schemaVar elimGcdLeft: int;
+      \schemaVar elimGcdRight: int;
+      \schemaVar elimGcd: int;
+      \schemaVar elimGcdRightDiv: int;
+      \schemaVar elimGcdLeftDiv: int;
+      \find(geq(elimGcdLeft, elimGcdRight))
+      \replacewith(ifThenElse(and(geq(add(add(add(add(sub(elimGcd, Z(_1(num))), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num))), leq(add(add(add(mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), geq(elimGcdLeftDiv, elimGcdRightDiv), geq(elimGcdLeft, elimGcdRight)))
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq, notHumanReadable)
+    }
+
+    elimGcdLeq_antec {
+      \schemaVar elimGcdLeft: int;
+      \schemaVar elimGcdRight: int;
+      \schemaVar elimGcd: int;
+      \schemaVar elimGcdRightDiv: int;
+      \schemaVar elimGcdLeftDiv: int;
+      \find(leq(elimGcdLeft, elimGcdRight) ==>)
+      \replacewith(or(or(leq(elimGcd, Z(_0(num))), geq(add(add(add(add(neg(elimGcd), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), leq(elimGcdLeftDiv, elimGcdRightDiv)) ==>)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq, inEqSimp_pullOutGcd_antec, notHumanReadable)
+    }
+
+    elimGcdGeq_antec {
+      \schemaVar elimGcdLeft: int;
+      \schemaVar elimGcdRight: int;
+      \schemaVar elimGcd: int;
+      \schemaVar elimGcdRightDiv: int;
+      \schemaVar elimGcdLeftDiv: int;
+      \find(geq(elimGcdLeft, elimGcdRight) ==>)
+      \replacewith(or(or(leq(elimGcd, Z(_0(num))), leq(add(add(add(add(elimGcd, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), geq(elimGcdLeftDiv, elimGcdRightDiv)) ==>)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq, inEqSimp_pullOutGcd_antec, notHumanReadable)
+    }
+
+    // --------------------------------------------------------------------
+    // case distinctions on the sign of a term
+    // --------------------------------------------------------------------
+
+    sign_case_distinction {
+      \schemaVar signCasesLeft: int;
+      "#signCasesLeft is negative":
+        \add(leq(signCasesLeft, Z(negLit(_1(num)))) ==>);
+      "#signCasesLeft is zero":
+        \add(eq(signCasesLeft, Z(_0(num))) ==>);
+      "#signCasesLeft is positive":
+        \add(geq(signCasesLeft, Z(_1(num))) ==>)
+      \rulesets(inEqSimp_signCases)
+    }
+
+    // --------------------------------------------------------------------
+    // squares are always non-negative
+    // --------------------------------------------------------------------
+
+    add_non_neg_square {
+      \schemaVar squareFac: int;
+      \add(geq(mul(squareFac, squareFac), Z(_0(num))) ==>)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonNegSquares)
+    }
+
+    // --------------------------------------------------------------------
+    // introduce new symbols for basis transformations
+    // --------------------------------------------------------------------
+
+    newSym_eq {
+      \schemaVar newSymLeft: int;
+      \schemaVar newSymLeftCoeff: int;
+      \schemaVar newSymRight: int;
+      \skolemVar[definitional] l: int;
+      \schemaVar newSymDef: int;
+      \find(eq(mul(newSymLeft, newSymLeftCoeff), newSymRight) ==>)
+      \add(eq(newSymLeft, add(l, newSymDef)) ==>)
+      \rulesets(polySimp_leftNonUnit, polySimp_newSym)
     }
   }
 }
