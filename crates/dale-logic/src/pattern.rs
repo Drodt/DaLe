@@ -18,7 +18,7 @@ use dale_util::symbol::Symbol;
 
 use crate::ids::{OpDeclId, SortIdx, TermIdx};
 use crate::sequent::Side;
-use crate::sig::{MetaValue, Signature, binds_arg};
+use crate::sig::{MetaValue, Signature, SortPat, binds_arg};
 
 /// A schema variable of a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,7 +38,8 @@ pub enum SvKind {
     /// A fresh Skolem constant that [`apply_rule_at`](crate::apply_rule_at) makes
     /// (`\skolemVar`, `\skolemVar[definitional]`). It occurs only in templates, never in a pattern
     /// or condition, and is not free ([`Rule::free_svs`]): nobody supplies it. Its sort is
-    /// [`SortReq::Sub`] (the constant gets exactly that sort) or [`SortReq::Slot`].
+    /// [`SortReq::Sub`] (the constant gets exactly that sort), [`SortReq::Slot`] or
+    /// [`SortReq::Pat`].
     Skolem { definitional: bool },
 }
 
@@ -50,6 +51,11 @@ pub enum SortReq {
     Sub(SortIdx),
     /// The sort is bound to (or must equal) generic slot `i`; sorts are invariant, so equality.
     Slot(u32),
+    /// The sort is an instance of the rule's sort pattern `i` ([`Rule::sort_pat`]), a generic
+    /// sort with slots among its arguments (`Pair<E1, E2>`, [`SortPat::Param`] being a slot): it
+    /// has the pattern's declaration and its arguments bind (or must equal) the slots. Sorts are
+    /// invariant, so a subsort of an instance does not match.
+    Pat(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -192,6 +198,8 @@ pub enum Cond {
 pub struct Rule {
     pub name: Symbol,
     pub(crate) svs: Vec<SvDecl>,
+    /// The sort patterns of [`SortReq::Pat`].
+    pub(crate) sort_pats: Vec<SortPat>,
     pub(crate) slots: u32,
     pub(crate) nodes: Vec<PatNode>,
     pub(crate) find: Find,
@@ -212,6 +220,10 @@ pub struct Rule {
 impl Rule {
     pub fn sv(&self, id: SvId) -> &SvDecl {
         &self.svs[id.0 as usize]
+    }
+    /// The sort pattern `i` of a [`SortReq::Pat`].
+    pub fn sort_pat(&self, i: u32) -> &SortPat {
+        &self.sort_pats[i as usize]
     }
     pub fn num_svs(&self) -> usize {
         self.svs.len()
@@ -312,6 +324,7 @@ pub struct RuleBuilder {
     sig: Arc<Signature>,
     name: Symbol,
     svs: Vec<SvDecl>,
+    sort_pats: Vec<SortPat>,
     nodes: Vec<PatNode>,
     slots: u32,
     find: Option<Find>,
@@ -327,6 +340,7 @@ impl RuleBuilder {
             sig,
             name,
             svs: Vec::new(),
+            sort_pats: Vec::new(),
             nodes: Vec::new(),
             slots: 0,
             find: None,
@@ -342,6 +356,20 @@ impl RuleBuilder {
         self.note_sort(sort);
         self.svs.push(SvDecl { name, kind, sort });
         SvId(self.svs.len() as u32 - 1)
+    }
+
+    /// The requirement that a sort is an instance of `p`, whose [`SortPat::Param`]s are
+    /// generic slots ([`SortReq::Pat`]).
+    pub fn sort_pat(&mut self, p: SortPat) -> SortReq {
+        fn note(slots: &mut u32, p: &SortPat) {
+            match p {
+                SortPat::Param(i) => *slots = (*slots).max(i + 1),
+                SortPat::Inst { args, .. } => args.iter().for_each(|a| note(slots, a)),
+            }
+        }
+        note(&mut self.slots, &p);
+        self.sort_pats.push(p);
+        SortReq::Pat(self.sort_pats.len() as u32 - 1)
     }
 
     /// A pattern node for a schema variable.
@@ -635,6 +663,7 @@ impl RuleBuilder {
             goals: self.goals,
             name: self.name,
             svs: self.svs,
+            sort_pats: self.sort_pats,
             slots: self.slots,
             nodes: self.nodes,
             find,

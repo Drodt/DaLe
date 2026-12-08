@@ -32,7 +32,7 @@ use crate::ids::TermIdx;
 use crate::pattern::{Cond, Find, GenPat, MetaPat, PatId, PatNode, Rule, SortReq, SvId, SvKind};
 use crate::pool::TermPool;
 use crate::sequent::{Sequent, Side};
-use crate::sig::binds_arg;
+use crate::sig::{SortPat, binds_arg};
 
 #[derive(Clone, Copy, Debug)]
 enum Undo {
@@ -428,10 +428,32 @@ fn bind_sv(
                 return false;
             }
         }
+        // the slots bound before a mismatch are undone with the rest of the failed match
+        SortReq::Pat(i) => {
+            if !bind_sort_pat(pool, b, rule.sort_pat(i), sort) {
+                return false;
+            }
+        }
     }
     b.svs[sv.0 as usize] = Some((t, depth));
     b.trail.push(Undo::Sv(sv.0));
     true
+}
+
+/// Matches the sort `v` against `p`, binding the slots of its [`SortPat::Param`]s.
+fn bind_sort_pat(pool: &TermPool, b: &mut Bindings, p: &SortPat, v: SortIdx) -> bool {
+    match p {
+        SortPat::Param(i) => bind_slot(b, *i, v),
+        SortPat::Inst { decl, args } => {
+            let d = &pool[v];
+            d.decl() == *decl
+                && d.args().len() == args.len()
+                && args
+                    .iter()
+                    .zip(d.args())
+                    .all(|(p, &a)| bind_sort_pat(pool, b, p, a))
+        }
+    }
 }
 
 fn bind_slot(b: &mut Bindings, i: u32, v: SortIdx) -> bool {

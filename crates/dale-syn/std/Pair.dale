@@ -1,0 +1,47 @@
+\theory Pair {
+  \use Prop::concrete;
+  \use FOL::*;
+  \use Eq::eq;
+
+  \sorts {
+    Pair<E1, E2>;
+  }
+
+  \functions {
+    \unique pair<E1, E2>(E1, E2) -> Pair<E1, E2>;
+
+    first<E1, E2>(Pair<E1, E2>) -> E1;
+
+    second<E1, E2>(Pair<E1, E2>) -> E2;
+  }
+
+  \rules {
+    axiom {
+      \sortVar E1;
+      \sortVar E2;
+      \schemaVar p: Pair<E1, E2>;
+      \find(p)
+      \add(exists<E1>(exists<E2>(eq(pair<E1, E2>(var(1), var(0)), p))) ==>)
+    }
+
+    first {
+      \sortVar E1;
+      \sortVar E2;
+      \schemaVar e1: E1;
+      \schemaVar e2: E2;
+      \find(first(pair(e1, e2)))
+      \replacewith(e1)
+      \rulesets(concrete)
+    }
+
+    second {
+      \sortVar E1;
+      \sortVar E2;
+      \schemaVar e1: E1;
+      \schemaVar e2: E2;
+      \find(second(pair(e1, e2)))
+      \replacewith(e2)
+      \rulesets(concrete)
+    }
+  }
+}

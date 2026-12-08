@@ -115,7 +115,7 @@ impl<E: Copy> Table<E> {
                 let d = r.sv(*sv);
                 // a slot-bound sort is checked when matching
                 let sort = match d.sort {
-                    SortReq::Slot(_) => SortReq::Any,
+                    SortReq::Slot(_) | SortReq::Pat(_) => SortReq::Any,
                     s => s,
                 };
                 self.wild.push(Wild {
@@ -183,7 +183,7 @@ impl<E: Copy> Table<E> {
                     SvKind::Skolem { .. } => false,
                 };
                 let sort_ok = match w.sort {
-                    SortReq::Any | SortReq::Slot(_) => true,
+                    SortReq::Any | SortReq::Slot(_) | SortReq::Pat(_) => true,
                     SortReq::Sub(s) => pool.is_subsort(sort, s),
                 };
                 if kind_ok && sort_ok {

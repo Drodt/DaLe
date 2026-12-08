@@ -35,7 +35,7 @@
 //! handling.
 
 use crate::error::LogicError;
-use crate::ids::TermIdx;
+use crate::ids::{SortIdx, TermIdx};
 use crate::index::RuleId;
 use crate::matcher::Bindings;
 use crate::pattern::{Find, GenTmpl, Replace, Rule, SortReq, SvId, SvKind, TmplId, TmplNode};
@@ -43,7 +43,7 @@ use crate::pool::TermPool;
 use crate::pos::{PosInOccurrence, PosInTerm, SortCheck};
 use crate::proof::{Application, Branch};
 use crate::sequent::{Sequent, SequentError, Side, SideEdit};
-use crate::sig::{OpKind, SkolemId, binds_arg};
+use crate::sig::{OpKind, SkolemId, SortPat, binds_arg};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyError {
@@ -142,6 +142,7 @@ pub fn apply_rule_at(
         let sort = match d.sort {
             SortReq::Sub(s) => s,
             SortReq::Slot(i) => b.slot(i).ok_or(ApplyError::UnboundSlot(i))?,
+            SortReq::Pat(i) => inst_sort_pat(pool, &b, rule.sort_pat(i))?,
             SortReq::Any => unreachable!("rejected by RuleBuilder::finish"),
         };
         let skolem = SkolemId {
@@ -152,6 +153,20 @@ pub fn apply_rule_at(
         b.put_skolem(sv, pool.mk_skolem(sort, skolem)?);
     }
     apply(pool, rule, id, seq, find, &b, checks)
+}
+
+/// The sort `p` with its slots ([`SortPat::Param`]) replaced by their bindings.
+fn inst_sort_pat(pool: &mut TermPool, b: &Bindings, p: &SortPat) -> Result<SortIdx, ApplyError> {
+    match p {
+        SortPat::Param(i) => b.slot(*i).ok_or(ApplyError::UnboundSlot(*i)),
+        SortPat::Inst { decl, args } => {
+            let mut a = Vec::with_capacity(args.len());
+            for x in args {
+                a.push(inst_sort_pat(pool, b, x)?);
+            }
+            Ok(pool.mk_sort(*decl, &a)?)
+        }
+    }
 }
 
 fn apply(

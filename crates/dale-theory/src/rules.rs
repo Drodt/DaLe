@@ -18,7 +18,10 @@
 //!
 //! * `\sortVar S;` declares a sort variable: generic slot `i` for the `i`-th one. It can be the
 //!   sort of a schema variable (`\schemaVar t: S;`, [`SortReq::Slot`]) and a whole generic
-//!   argument (`all<S>(b)`); the patterns bind it, the templates use it.
+//!   argument (`all<S>(b)`); the patterns bind it, the templates use it. A schema variable's
+//!   sort may also have sort variables inside (`\schemaVar p: Pair<E1, E2>;`,
+//!   [`SortReq::Pat`]): it then matches terms of exactly an instance of that sort (not of a
+//!   subsort), and binds the sort variables to the instance's arguments.
 //! * `\skolemVar sk: S;` (`\skolemVar[definitional] ..`) declares a Skolem schema variable
 //!   ([`SvKind::Skolem`]): applying the rule instantiates it with a fresh constant of sort `S`
 //!   ([`dale_logic::apply_rule_at`]). It may only occur in the goal specs.
@@ -33,7 +36,8 @@
 //!   leaves the sort unknown, so its variables need `var<S>(n)` there.
 //!
 //! Not supported yet (the rule is skipped with a message): other meta arguments in rules, sort
-//! variables inside other sorts (`Seq<S>`), a term in `\assumes` or `\add`.
+//! variables inside the generic arguments of terms (`len<Seq<S>>(..)`), a term in `\assumes`
+//! or `\add`.
 
 use dale_util::hash::FxMap;
 use std::sync::Arc;
@@ -287,6 +291,10 @@ impl RuleLower<'_> {
     }
 
     fn sv_sort(&mut self, r: &SortRef<'static>) -> Res2<(SvKind, SortReq)> {
+        if self.sort_var(r).is_none() && self.has_sort_var(r) {
+            let p = self.sort_pat(r)?;
+            return Ok((SvKind::Term, self.b.sort_pat(p)));
+        }
         let s = match self.gen_arg(r)? {
             GenArg::Var(i) => return Ok((SvKind::Term, SortReq::Slot(i))),
             GenArg::Sort(s) => s,
@@ -309,6 +317,36 @@ impl RuleLower<'_> {
             return Ok(GenArg::Var(i));
         }
         self.sort(r).map(GenArg::Sort)
+    }
+
+    /// Whether `r` mentions a `\sortVar` of the rule.
+    fn has_sort_var(&self, r: &SortRef<'static>) -> bool {
+        self.sort_var(r).is_some() || r.args.iter().any(|a| self.has_sort_var(a))
+    }
+
+    /// `r` as a sort pattern, its `\sortVar`s being their slots.
+    fn sort_pat(&mut self, r: &SortRef<'static>) -> Res2<SortPat> {
+        if let Some(i) = self.sort_var(r) {
+            if !r.args.is_empty() {
+                return fail(r.span, "a sort variable takes no generic arguments");
+            }
+            return Ok(SortPat::Param(i));
+        }
+        let Res::Def(_, def) = r.path.res else {
+            return fail(r.span, "unresolved sort");
+        };
+        let Some(&decl) = self.sorts.get(&def) else {
+            return fail(
+                r.span,
+                "not a sort of the signature (a generic parameter or meta sort)",
+            );
+        };
+        let args = r
+            .args
+            .iter()
+            .map(|a| self.sort_pat(a))
+            .collect::<Res2<Vec<_>>>()?;
+        Ok(SortPat::Inst { decl, args })
     }
 
     /// The slot of `r` if it is a `\sortVar` of the rule.
