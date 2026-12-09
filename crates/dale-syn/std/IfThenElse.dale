@@ -15,7 +15,21 @@
   }
 
   \rulesets {
-    split_cond { top }
+    // KeY's `split_cond` (`FOLStrategy.setupSplitting`): prefer top-level splits (find depth), a
+    // condition that occurs often in the sequent (-10 per occurrence, plus 10), and one under
+    // quantifiers (-10 per leading quantifier, which are less likely to be simplified away).
+    // Without programs this is `DEFAULT + 25`, and the approval (`allowSplitting`) costs
+    // nothing, as for `beta`.
+    // Not taken over, since DaLe has neither: KeY's veto of splits over formulas with heap
+    // select Skolem constants (`selectSkolemConstant`), and over terms below an elementary
+    // update.
+    split_cond {
+      let cond = sub(find, 0);
+      DEFAULT + 25
+        + scale(binder_prefix(cond), -10.0)
+        + find_depth
+        + scale(count_occurrences(cond), -10.0) + 10
+    }
   }
 
   \rules {

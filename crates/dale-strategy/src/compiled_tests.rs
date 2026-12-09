@@ -965,6 +965,24 @@ fn left_spine_and_matrix() {
 }
 
 #[test]
+fn binder_prefix_counts_leading_quantifiers() {
+    let got = fol_on_subterms(
+        "",
+        "binder_prefix(find)",
+        "==> all<Any>(exists<Any>(and(p0, all<Any>(q(var(0)))))), p0",
+    );
+    assert_eq!(
+        got,
+        [
+            // only the quantifiers on top count, not the one below `and`
+            "S0[0, 0, 1] all<Any>(q(var<Any>[0])) = 1",
+            "S0[0] exists<Any>(and(p0, all<Any>(q(var<Any>[0])))) = 1",
+            "S0[] all<Any>(exists<Any>(and(p0, all<Any>(q(var<Any>[0]))))) = 2",
+        ]
+    );
+}
+
+#[test]
 fn eliminable_and_splittable_quantifiers() {
     let got = fol_on_subterms(
         "",

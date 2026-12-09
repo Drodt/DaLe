@@ -205,7 +205,7 @@ use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 /// The shape of normal forms: the generator `left_spine(t, op)` yields the operands of the
 /// left-nested `op` chain `t` (`op(op(x1, x2), x3)` gives `x1, x2, x3`), so `all(x in
 /// left_spine(t, or): is_literal(x, ..))` is KeY's `clause`; `matrix(t)` is `t` without its
-/// leading unary binders (quantifiers). The quantifier analyses take the operators `all, exists,
+/// leading unary binders (quantifiers), and `binder_prefix(t)` is how many there are. The quantifier analyses take the operators `all, exists,
 /// eq, not, and, or`: `eliminable_quantifier(t, ..)` (KeY's `EliminableQuantifierTF`) and the
 /// orders `literals_smaller_than(a, b, ..)` and `clauses_smaller_than(a, b, ..)`, which read the
 /// position of the find (an equation defining a quantified variable there is bigger);
@@ -242,6 +242,7 @@ pub static BUILTINS: &[Builtin] = &[
     variadic("is_atom", &[Term], Op, Bool, Stage::APP),
     b("has_op", &[Term, Op], Bool, Stage::APP),
     b("matrix", &[Term], Term, Stage::APP),
+    b("binder_prefix", &[Term], Int, Stage::APP),
     b("eliminable_quantifier", QUANT, Bool, Stage::APP),
     b("splittable_quantified", SPLIT, Bool, Stage::APP),
     // Arithmetic on costs

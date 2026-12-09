@@ -20,7 +20,7 @@
 //! `different_assumes_and_find`, `different_replacewith_and_find`, `find_depth`,
 //! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
 //! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]),
-//! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `eliminable_quantifier`,
+//! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `binder_prefix`, `eliminable_quantifier`,
 //! `splittable_quantified` (see the `quant` module), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
 //! `count_max_d_path`, `count_pos_d_path`,
@@ -1048,6 +1048,7 @@ impl<'t> Compiler<'t> {
             "literals_smaller_than" => call(B::LiteralsSmaller, args),
             "clauses_smaller_than" => call(B::ClausesSmaller, args),
             "matrix" => call(B::Matrix, args),
+            "binder_prefix" => call(B::BinderPrefix, args),
             "eliminable_quantifier" => call(B::EliminableQuantifier, args),
             "splittable_quantified" => call(B::SplittableQuantified, args),
             "scale" | "min" | "max" | "abs" => {

@@ -1,0 +1,24 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/triggers0.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::IfThenElse::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+  }
+  \predicates {
+    p(int);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::IfThenElse::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> imp(gt(a, Z(_1(num))), imp(all<int>(p(ifThenElse<int>(gt(var(0), Z(_0(num))), var(0), Z(_0(num))))), p(a)))
+}

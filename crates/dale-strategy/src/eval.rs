@@ -82,6 +82,8 @@ pub(crate) enum B {
     ClausesSmaller,
     /// `matrix(t)`: `t` without its leading unary binders.
     Matrix,
+    /// `binder_prefix(t)`: the number of those binders.
+    BinderPrefix,
     /// `eliminable_quantifier(t, all, exists, eq, not, and, or)`.
     EliminableQuantifier,
     /// `splittable_quantified(f, all, exists, and, or)`.
@@ -982,6 +984,7 @@ impl<'a, 'c> Ev<'a, 'c> {
                 _ => Val::Err,
             },
             B::Matrix => opt(term(0).map(|t| Val::Term(quant::matrix(pool, t)))),
+            B::BinderPrefix => opt(term(0).map(|t| Val::Int(quant::binder_prefix(pool, t)))),
             B::EliminableQuantifier => {
                 match (
                     term(0),

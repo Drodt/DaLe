@@ -70,6 +70,22 @@ pub(crate) fn matrix(pool: &TermPool, mut t: TermIdx) -> TermIdx {
     }
 }
 
+/// The number of leading unary binders of `t`, the ones [`matrix`] strips (KeY's
+/// `rec(quantifiedFor, ...)` over a formula counts its leading quantifiers this way).
+pub(crate) fn binder_prefix(pool: &TermPool, mut t: TermIdx) -> i64 {
+    let mut n = 0;
+    loop {
+        let op = &pool[pool.op_of(t)];
+        match *pool.subs_of(t) {
+            [a] if op.binds(0) => {
+                n += 1;
+                t = a;
+            }
+            _ => return n,
+        }
+    }
+}
+
 /// The operators `all, exists, eq, not, and, or` of the quantifier analyses.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QuantOps {
