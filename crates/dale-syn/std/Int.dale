@@ -69,6 +69,10 @@
     \rigid \eval(eq) lit_eq(int, int);
   }
 
+  \options {
+    mode = \default basic | defOps | modelSearch;
+  }
+
   // As KeY's literal weights: number literals (0) < `neg` (1) < `add` (6) < `mul` (7) < `div` (8),
   // all below the symbols outside the literal class; `mul` above `add` makes distributing a
   // decrease. `sub`, `mod`, `pow` and `log` are not literals. `int` is below the undeclared
