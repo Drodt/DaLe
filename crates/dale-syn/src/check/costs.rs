@@ -220,10 +220,31 @@ impl<'ir> Checker<'ir> {
         stage
     }
 
+    /// `e` is a `Term` parameter of the ruleset (what `instantiate` instantiates).
+    fn is_term_param(&mut self, e: &'ir Expr<'ir>) -> bool {
+        matches!(
+            e.kind,
+            ExprKind::Path(Path {
+                res: Res::Def(DefKind::CostParam, _),
+                ..
+            })
+        ) && matches!(self.cost_expr(e).0, CTy::Term(_))
+    }
+
     pub(super) fn check_rule_set_decl(&mut self, x: &'ir RuleSetDecl<'ir>) {
         let param_tys: Vec<CTy<'ir>> = x.params.iter().map(|p| self.cost_ty(&p.ty)).collect();
         let (t, s) = self.cost_expr(x.body);
         self.expect(x.body.id, t, CTy::Cost);
+        for c in x.computes {
+            if !self.is_term_param(c.var) {
+                self.errors.push(CheckErr::InstantiateVar(c.var.id));
+            }
+            let (tv, _) = self.cost_expr(c.value);
+            if !matches!(tv, CTy::Term(_) | CTy::Err) {
+                self.errors
+                    .push(CheckErr::CostTypeMismatch(c.value.id, Ty::Term, tv.kind()));
+            }
+        }
         if let Some(i) = x.instantiate {
             let is_term_param = matches!(
                 i.var.kind,

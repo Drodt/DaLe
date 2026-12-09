@@ -248,6 +248,12 @@ pub static BUILTINS: &[Builtin] = &[
     b("is_one_literal", &[Term], Bool, Stage::APP),
     b("monomial_reducible", &[Term, Term], Bool, Stage::APP),
     b("monomials_coprime", &[Term, Term], Bool, Stage::APP),
+    // Term builders, only as the value of `instantiate t = value;` (KeY's projections)
+    b("coeff_gcd", &[Term, Term], Term, Stage::APP),
+    b("divide_poly_down", &[Term, Term], Term, Stage::APP),
+    b("divide_poly_up", &[Term, Term], Term, Stage::APP),
+    b("monomial_column_op", &[Term, Term], Term, Stage::APP),
+    b("reduce_monomials", &[Term, Term], Term, Stage::APP),
     variadic("poly_lt", &[Term, Term], Any, Bool, Stage::APP),
     variadic("poly_leq", &[Term, Term], Any, Bool, Stage::APP),
     variadic("poly_eq", &[Term, Term], Any, Bool, Stage::APP),

@@ -1210,3 +1210,47 @@ fn polynomial_values_and_monomial_division() {
         ]
     );
 }
+
+#[test]
+fn term_builders_of_computed_instances() {
+    let mut th = int_probe(
+        "",
+        "probe { 0 }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        "==> eq(mul(x, Z(_6(num))), add(mul(y, Z(_9(num))), Z(_4(num)))),
+             eq(Z(_3(num)), add(mul(y, Z(_9(num))), Z(negLit(_4(num))))),
+             eq(mul(mul(x, y), Z(_6(num))), mul(x, Z(_2(num))))",
+    );
+    let seq: Sequent = th.problem.clone().unwrap();
+    let f: Vec<TermIdx> = seq.succedent().to_vec();
+    let names = th.names();
+    let pool = &mut th.pool;
+    let side = |p: &TermPool, f: TermIdx, i: usize| p.subs_of(f)[i];
+    let (m, p) = (side(pool, f[0], 0), side(pool, f[0], 1));
+    let (three, q) = (side(pool, f[1], 0), side(pool, f[1], 1));
+    let g = pool.coeff_gcd(m, p);
+    let got = |pool: &TermPool, t: Option<TermIdx>| pool.show_term(names, t.unwrap()).to_string();
+    // the constant 4 does not count
+    assert_eq!(got(pool, g), "Z(_3(num))");
+    let down = pool.divide_polynomial(three, p, Rounding::Down);
+    assert_eq!(got(pool, down), "add(mul(y, Z(_3(num))), Z(_1(num)))");
+    let up = pool.divide_polynomial(three, p, Rounding::Up);
+    assert_eq!(got(pool, up), "add(mul(y, Z(_3(num))), Z(_2(num)))");
+    let down = pool.divide_polynomial(three, q, Rounding::Down);
+    assert_eq!(
+        got(pool, down),
+        "add(mul(y, Z(_3(num))), Z(negLit(_2(num))))"
+    );
+    let up = pool.divide_polynomial(three, q, Rounding::Up);
+    assert_eq!(got(pool, up), "add(mul(y, Z(_3(num))), Z(negLit(_1(num))))");
+    // the smallest remainder: 4 = 3 + 1, -4 = -3 - 1
+    let col = pool.divide_polynomial(three, q, Rounding::MinRemainder);
+    assert_eq!(
+        got(pool, col),
+        "add(mul(y, Z(_3(num))), Z(negLit(_1(num))))"
+    );
+    let (a, b) = (side(pool, f[2], 0), side(pool, f[2], 1));
+    let r = pool.reduce_monomials(a, b);
+    assert_eq!(got(pool, r), "mul(y, Z(_3(num)))");
+}

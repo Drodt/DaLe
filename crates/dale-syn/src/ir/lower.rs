@@ -846,6 +846,16 @@ impl<'ir> LowerCtx<'ir> {
         let guards = self
             .arena
             .alloc_from_iter(r.guards.iter().map(|g| self.lower_path(&g.path, g.id)));
+        let computes: Vec<Compute<'ir>> = r
+            .computes
+            .iter()
+            .map(|c| Compute {
+                span: self.lower_span(&c.span),
+                var: self.arena.alloc(self.lower_expr(&c.var)),
+                value: self.arena.alloc(self.lower_expr(&c.value)),
+            })
+            .collect();
+        let computes = self.arena.alloc_from_iter(computes);
         let instantiate = r.instantiate.as_ref().map(|i| Instantiate {
             span: self.lower_span(&i.span),
             var: self.arena.alloc(self.lower_expr(&i.var)),
@@ -862,6 +872,7 @@ impl<'ir> LowerCtx<'ir> {
             params,
             stage,
             guards,
+            computes,
             instantiate,
             body,
         }

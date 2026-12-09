@@ -383,3 +383,72 @@ impl TermOrder {
         self.less(pool, x, y)
     }
 }
+
+/// How [`TermPool::divide_polynomial`] rounds the coefficients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rounding {
+    /// Towards negative infinity (KeY's `DividePolynomialsProjection.createRoundingDown`).
+    Down,
+    /// Towards positive infinity (`createRoundingUp`).
+    Up,
+    /// To the smallest remainder in KeY's reduction order (`MonomialColumnOp`).
+    MinRemainder,
+}
+
+/// `a / d` rounded towards negative infinity; `d` must not be 0.
+fn floor_div(a: &BigInt, d: &BigInt) -> BigInt {
+    num_integer::Integer::div_floor(a, d)
+}
+
+impl TermPool {
+    /// KeY's `CoeffGcdProjection`: the literal of the gcd of the coefficient of the monomial
+    /// `mono` and the coefficients of the monomials of the polynomial `poly` (not its constant).
+    pub fn coeff_gcd(&mut self, mono: TermIdx, poly: TermIdx) -> Option<TermIdx> {
+        let m = self.monomial(mono)?;
+        let p = self.polynomial(poly)?;
+        let mut g = m.coeff;
+        for part in &p.parts {
+            g = num_integer::Integer::gcd(&g, &part.coeff);
+        }
+        self.mk_literal(&num_traits::Signed::abs(&g)).ok()
+    }
+
+    /// The polynomial `poly` with each summand's coefficient divided by the literal `d`, rounded
+    /// as `r` (KeY's `AbstractDividePolynomialsProjection`: the sums are kept, each summand is
+    /// read as a monomial). `None` if `d` is no literal or 0.
+    pub fn divide_polynomial(&mut self, d: TermIdx, poly: TermIdx, r: Rounding) -> Option<TermIdx> {
+        let d = self.literal_value(d)?;
+        if d.is_zero() {
+            return None;
+        }
+        self.divide_poly_by(&d, poly, r)
+    }
+
+    fn divide_poly_by(&mut self, d: &BigInt, poly: TermIdx, r: Rounding) -> Option<TermIdx> {
+        let add = self.add_decl();
+        if self.is_decl(poly, add) {
+            let [a, b] = *self.subs_of(poly) else {
+                return None;
+            };
+            let op = self.op_of(poly);
+            let a = self.divide_poly_by(d, a, r)?;
+            let b = self.divide_poly_by(d, b, r)?;
+            return self.mk(op, &[a, b]).ok();
+        }
+        let mut m = self.monomial(poly)?;
+        m.coeff = match r {
+            Rounding::Down => floor_div(&m.coeff, d),
+            Rounding::Up => -floor_div(&-&m.coeff, d),
+            Rounding::MinRemainder => crate::numeral::divide_min_rem(&m.coeff, d),
+        };
+        self.mk_monomial(&m).ok()
+    }
+
+    /// KeY's `ReduceMonomialsProjection`: the monomial `dividend` divided by `divisor` (the
+    /// parts of `divisor` removed, the coefficients divided with the smallest remainder).
+    pub fn reduce_monomials(&mut self, dividend: TermIdx, divisor: TermIdx) -> Option<TermIdx> {
+        let a = self.monomial(dividend)?;
+        let b = self.monomial(divisor)?;
+        self.mk_monomial(&a.reduce(&b)).ok()
+    }
+}

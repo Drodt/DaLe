@@ -641,8 +641,9 @@ RuleSetDecl: RuleSetDecl = {
         params: params.unwrap_or_default(),
         stage,
         guards,
-        instantiate: body.0,
-        body: body.1,
+        computes: body.0,
+        instantiate: body.1,
+        body: body.2,
     },
     <start: @L> <ext:RuleSetExt> <base:Path> <params:RuleSetParams?> <stage:StageAssert?>
     "{" <guards:Guard*> <body:RuleSetBody> "}" <end: @R> => RuleSetDecl {
@@ -654,19 +655,36 @@ RuleSetDecl: RuleSetDecl = {
         params: params.unwrap_or_default(),
         stage,
         guards,
-        instantiate: body.0,
-        body: body.1,
+        computes: body.0,
+        instantiate: body.1,
+        body: body.2,
     },
 }
 
 // The cost, or `instantiate t from gen { cost }` with an optional cost after it (the base cost of
-// the match with `t` unbound; 0 if left out).
-RuleSetBody: (Option<Instantiate>, Expr) = {
-    <body:Expr> => (None, body),
+// the match with `t` unbound; 0 if left out). Before either, any number of
+// `instantiate t = value;` (computed instances).
+RuleSetBody: (Vec<Compute>, Option<Instantiate>, Expr) = {
+    <body:Expr> => (Vec::new(), None, body),
     <i:Instantiate> <body:Expr?> <end: @R> => {
         let body = body.unwrap_or_else(|| Expr { id: ctx.id(), span: ctx.span(end, end), kind: ExprKind::Int(0) });
-        (Some(i), body)
+        (Vec::new(), Some(i), body)
     },
+    <c:Compute> <rest:RuleSetBody> => {
+        let (mut cs, i, body) = rest;
+        cs.insert(0, c);
+        (cs, i, body)
+    },
+}
+
+// `instantiate t = coeff_gcd(l, r);`: the rule's free schema variable passed as parameter `t` is
+// instantiated with the one term `value` computes (KeY's instantiation without retry).
+Compute: Compute = {
+    <start: @L> "instantiate" <var:Expr> "=" <value:Expr> ";" <end: @R> => Compute {
+        span: ctx.span(start, end),
+        var,
+        value,
+    }
 }
 
 // `instantiate t from triggers(find) { 1000 }`: the instances of the rule's free schema variable

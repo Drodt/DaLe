@@ -469,6 +469,8 @@ pub struct RuleSetDecl {
     /// The stage the author asserts for the body (checked after name resolution).
     pub stage: Option<Ident>,
     pub guards: Vec<Guard>,
+    /// `instantiate t = value;`: free schema variables instantiated with computed terms, in order.
+    pub computes: Vec<Compute>,
     /// `instantiate t from gen { cost }`: how the rule's free schema variable is instantiated.
     pub instantiate: Option<Instantiate>,
     /// The cost; with `instantiate`, the cost of the match with the free schema variable unbound.
@@ -483,6 +485,15 @@ pub struct Instantiate {
     pub var: Expr,
     pub generator: Expr,
     pub cost: Expr,
+}
+
+/// `instantiate t = value;` in a ruleset: the free schema variable that the rule passes as
+/// parameter `t` is instantiated with the term `value` computes.
+#[derive(Debug, Clone)]
+pub struct Compute {
+    pub span: Span,
+    pub var: Expr,
+    pub value: Expr,
 }
 
 /// A ruleset declaration that refers to a ruleset of a used theory instead of introducing a new one.

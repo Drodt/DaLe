@@ -77,7 +77,7 @@ use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, IntShape, Val};
 use crate::hash::{FxMap, FxSet};
 use crate::matching::{Binding, InstCache};
 use crate::triggers::{Trigger, TriggerOps};
-use dale_logic::arith_shape::PolyCmp;
+use dale_logic::arith_shape::{PolyCmp, Rounding};
 use smallvec::SmallVec;
 
 /// How the strategy treats a rule.
@@ -126,9 +126,63 @@ fn cost_ctx<'a>(cx: &'a InstCtx<'a>, pool: &'a TermPool, bindings: &'a Bindings)
     }
 }
 
+/// How the free schema variables of a rule are instantiated.
+#[derive(Clone, Debug)]
+enum InstSpec {
+    /// `instantiate t from triggers(src) { cost }`.
+    Triggers(TriggerInst),
+    /// `instantiate t = value;`, possibly several (KeY's instantiation without retry): one
+    /// instance, computed in order, each step seeing the variables bound before it.
+    Computed {
+        steps: Vec<ComputeStep>,
+        /// The locals of the arguments.
+        slots: u32,
+    },
+}
+
+/// One `instantiate t = f(args);`.
+#[derive(Clone, Debug)]
+struct ComputeStep {
+    sv: SvId,
+    builder: Builder,
+    args: Vec<CExpr>,
+}
+
+/// The builtins that build the term of an `instantiate t = value;`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Builder {
+    /// `coeff_gcd(mono, poly)` (KeY's `CoeffGcdProjection`).
+    CoeffGcd,
+    /// `divide_poly_down(d, poly)`, `divide_poly_up(d, poly)`, `monomial_column_op(d, poly)`.
+    DividePoly(Rounding),
+    /// `reduce_monomials(dividend, divisor)` (KeY's `ReduceMonomialsProjection`).
+    ReduceMonomials,
+}
+
+impl Builder {
+    fn named(name: &str) -> Option<Builder> {
+        Some(match name {
+            "coeff_gcd" => Builder::CoeffGcd,
+            "divide_poly_down" => Builder::DividePoly(Rounding::Down),
+            "divide_poly_up" => Builder::DividePoly(Rounding::Up),
+            "monomial_column_op" => Builder::DividePoly(Rounding::MinRemainder),
+            "reduce_monomials" => Builder::ReduceMonomials,
+            _ => return None,
+        })
+    }
+
+    fn build(self, pool: &mut TermPool, a: TermIdx, b: TermIdx) -> Option<TermIdx> {
+        match self {
+            Builder::CoeffGcd => pool.coeff_gcd(a, b),
+            Builder::DividePoly(r) => pool.divide_polynomial(a, b, r),
+            Builder::ReduceMonomials => pool.reduce_monomials(a, b),
+        }
+    }
+}
+
 /// An `instantiate t from triggers(src) { cost }` of a rule's ruleset.
 #[derive(Clone, Debug)]
-struct InstSpec {
+struct TriggerInst {
     /// The free schema variable `t` stands for.
     sv: SvId,
     /// The formula whose triggers are matched.
@@ -232,8 +286,13 @@ impl CostModel for CompiledCosts {
         // tie-break), and every step changes the goal. The matches of the base in each formula
         // are kept (`InstCache::trigger_matches`).
         // TODO: cache the joined matches of multi-triggers per tuple of formulas.
-        let Some(Some(spec)) = self.inst.get(cx.rule_id as usize) else {
-            return;
+        let spec = match self.inst.get(cx.rule_id as usize) {
+            Some(Some(InstSpec::Triggers(spec))) => spec,
+            Some(Some(InstSpec::Computed { steps, slots })) => {
+                self.computed_instance(pool, cx, steps, *slots, out);
+                return;
+            }
+            _ => return,
         };
         let Val::Term(src) = Ev::new(
             &cost_ctx(cx, pool, cx.bindings),
@@ -410,6 +469,43 @@ impl CostModel for CompiledCosts {
     }
 }
 
+impl CompiledCosts {
+    /// The one instance of `instantiate t = value;` steps, if every step computes a term that
+    /// fits, and its cost (with all of them bound) is not `top`.
+    fn computed_instance(
+        &self,
+        pool: &mut TermPool,
+        cx: &InstCtx<'_>,
+        steps: &[ComputeStep],
+        slots: u32,
+        out: &mut Vec<Instance>,
+    ) {
+        let mut b = cx.bindings.clone();
+        let mut terms = Vec::with_capacity(steps.len());
+        for s in steps {
+            let args: SmallVec<[Val; 2]> = {
+                let c = cost_ctx(cx, pool, &b);
+                let mut ev = Ev::new(&c, &self.order, &self.trigger_ops, slots);
+                s.args.iter().map(|a| ev.eval(a)).collect()
+            };
+            let [Val::Term(x), Val::Term(y)] = args[..] else {
+                return;
+            };
+            let Some(t) = s.builder.build(pool, x, y) else {
+                return;
+            };
+            if b.set(pool, cx.rule, s.sv, t).is_err() {
+                return;
+            }
+            terms.push((s.sv, t));
+        }
+        let cost = self.cost(&cost_ctx(cx, pool, &b));
+        if !cost.is_top() {
+            out.push(Instance { terms, cost });
+        }
+    }
+}
+
 /// The joined matches of a multi-trigger kept per trigger.
 const MAX_JOINED: usize = 256;
 
@@ -528,8 +624,29 @@ impl<'t> Compiler<'t> {
                 Some(t) => self.bin(BinOp::Add, t, e),
             });
         }
-        if let Some(i) = &mut self.inst {
-            i.slots = self.slots;
+        match &mut self.inst {
+            Some(InstSpec::Triggers(i)) => i.slots = self.slots,
+            Some(InstSpec::Computed { slots, .. }) => *slots = self.slots,
+            None => {}
+        }
+        // every free schema variable must be computed
+        if let Some(InstSpec::Computed { steps, .. }) = &self.inst {
+            let (rule, _) = self.rule.expect("in a rule");
+            let missing = rule
+                .free_svs()
+                .iter()
+                .any(|sv| !steps.iter().any(|s| s.sv == *sv));
+            if missing {
+                self.diags.push(Diag::new(
+                    Some(info.span),
+                    format!(
+                        "rule `{}` has free schema variables that no `instantiate` computes; the rule is not applied automatically",
+                        self.name(info.name)
+                    ),
+                ));
+                self.inst = None;
+                unsupported = true;
+            }
         }
         self.rule = None;
         self.env.clear();
@@ -594,6 +711,22 @@ impl<'t> Compiler<'t> {
             {
                 e = CExpr::Unsupported(err);
             }
+            if !d.computes.is_empty() {
+                match self.computes(&params, &args, d.computes) {
+                    // the cost of the match is only evaluated once all its variables are bound
+                    // (with them unbound, it only decides whether to instantiate at all)
+                    Ok(svs) => {
+                        for sv in svs.into_iter().rev() {
+                            e = CExpr::If(
+                                Box::new(CExpr::Call(B::IsInstantiated, Box::new([CExpr::Sv(sv)]))),
+                                Box::new(e),
+                                Box::new(CExpr::Lit(Val::Int(0))),
+                            );
+                        }
+                    }
+                    Err(err) => e = CExpr::Unsupported(err),
+                }
+            }
             // a guard vetoes: the cost is `top` unless it passes (nothing to veto if it is `top`
             // anyway)
             let top = matches!(e, CExpr::Lit(Val::Cost(c)) if c.is_top());
@@ -620,6 +753,95 @@ impl<'t> Compiler<'t> {
             sum = Some(e);
         }
         sum.unwrap_or(CExpr::Lit(Val::Err))
+    }
+
+    /// Compiles the `instantiate t = value;` of a ruleset into [`Compiler::inst`]: the free
+    /// schema variables it computes (those the rule has bound already are left alone), or the
+    /// reason if the strategy cannot do it.
+    fn computes(
+        &mut self,
+        params: &[DefId],
+        args: &[CExpr],
+        computes: &'static [ir::Compute<'static>],
+    ) -> Result<Vec<SvId>, String> {
+        let (rule, _) = self.rule.expect("costs are compiled per rule");
+        // arguments that are not trivial would need `let` slots around the value
+        let args: Vec<CExpr> = args
+            .iter()
+            .map(|a| {
+                if trivial(a) {
+                    a.clone()
+                } else {
+                    CExpr::Unsupported(
+                        "`instantiate t = ...` with a computed ruleset argument".into(),
+                    )
+                }
+            })
+            .collect();
+        let mut new = Vec::new();
+        let mut svs = Vec::new();
+        for c in computes {
+            let var = self.with_params(params, args.clone(), |cc| cc.expr(c.var));
+            let sv = match var {
+                CExpr::Sv(sv) => sv,
+                _ => {
+                    return Err(
+                        "`instantiate t = ...` with something other than a schema variable of the rule"
+                            .into(),
+                    );
+                }
+            };
+            if !rule.is_free(sv) {
+                continue;
+            }
+            let ExprKind::Call(p, call_args) = c.value.kind else {
+                return Err("`instantiate t = ...` with a value other than a term builder".into());
+            };
+            let builder = match p.res {
+                Res::Builtin(s) => Builder::named(self.name(s)),
+                _ => None,
+            };
+            let Some(builder) = builder else {
+                return Err("`instantiate t = ...` with a value other than a term builder".into());
+            };
+            let mut cargs = Vec::new();
+            for a in call_args {
+                let CallArg::Expr(a) = a else {
+                    return Err("`instantiate t = ...` with a binder argument".into());
+                };
+                let e = self.with_params(params, args.clone(), |cc| cc.expr(a));
+                let mut names = Vec::new();
+                e.unsupported(&mut names);
+                if let Some(n) = names.into_iter().next() {
+                    return Err(n);
+                }
+                cargs.push(e);
+            }
+            new.push(ComputeStep {
+                sv,
+                builder,
+                args: cargs,
+            });
+            svs.push(sv);
+        }
+        if new.is_empty() {
+            return Ok(svs);
+        }
+        match &mut self.inst {
+            None => {
+                self.inst = Some(InstSpec::Computed {
+                    steps: new,
+                    slots: 0,
+                })
+            }
+            Some(InstSpec::Computed { steps, .. }) => steps.extend(new),
+            Some(InstSpec::Triggers(_)) => {
+                return Err(
+                    "`instantiate t = ...` and `instantiate t from ...` for the same rule".into(),
+                );
+            }
+        }
+        Ok(svs)
     }
 
     /// Compiles `instantiate t from triggers(src) { cost }` into [`Compiler::inst`]; the reason
@@ -662,12 +884,12 @@ impl<'t> Compiler<'t> {
         if let Some(n) = names.into_iter().next() {
             return Some(n);
         }
-        self.inst = Some(InstSpec {
+        self.inst = Some(InstSpec::Triggers(TriggerInst {
             sv,
             source,
             cost,
             slots: 0,
-        });
+        }));
         None
     }
 
@@ -1061,6 +1283,10 @@ impl<'t> Compiler<'t> {
             "monomials_smaller_than" => call(B::MonomialsSmaller, args),
             "atoms_smaller_than" => call(B::AtomsSmaller, args),
             "monomial_reducible" => call(B::MonomialReducible, args),
+            "coeff_gcd" | "divide_poly_down" | "divide_poly_up" | "monomial_column_op"
+            | "reduce_monomials" => {
+                CExpr::Unsupported(format!("`{name}` outside of `instantiate t = ...`"))
+            }
             "monomials_coprime" => call(B::MonomialsCoprime, args),
             "poly_lt" | "poly_leq" | "poly_eq" if !matches!(args.len(), 2 | 4 | 5) => {
                 CExpr::Unsupported(format!("`{name}` with {} arguments", args.len()))

@@ -109,6 +109,7 @@
     const INEQ_ANTISYMM: Cost = -20;
     const INEQ_PULLOUT_GCD_ANTEC: Cost = -10;
     const NONLIN_DIVIDE_INEQUATION: Cost = -1400;
+    const POLY_PULLOUT_GCD: Cost = -2250;
     const MUL_ORDER: Cost = -100;
     const MUL_ASSOC: Cost = -80;
     const ADD_ORDER: Cost = -60;
@@ -147,6 +148,10 @@
       has_op(f, eq) && has_op(sub(f, 0), mul) && is_int_atom(sub(sub(f, 0), 0))
         && at_least_two_literal(sub(sub(f, 0), 1))
     }
+    // An equation `atom * coeff = polynomial` with a coefficient of at least 2.
+    fn column_op_equation(f: Term<Formula>) -> Bool {
+      at_least_two_lc_equation(f) && is_polynomial(sub(f, 1))
+    }
     // A monomial without coefficient.
     fn non_coeff_monomial(t: Term<int>) -> Bool {
       is_monomial(t) && !(has_op(t, mul) && is_int_literal(sub(t, 1)))
@@ -162,9 +167,9 @@
   // the shape of the instantiation: whether a schema variable is a monomial, a polynomial or a
   // literal, the order of monomials (`MonomialsSmallerThanFeature`), the gcd of coefficients, or
   // by instantiating schema variables the `\find` does not bind. The secondary rulesets take
-  // the instantiations they look at as parameters. The ones that need the gcd of coefficients,
-  // instantiate schema variables, or apply equations (`ReducibleMonomialsFeature`) are not
-  // expressible yet and `top` (marked TODO with the KeY feature).
+  // the instantiations they look at as parameters; schema variables the `\find` does not bind
+  // are computed with `instantiate t = value;` (KeY's instantiation without retry). What is not
+  // expressible yet is `top` (marked TODO with the KeY feature).
   \rulesets {
     // KeY: infinite.
     simplify_int { top }
@@ -283,13 +288,47 @@
         top
       }
     }
-    // TODO: KeY instantiates `aePseudoTargetFactor` (the quotient of the monomials).
-    polySimp_applyEqPseudo { top }
-    // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv` (the gcd of the
-    // coefficients and the quotients), at `PolynomialCost.PULLOUT_GCD`.
-    polySimp_pullOutGcd { top }
-    // TODO: KeY instantiates `newSymDef` (`newSymLeftCoeff` a literal of at least 2).
-    polySimp_newSym { top }
+    // Applying an equation `left * leftCoeff = right` whose left side has a coefficient of at
+    // least 2 to a monomial `targetLeft` it reduces, with `factor` the quotient.
+    polySimp_applyEqPseudo(left: Term<int>, leftCoeff: Term<int>, right: Term<int>,
+        targetLeft: Term<int>, targetRight: Term<int>, factor: Term<int>) {
+      instantiate factor = reduce_monomials(targetLeft, left);
+      if is_monomial(targetLeft) && is_polynomial(targetRight) && different_assumes_and_find
+          && non_coeff_monomial(left) && !is_int_atom(left) && at_least_two_literal(leftCoeff)
+          && is_polynomial(right) && monomials_smaller_than(right, left)
+          && monomial_reducible(targetLeft, left) {
+        0
+      } else {
+        top
+      }
+    }
+    // Dividing an equation by the gcd `gcd` of its coefficients (KeY's `setupPullOutGcd`), the
+    // sides divided rounding down.
+    polySimp_pullOutGcd(left: Term<int>, right: Term<int>, gcd: Term<int>, leftDiv: Term<int>,
+        rightDiv: Term<int>) {
+      instantiate gcd = coeff_gcd(left, right);
+      instantiate leftDiv = divide_poly_down(gcd, left);
+      instantiate rightDiv = divide_poly_down(gcd, right);
+      if non_neg_monomial(left) && is_polynomial(right) && at_least_two_literal(gcd) {
+        arith(POLY_PULLOUT_GCD)
+      } else {
+        top
+      }
+    }
+    // A new symbol for an equation `left * coeff = right` with a coefficient of at least 2,
+    // `def` the right side divided by it (`MonomialColumnOp`). Only for the equation of this
+    // kind with the biggest left side in the antecedent (KeY's approval,
+    // `setupNewSymApproval`).
+    polySimp_newSym(left: Term<int>, coeff: Term<int>, right: Term<int>, def: Term<int>) {
+      instantiate def = monomial_column_op(coeff, right);
+      if is_int_atom(left) && at_least_two_literal(coeff) && is_polynomial(right)
+          && all(f in antec_formulas(): !(column_op_equation(f)
+            && monomials_smaller_than(left, sub(sub(f, 0), 0)))) {
+        0
+      } else {
+        top
+      }
+    }
 
     // ---- normalisation of inequations (Omega test, Fourier-Motzkin) ----
     inEqSimp_expand { arith(SIMPLIFY + 100) }
@@ -415,10 +454,29 @@
         top
       }
     }
-    // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv`.
-    inEqSimp_pullOutGcd_leq { top }
-    // TODO: as `inEqSimp_pullOutGcd_leq`.
-    inEqSimp_pullOutGcd_geq { top }
+    // As `polySimp_pullOutGcd`, rounding down for `leq`, up for `geq`.
+    inEqSimp_pullOutGcd_leq(left: Term<int>, right: Term<int>, gcd: Term<int>,
+        leftDiv: Term<int>, rightDiv: Term<int>) {
+      instantiate gcd = coeff_gcd(left, right);
+      instantiate leftDiv = divide_poly_down(gcd, left);
+      instantiate rightDiv = divide_poly_down(gcd, right);
+      if non_neg_monomial(left) && is_polynomial(right) && at_least_two_literal(gcd) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_pullOutGcd_geq(left: Term<int>, right: Term<int>, gcd: Term<int>,
+        leftDiv: Term<int>, rightDiv: Term<int>) {
+      instantiate gcd = coeff_gcd(left, right);
+      instantiate leftDiv = divide_poly_up(gcd, left);
+      instantiate rightDiv = divide_poly_up(gcd, right);
+      if non_neg_monomial(left) && is_polynomial(right) && at_least_two_literal(gcd) {
+        0
+      } else {
+        top
+      }
+    }
 
     // Normalisation of formulas (e.g. quantified ones): the left side a monomial, the right
     // sides polynomials, and compared.
@@ -1687,7 +1745,7 @@
       \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
       \find(eq(aePseudoTargetLeft, aePseudoTargetRight))
       \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), not(eq(aePseudoLeftCoeff, Z(_0(num))))), eq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), eq(aePseudoTargetLeft, aePseudoTargetRight)))
-      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo(aePseudoLeft, aePseudoLeftCoeff, aePseudoRight, aePseudoTargetLeft, aePseudoTargetRight, aePseudoTargetFactor), notHumanReadable)
     }
 
     apply_eq_pseudo_leq {
@@ -1700,7 +1758,7 @@
       \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
       \find(leq(aePseudoTargetLeft, aePseudoTargetRight))
       \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), gt(aePseudoLeftCoeff, Z(_0(num)))), leq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), leq(aePseudoTargetLeft, aePseudoTargetRight)))
-      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo(aePseudoLeft, aePseudoLeftCoeff, aePseudoRight, aePseudoTargetLeft, aePseudoTargetRight, aePseudoTargetFactor), notHumanReadable)
     }
 
     apply_eq_pseudo_geq {
@@ -1713,7 +1771,7 @@
       \assumes(eq(mul(aePseudoLeft, aePseudoLeftCoeff), aePseudoRight) ==>)
       \find(geq(aePseudoTargetLeft, aePseudoTargetRight))
       \replacewith(ifThenElse(and(eq(aePseudoTargetLeft, mul(aePseudoLeft, aePseudoTargetFactor)), gt(aePseudoLeftCoeff, Z(_0(num)))), geq(mul(aePseudoRight, aePseudoTargetFactor), mul(aePseudoTargetRight, aePseudoLeftCoeff)), geq(aePseudoTargetLeft, aePseudoTargetRight)))
-      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo, notHumanReadable)
+      \rulesets(polySimp_leftNonUnit, polySimp_applyEqPseudo(aePseudoLeft, aePseudoLeftCoeff, aePseudoRight, aePseudoTargetLeft, aePseudoTargetRight, aePseudoTargetFactor), notHumanReadable)
     }
 
     // --------------------------------------------------------------------
@@ -2596,7 +2654,7 @@
       \schemaVar elimGcdRightDiv: int;
       \find(eq(elimGcdLeft, elimGcdRight))
       \replacewith(ifThenElse(and(and(eq(mul(elimGcdLeftDiv, elimGcd), elimGcdLeft), leq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), add(Z(negLit(_1(num))), elimGcd))), geq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), Z(_0(num)))), and(eq(add(elimGcdRight, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), Z(_0(num))), eq(elimGcdLeftDiv, elimGcdRightDiv)), eq(elimGcdLeft, elimGcdRight)))
-      \rulesets(polySimp_pullOutGcd, notHumanReadable)
+      \rulesets(polySimp_pullOutGcd(elimGcdLeft, elimGcdRight, elimGcd, elimGcdLeftDiv, elimGcdRightDiv), notHumanReadable)
     }
 
     elimGcdLeq {
@@ -2607,7 +2665,7 @@
       \schemaVar elimGcdLeftDiv: int;
       \find(leq(elimGcdLeft, elimGcdRight))
       \replacewith(ifThenElse(and(leq(add(add(add(add(sub(Z(_1(num)), elimGcd), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num))), geq(add(add(add(mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), leq(elimGcdLeftDiv, elimGcdRightDiv), leq(elimGcdLeft, elimGcdRight)))
-      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq, notHumanReadable)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq(elimGcdLeft, elimGcdRight, elimGcd, elimGcdLeftDiv, elimGcdRightDiv), notHumanReadable)
     }
 
     elimGcdGeq {
@@ -2618,7 +2676,7 @@
       \schemaVar elimGcdLeftDiv: int;
       \find(geq(elimGcdLeft, elimGcdRight))
       \replacewith(ifThenElse(and(geq(add(add(add(add(sub(elimGcd, Z(_1(num))), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num))), leq(add(add(add(mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), geq(elimGcdLeftDiv, elimGcdRightDiv), geq(elimGcdLeft, elimGcdRight)))
-      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq, notHumanReadable)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq(elimGcdLeft, elimGcdRight, elimGcd, elimGcdLeftDiv, elimGcdRightDiv), notHumanReadable)
     }
 
     elimGcdLeq_antec {
@@ -2629,7 +2687,7 @@
       \schemaVar elimGcdLeftDiv: int;
       \find(leq(elimGcdLeft, elimGcdRight) ==>)
       \replacewith(or(or(leq(elimGcd, Z(_0(num))), geq(add(add(add(add(neg(elimGcd), mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), leq(elimGcdLeftDiv, elimGcdRightDiv)) ==>)
-      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq, inEqSimp_pullOutGcd_antec, notHumanReadable)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_leq(elimGcdLeft, elimGcdRight, elimGcd, elimGcdLeftDiv, elimGcdRightDiv), inEqSimp_pullOutGcd_antec, notHumanReadable)
     }
 
     elimGcdGeq_antec {
@@ -2640,7 +2698,7 @@
       \schemaVar elimGcdLeftDiv: int;
       \find(geq(elimGcdLeft, elimGcdRight) ==>)
       \replacewith(or(or(leq(elimGcd, Z(_0(num))), leq(add(add(add(add(elimGcd, mul(mul(elimGcd, Z(negLit(_1(num)))), elimGcdRightDiv)), elimGcdRight), mul(elimGcdLeftDiv, elimGcd)), mul(elimGcdLeft, Z(negLit(_1(num))))), Z(_0(num)))), geq(elimGcdLeftDiv, elimGcdRightDiv)) ==>)
-      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq, inEqSimp_pullOutGcd_antec, notHumanReadable)
+      \rulesets(inEqSimp_pullOutGcd, inEqSimp_pullOutGcd_geq(elimGcdLeft, elimGcdRight, elimGcd, elimGcdLeftDiv, elimGcdRightDiv), inEqSimp_pullOutGcd_antec, notHumanReadable)
     }
 
     // --------------------------------------------------------------------
@@ -2680,7 +2738,7 @@
       \schemaVar newSymDef: int;
       \find(eq(mul(newSymLeft, newSymLeftCoeff), newSymRight) ==>)
       \add(eq(newSymLeft, add(l, newSymDef)) ==>)
-      \rulesets(polySimp_leftNonUnit, polySimp_newSym)
+      \rulesets(polySimp_leftNonUnit, polySimp_newSym(newSymLeft, newSymLeftCoeff, newSymRight, newSymDef))
     }
   }
 }

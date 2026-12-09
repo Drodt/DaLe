@@ -950,6 +950,10 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
             for g in &x.guards {
                 this.visit_guard(g);
             }
+            for c in &x.computes {
+                this.visit_expr(&c.var);
+                this.visit_expr(&c.value);
+            }
             if let Some(i) = &x.instantiate {
                 this.visit_expr(&i.var);
                 this.visit_expr(&i.generator);

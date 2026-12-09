@@ -467,6 +467,38 @@ mod tests {
     }
 
     #[test]
+    fn computed_instantiations_are_checked() {
+        let ok = check_src(&prop_theory(
+            "",
+            r#"gc(a: Term<Any>, b: Term<Any>, t: Term<Any>, u: Term<Any>) {
+                 instantiate t = coeff_gcd(a, b);
+                 instantiate u = divide_poly_down(t, b);
+                 if eq(t, u) { 1 } else { 2 }
+               }"#,
+            "gc(x, x, x, x)",
+        ));
+        assert!(ok.is_empty(), "{ok:?}");
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gc(a: Term<Any>, k: Int) { instantiate k = coeff_gcd(a, a); 1 }"#,
+            "gc(x, 1)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::InstantiateVar(_)]),
+            "{errs:?}"
+        );
+        let errs = check_src(&prop_theory(
+            "",
+            r#"gc(a: Term<Any>) { instantiate a = 1; 1 }"#,
+            "gc(x)",
+        ));
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
     fn ruleset_arguments_are_checked() {
         let costs = "";
         let rulesets = r#"p(t: Term<Formula>, k: Int) { if is_literal(t, not) { k } else { 0 } }"#;
