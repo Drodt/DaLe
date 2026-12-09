@@ -16,5 +16,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> or(all<int>(imp(A, P(var(0)))), all<int>(imp(P(var(0)), A)))
 }

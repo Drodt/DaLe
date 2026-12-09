@@ -17,5 +17,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(eq(add(add(mul(a, a), mul(add(mul(mul(a, b), c), mul(mul(b, d), a)), add(add(mul(mul(c, c), a), mul(mul(d, d), b)), Z(_1(num))))), b), mul(add(add(add(a, b), c), d), add(Z(_2(num)), c))), eq(mul(mul(mul(mul(mul(mul(d, d), d), b), b), a), Z(_1(num))), sub(add(add(add(add(add(sub(add(add(add(add(add(sub(mul(a, Z(_2(num))), mul(a, a)), b), mul(c, Z(_2(num)))), mul(mul(mul(mul(mul(mul(d, d), c), b), b), a), Z(negLit(_1(num))))), mul(c, a)), mul(c, b)), mul(mul(c, b), a)), mul(mul(mul(mul(mul(mul(c, c), c), b), a), a), Z(negLit(_1(num))))), mul(d, Z(_2(num)))), mul(d, c)), mul(mul(mul(d, b), a), Z(negLit(_1(num))))), mul(c, c)), mul(mul(mul(mul(mul(d, c), c), b), a), a))))
 }

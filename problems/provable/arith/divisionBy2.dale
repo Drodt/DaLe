@@ -1,4 +1,4 @@
-// From KeY: key.ui/examples/standard_key/arith/mod7.key
+// From KeY: key.ui/examples/standard_key/arith/divisionBy2.key
 
 \theory Decls {
   \use std::Prop::*;
@@ -6,7 +6,6 @@
   \use std::Int::*;
   \functions {
     a -> int;
-    b -> int;
   }
 }
 
@@ -15,5 +14,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
-  ==> imp(eq(mod(a, Z(_3(num))), b), or(or(eq(b, Z(_0(num))), eq(b, Z(_1(num)))), eq(b, Z(_2(num)))))
+  \settings { mode = defOps; }
+  ==> equiv(or(eq(a, Z(_0(num))), eq(a, Z(negLit(_1(num))))), eq(div(a, Z(_2(num))), a))
 }

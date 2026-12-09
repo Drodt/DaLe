@@ -12,5 +12,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> imp(and(geq(a, Z(_0(num))), leq(mul(mul(a, a), a), Z(_7(num)))), leq(mul(mul(mul(a, a), a), a), Z(_1(num))))
 }

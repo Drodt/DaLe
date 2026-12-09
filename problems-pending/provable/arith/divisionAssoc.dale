@@ -17,5 +17,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> imp(gt(c, Z(_0(num))), imp(not(eq(b, Z(_0(num)))), eq(div(a, mul(b, c)), div(div(a, c), b))))
 }

@@ -15,5 +15,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(and(all<int>(imp(p(var(0)), p(add(var(0), Z(_1(num)))))), p(Z(_0(num)))), p(Z(_2(num))))
 }

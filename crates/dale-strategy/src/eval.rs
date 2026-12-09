@@ -48,6 +48,8 @@ pub(crate) enum Val {
 /// [`dale_logic::arith_shape`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IntShape {
+    /// Of the sort of the number literals.
+    Int,
     Polynomial,
     Monomial,
     Atom,
@@ -87,6 +89,8 @@ pub(crate) enum B {
     IsLiteral,
     /// `has_op(t, op)`: the top operator of `t` is (an instance of) `op`.
     HasOp,
+    /// `contains_op(t, op)`: `op` occurs in `t`.
+    ContainsOp,
     /// `term_smaller_than(a, b)`: `a` is smaller than `b` in the theory's term order.
     TermSmaller,
     /// `literals_smaller_than(a, b, all, exists, eq, not, and, or)` (see [`crate::quant`]).
@@ -123,6 +127,12 @@ pub(crate) enum B {
     /// `directly_below_op_at_idx(op, i)`: the find term is argument `i` of an `op` term (any
     /// argument for `i = -1`).
     DirectlyBelow,
+    /// `find_rightish(add, eq)`: how often the path to the find goes to the left of an `add` or the
+    /// right of an `eq` (KeY's `FindRightishFeature`): 0 for the biggest summand of a left side.
+    FindRightish,
+    /// `subsumed_modulus(d, mod)`: the find is, below sums and products only, in the numerator of
+    /// a `mod` by a literal that divides the literal `d` (KeY's `exSubsumedModulus`).
+    SubsumedModulus,
     NotBelowQuantifier,
     BelowBinder,
     /// `count_max_d_path(not, and, or, imp, equiv)`.
@@ -1015,6 +1025,7 @@ impl<'a, 'c> Ev<'a, 'c> {
             B::BinderPrefix => opt(term(0).map(|t| Val::Int(quant::binder_prefix(pool, t)))),
             B::IntShape(shape) => opt(term(0).map(|t| {
                 Val::Bool(match shape {
+                    IntShape::Int => pool.is_int(t),
                     IntShape::Polynomial => pool.is_polynomial(t),
                     IntShape::Monomial => pool.is_monomial(t),
                     IntShape::Atom => pool.is_int_atom(t),
@@ -1095,6 +1106,18 @@ impl<'a, 'c> Ev<'a, 'c> {
                     q.clauses_less(pool, self.order, x, y, &focus)
                 })
             }
+            B::ContainsOp => match (term(0), vs.get(1)) {
+                (Some(t), Some(Val::Op(op))) => {
+                    let mut stack: SmallVec<[TermIdx; 16]> = smallvec::smallvec![t];
+                    let mut found = false;
+                    while let (false, Some(u)) = (found, stack.pop()) {
+                        found = pool[pool.op_of(u)].decl() == *op;
+                        stack.extend(pool.subs_of(u).iter().copied());
+                    }
+                    Val::Bool(found)
+                }
+                _ => Val::Err,
+            },
             B::HasOp => match (term(0), vs.get(1)) {
                 (Some(t), Some(Val::Op(op))) => Val::Bool(pool[pool.op_of(t)].decl() == *op),
                 _ => Val::Err,
@@ -1112,6 +1135,47 @@ impl<'a, 'c> Ev<'a, 'c> {
                     }
                     None => false,
                 })
+            }
+            B::FindRightish => {
+                let (Some(&Val::Op(add)), Some(&Val::Op(eq))) = (vs.first(), vs.get(1)) else {
+                    return Val::Err;
+                };
+                if matches!(self.at, At::None) {
+                    return Val::Err;
+                }
+                let up = self.ancestors();
+                let pool = self.pool();
+                let n = up
+                    .iter()
+                    .filter(|&&(t, i)| {
+                        let d = pool[pool.op_of(t)].decl();
+                        (d == add && i == 0) || (d == eq && i == 1)
+                    })
+                    .count();
+                Val::Int(n as i64)
+            }
+            B::SubsumedModulus => {
+                let (Some(d), Some(Val::Op(md))) = (term(0), vs.get(1).copied()) else {
+                    return Val::Err;
+                };
+                if matches!(self.at, At::None) {
+                    return Val::Err;
+                }
+                let up = self.ancestors();
+                let pool = self.pool();
+                let hit = up
+                    .iter()
+                    .rev()
+                    .find(|&&(t, _)| !pool.is_sum_or_product(t))
+                    .is_some_and(|&(t, i)| {
+                        i == 0
+                            && pool[pool.op_of(t)].decl() == md
+                            && pool
+                                .subs_of(t)
+                                .get(1)
+                                .is_some_and(|&m| pool.is_literal_multiple(d, m))
+                    });
+                Val::Bool(hit)
             }
             B::BelowBinder | B::NotBelowQuantifier => {
                 if matches!(self.at, At::None) {

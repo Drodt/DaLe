@@ -4,7 +4,7 @@
 \theory Int {
   \use Prop::*;
   \use Eq::*;
-  \use FOL::apply_equations_andOr;
+  \use FOL::{all, exists, var, apply_equations_andOr};
   \use IfThenElse::ifThenElse;
 
   \sorts {
@@ -70,6 +70,11 @@
   }
 
   \options {
+    // KeY's treatment of arithmetic. `basic`: `div` and `mod` are only computed on literals and by
+    // polynomial division; `defOps`: their definitions are used as well; `modelSearch`: as
+    // `defOps` for now.
+    // TODO: multiplying inequations (`defOps`, `modelSearch`) and case distinctions
+    // (`modelSearch`).
     mode = \default basic | defOps | modelSearch;
   }
 
@@ -114,6 +119,10 @@
     const INEQ_PULLOUT_GCD_ANTEC: Cost = -10;
     const NONLIN_DIVIDE_INEQUATION: Cost = -1400;
     const POLY_PULLOUT_GCD: Cost = -2250;
+    const POLY_DIVISION: Cost = -2250;
+    const MOD_LITERALS: Cost = -4000;
+    const MOD_EXPAND: Cost = -3500;
+    const MOD_HOMO_EQ: Cost = -5000;
     const MUL_ORDER: Cost = -100;
     const MUL_ASSOC: Cost = -80;
     const ADD_ORDER: Cost = -60;
@@ -160,6 +169,9 @@
     fn non_coeff_monomial(t: Term<int>) -> Bool {
       is_monomial(t) && !(has_op(t, mul) && is_int_literal(sub(t, 1)))
     }
+    fn no_div_mod(t: Term<int>) -> Bool {
+      !contains_op(t, div) && !contains_op(t, mod)
+    }
     // `x` is a proper factor of the product `prod`, both without coefficient.
     fn divisible_product(prod: Term<int>, x: Term<int>) -> Bool {
       non_coeff_monomial(prod) && non_coeff_monomial(x) && !eq(prod, x)
@@ -167,8 +179,7 @@
     }
   }
 
-  // The rulesets of KeY's `IntegerStrategy` (with KeY's default arithmetic treatment, `BASIC`:
-  // no non-linear reasoning). A rule's cost is the sum of its rulesets, so a rule is automatic
+  // The rulesets of KeY's `IntegerStrategy`, whose arithmetic treatment is the option `mode`. A rule's cost is the sum of its rulesets, so a rule is automatic
   // only if none of its rulesets is `top`.
   //
   // KeY splits the arithmetic rules into primary categories with a fixed cost (`polySimp_expand`,
@@ -194,8 +205,54 @@
       0
     }
 
-    // KeY's `FOLStrategy`.
-    simplify_enlarging { ENLARGE }
+    // KeY's `FOLStrategy`. Not twice at the same place, as KeY's approval demands of every rule:
+    // `div_zero` on `0 / 0` leaves a goal that still has that term.
+    simplify_enlarging {
+      guard no_duplicate_app;
+      ENLARGE
+    }
+
+    // KeY orients integer equations by the order of monomials, as the normalisation does
+    // (`IntegerStrategy`), and others by the term order (`ModularJavaDLStrategy.resolveConflict`).
+    // With the term order alone, `eq_symm` and the normalisation can turn an equation around
+    // forever, since a coefficient makes a monomial bigger only in the term order.
+    override Eq::order_terms {
+      let l = sub(find, 0);
+      let r = sub(find, 1);
+      if is_int(l) {
+        if is_monomial(r) && is_polynomial(l) && monomials_smaller_than(l, r) {
+          NORMALIZE
+        } else {
+          top
+        }
+      } else if term_smaller_than(l, r) {
+        NORMALIZE
+      } else {
+        top
+      }
+    }
+
+    // Likewise for rewriting with equations: an integer equation `l = r` rewrites `l` to `r` if `r`
+    // is smaller in the order of monomials, the biggest summands first.
+    override Eq::apply_equations {
+      guard eq_no_duplicate_app;
+      let l = sub(assumes(0), 0);
+      let r = sub(assumes(0), 1);
+      if !different_assumes_and_find {
+        top
+      } else if is_int(find) {
+        if is_monomial(find) && non_neg_monomial(l) && is_polynomial(r)
+            && monomials_smaller_than(r, l) {
+          ORDERED_REWRITING + scale(find_rightish(add, eq), 5.0)
+        } else {
+          top
+        }
+      } else if term_smaller_than(r, l) {
+        ORDERED_REWRITING
+      } else {
+        top
+      }
+    }
 
     // ---- normalisation of polynomials (Gaussian elimination, Buchberger) ----
     polySimp_expand { arith(SIMPLIFY) }
@@ -550,6 +607,60 @@
       if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_eq(smaller,
           bigger, 1, 1, -2) {
         0
+      } else {
+        top
+      }
+    }
+
+    // ---- division and modulo ----
+    polyDivision { arith(POLY_DIVISION) }
+    // Not `0 / 0`, which `polyDiv_zero` would rewrite to itself again and again.
+    polyDiv_nonZeroDenom(denom: Term<int>) {
+      if is_zero_literal(denom) {
+        top
+      } else {
+        0
+      }
+    }
+    // A step of the polynomial division `num / denom` (KeY's `setupDivModDivision`): pulls out
+    // the quotient `coeff` of a summand, also modulo the equations of the antecedent. Not for
+    // literals, which are computed.
+    defOps_divModPullOut(num: Term<int>, denom: Term<int>, coeff: Term<int>) {
+      instantiate coeff = poly_div_coeff(num, denom, eq);
+      if is_polynomial(num) && is_polynomial(denom)
+          && !(is_int_literal(num) && is_int_literal(denom)) {
+        DEFAULT + 100
+      } else {
+        top
+      }
+    }
+    // The definition of a quotient is only needed once, since it adds its properties to the
+    // antecedent; the innermost quotients come first.
+    defOps_div(num: Term<int>, denom: Term<int>) {
+      guard no_duplicate_app_mod_pos;
+      if mode != basic && is_polynomial(num) && is_polynomial(denom) && no_div_mod(num)
+          && no_div_mod(denom) {
+        0
+      } else {
+        top
+      }
+    }
+    // `mod` by its definition (KeY's `setupDefOpsExpandMod`): the innermost first, unless it is in
+    // the numerator of a `mod` whose modulus divides `denom`.
+    defOps_mod(num: Term<int>, denom: Term<int>) {
+      if is_int_literal(num) && is_int_literal(denom) {
+        MOD_LITERALS
+      } else if mode != basic && is_polynomial(num) && is_polynomial(denom)
+          && (no_div_mod(num) && no_div_mod(denom)
+            || is_int_literal(denom) && subsumed_modulus(denom, mod)) {
+        MOD_EXPAND
+      } else {
+        top
+      }
+    }
+    defOps_modHomoEq {
+      if mode != basic {
+        MOD_HOMO_EQ
       } else {
         top
       }
@@ -2789,6 +2900,238 @@
       \find(eq(mul(newSymLeft, newSymLeftCoeff), newSymRight) ==>)
       \add(eq(newSymLeft, add(l, newSymDef)) ==>)
       \rulesets(polySimp_leftNonUnit, polySimp_newSym(newSymLeft, newSymLeftCoeff, newSymRight, newSymDef))
+    }
+
+    // --------------------------------------------------------------------
+    // division and modulo (KeY's `intDiv.key`, without Java's `jdiv` and `jmod`)
+    // --------------------------------------------------------------------
+
+    div_axiom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \skolemVar[definitional] quotient: int;
+      \find(div(divNum, divDenom))
+      \add(or(eq(divDenom, Z(_0(num))), and(and(eq(div(divNum, divDenom), quotient), leq(mul(quotient, divDenom), divNum)), ifThenElse(geq(divDenom, Z(_0(num))), geq(mul(quotient, divDenom), add(add(Z(_1(num)), divNum), mul(Z(negLit(_1(num))), divDenom))), geq(mul(quotient, divDenom), add(add(Z(_1(num)), divNum), divDenom))))) ==>)
+      \rulesets(defOps_div(divNum, divDenom), notHumanReadable)
+    }
+
+    div_unique1 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(all<int>(all<int>(all<int>(all<int>(imp(and(and(and(and(gt(var(2), Z(_0(num))), leq(mul(var(1), var(2)), var(3))), leq(mul(var(0), var(2)), var(3))), geq(mul(var(1), var(2)), sub(add(Z(_1(num)), var(3)), var(2)))), geq(mul(var(0), var(2)), sub(add(Z(_1(num)), var(3)), var(2)))), eq(var(1), var(0))))))) ==>)
+    }
+
+    div_unique2 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(all<int>(all<int>(all<int>(all<int>(imp(and(and(and(and(lt(var(2), Z(_0(num))), leq(mul(var(1), var(2)), var(3))), leq(mul(var(0), var(2)), var(3))), geq(mul(var(1), var(2)), add(add(Z(_1(num)), var(3)), var(2)))), geq(mul(var(0), var(2)), add(add(Z(_1(num)), var(3)), var(2)))), eq(var(1), var(0))))))) ==>)
+    }
+
+    div_exists {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(all<int>(imp(not(eq(var(0), Z(_0(num)))), all<int>(exists<int>(exists<int>(and(and(eq(var(2), add(mul(var(1), var(3)), var(0))), leq(Z(_0(num)), var(0))), ifThenElse(geq(var(3), Z(_0(num))), and(geq(mul(var(1), var(3)), add(add(Z(_1(num)), var(2)), mul(Z(negLit(_1(num))), var(3)))), lt(var(0), var(3))), and(geq(mul(var(1), var(3)), add(add(Z(_1(num)), var(2)), var(3))), lt(var(0), neg(var(3))))))))))) ==>)
+    }
+
+    div_one {
+      \schemaVar divNum: int;
+      \find(div(divNum, Z(_1(num))))
+      \replacewith(divNum)
+      \rulesets(concrete)
+    }
+
+    div_zero {
+      \schemaVar divDenom: int;
+      \find(div(Z(_0(num)), divDenom))
+      \replacewith(Z(_0(num)));
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    divResZero1 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(imp(and(and(gt(divDenom, Z(_0(num))), leq(Z(_0(num)), divNum)), lt(divNum, divDenom)), eq(div(divNum, divDenom), Z(_0(num)))) ==>)
+    }
+
+    divResZero2 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(imp(and(and(lt(divDenom, Z(_0(num))), leq(Z(_0(num)), divNum)), lt(divNum, neg(divDenom))), eq(div(divNum, divDenom), Z(_0(num)))) ==>)
+    }
+
+    divResOne1 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(imp(and(and(gt(divDenom, Z(_0(num))), lt(divNum, Z(_0(num)))), lt(neg(divDenom), divNum)), eq(div(divNum, divDenom), Z(negLit(_1(num))))) ==>)
+    }
+
+    divResOne2 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, divDenom))
+      \add(imp(and(and(lt(divDenom, Z(_0(num))), lt(divNum, Z(_0(num)))), lt(divDenom, divNum)), eq(div(divNum, divDenom), Z(_1(num)))) ==>)
+    }
+
+    div_cancel1 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(mul(divNum, divDenom), divDenom))
+      \replacewith(divNum);
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    div_cancel2 {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(mul(divDenom, divNum), divDenom))
+      \replacewith(divNum);
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    divAddMultDenom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar coef: int;
+      \find(div(add(divNum, mul(coef, divDenom)), divDenom))
+      \replacewith(add(div(divNum, divDenom), coef));
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    divMinus {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(neg(divNum), divDenom))
+      \replacewith(ifThenElse(eq(mul(div(divNum, divDenom), divDenom), divNum), neg(div(divNum, divDenom)), ifThenElse(gt(divDenom, Z(_0(num))), sub(neg(div(divNum, divDenom)), Z(_1(num))), add(neg(div(divNum, divDenom)), Z(_1(num))))));
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+    }
+
+    divMinusDenom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(div(divNum, neg(divDenom)))
+      \replacewith(neg(div(divNum, divDenom)));
+      \add(==> not(eq(divDenom, Z(_0(num)))))
+      \rulesets(simplify_enlarging)
+    }
+
+    divLeastDPos {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar coef: int;
+      \find(lt(divNum, mul(divDenom, coef)) ==>)
+      \add(imp(gt(divDenom, Z(_0(num))), lt(div(divNum, divDenom), coef)) ==>)
+    }
+
+    divLeastDNeg {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar coef: int;
+      \find(leq(mul(divDenom, coef), divNum) ==>)
+      \add(imp(lt(divDenom, Z(_0(num))), leq(div(divNum, divDenom), coef)) ==>)
+    }
+
+    divGreatestDPos {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar coef: int;
+      \find(leq(mul(divDenom, coef), divNum) ==>)
+      \add(imp(gt(divDenom, Z(_0(num))), leq(coef, div(divNum, divDenom))) ==>)
+    }
+
+    divGreatestDNeg {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar coef: int;
+      \find(lt(divNum, mul(divDenom, coef)) ==>)
+      \add(imp(lt(divDenom, Z(_0(num))), lt(coef, div(divNum, divDenom))) ==>)
+    }
+
+    divIncreasingPos {
+      \add(all<int>(all<int>(all<int>(imp(and(gt(var(2), Z(_0(num))), leq(var(1), var(0))), leq(div(var(1), var(2)), div(var(0), var(2))))))) ==>)
+    }
+
+    divIncreasingNeg {
+      \add(all<int>(all<int>(all<int>(imp(and(lt(var(2), Z(_0(num))), leq(var(1), var(0))), geq(div(var(1), var(2)), div(var(0), var(2))))))) ==>)
+    }
+
+    mod_axiom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(mod(divNum, divDenom))
+      \replacewith(add(divNum, mul(mul(div(divNum, divDenom), Z(negLit(_1(num)))), divDenom)))
+      \rulesets(defOps_mod(divNum, divDenom), notHumanReadable)
+    }
+
+    mod_geZero {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(mod(divNum, divDenom))
+      \add(imp(not(eq(divDenom, Z(_0(num)))), leq(Z(_0(num)), mod(divNum, divDenom))) ==>)
+    }
+
+    mod_lessDenom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(mod(divNum, divDenom))
+      \add(imp(not(eq(divDenom, Z(_0(num)))), lt(mod(divNum, divDenom), ifThenElse(geq(divDenom, Z(_0(num))), divDenom, neg(divDenom)))) ==>)
+    }
+
+    polyDiv_pullOut {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar polyDivCoeff: int;
+      \find(div(divNum, divDenom))
+      \replacewith(ifThenElse(eq(divDenom, Z(_0(num))), div(divNum, Z(_0(num))), add(div(add(divNum, mul(mul(polyDivCoeff, Z(negLit(_1(num)))), divDenom)), divDenom), polyDivCoeff)))
+      \rulesets(polyDivision, defOps_divModPullOut(divNum, divDenom, polyDivCoeff), notHumanReadable)
+    }
+
+    polyDiv_zero {
+      \schemaVar divDenom: int;
+      \find(div(Z(_0(num)), divDenom))
+      \replacewith(ifThenElse(eq(divDenom, Z(_0(num))), div(Z(_0(num)), Z(_0(num))), Z(_0(num))))
+      \rulesets(polyDivision, polyDiv_nonZeroDenom(divDenom))
+    }
+
+    polyMod_pullOut {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \schemaVar polyDivCoeff: int;
+      \find(mod(divNum, divDenom))
+      \replacewith(mod(add(divNum, mul(mul(polyDivCoeff, Z(negLit(_1(num)))), divDenom)), divDenom))
+      \rulesets(polyDivision, defOps_divModPullOut(divNum, divDenom, polyDivCoeff), notHumanReadable)
+    }
+
+    polyMod_zero {
+      \schemaVar divDenom: int;
+      \find(mod(Z(_0(num)), divDenom))
+      \replacewith(Z(_0(num)))
+      \rulesets(polyDivision, concrete)
+    }
+
+    polyMod_ltdivDenom {
+      \schemaVar divNum: int;
+      \schemaVar divDenom: int;
+      \find(mod(divNum, divDenom))
+      \add(and(imp(gt(divDenom, Z(_0(num))), lt(mod(divNum, divDenom), divDenom)), imp(lt(divDenom, Z(_0(num))), lt(mod(divNum, divDenom), neg(divDenom)))) ==>)
+    }
+
+    mod_homoEq {
+      \schemaVar modNumLeft: int;
+      \schemaVar modNumRight: int;
+      \schemaVar modDenom: int;
+      \find(eq(mod(modNumLeft, modDenom), mod(modNumRight, modDenom)))
+      \replacewith(eq(mod(sub(modNumLeft, modNumRight), modDenom), Z(_0(num))))
+      \rulesets(defOps_modHomoEq, notHumanReadable)
     }
   }
 }

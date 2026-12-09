@@ -15,5 +15,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(and(and(leq(add(a, b), Z(_5(num))), geq(a, Z(_0(num)))), leq(sub(a, mul(Z(_2(num)), b)), Z(negLit(_0(_2(num)))))), false)
 }

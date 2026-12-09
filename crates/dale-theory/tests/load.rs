@@ -57,13 +57,16 @@ fn std_signature() {
     // every rule is loaded, `cut` (no \find) too
     let skipped: Vec<String> = th.skipped.iter().map(|d| th.render(d)).collect();
     assert!(skipped.is_empty(), "{skipped:?}");
-    assert_eq!(th.rules.len(), 373);
+    assert_eq!(th.rules.len(), 403);
     let cut = th.rule_named("cut").unwrap();
-    // the other rules without \find: Int's `sign_case_distinction` and `add_non_neg_square`
+    // the other rules without \find: Int's `sign_case_distinction`, `add_non_neg_square`
+    // and the monotonicity lemmas of `div`
     let no_find = [
         cut,
         th.rule_named("sign_case_distinction").unwrap(),
         th.rule_named("add_non_neg_square").unwrap(),
+        th.rule_named("divIncreasingPos").unwrap(),
+        th.rule_named("divIncreasingNeg").unwrap(),
     ];
     assert_eq!(th.index.no_find(), &no_find);
     assert_eq!(th.index.no_find_plain(), &no_find);

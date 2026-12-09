@@ -17,5 +17,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> equiv(and(geq(a, Z(_0(num))), lt(a, Z(_0(_1(num))))), or(or(or(or(or(or(or(or(or(eq(a, Z(_0(num))), eq(a, Z(_1(num)))), eq(a, Z(_2(num)))), eq(a, Z(_3(num)))), eq(a, Z(_4(num)))), eq(a, Z(_5(num)))), eq(a, Z(_6(num)))), eq(a, Z(_7(num)))), eq(a, Z(_8(num)))), eq(a, Z(_9(num)))))
 }

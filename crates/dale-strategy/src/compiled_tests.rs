@@ -585,8 +585,8 @@ fn binders_are_absent_in_propositional_formulas() {
 fn unsupported_builtins_make_rules_manual_with_a_message() {
     for (sets, what) in [
         (
-            "probe { if find_rightish { 1 } else { 0 } }",
-            "`find_rightish`",
+            "probe { if no_self_application { 1 } else { 0 } }",
+            "`no_self_application`",
         ),
         ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
@@ -1253,4 +1253,35 @@ fn term_builders_of_computed_instances() {
     let (a, b) = (side(pool, f[2], 0), side(pool, f[2], 1));
     let r = pool.reduce_monomials(a, b);
     assert_eq!(got(pool, r), "mul(y, Z(_3(num)))");
+}
+
+#[test]
+fn quotients_of_polynomial_division() {
+    let mut th = int_probe(
+        "",
+        "probe { 0 }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        "==> eq(add(Z(_1(num)), mul(mul(x, x), Z(_2(num)))), add(Z(_5(num)), x)),
+             eq(mul(mul(x, y), Z(_2(num))), z)",
+    );
+    let f: Vec<TermIdx> = th.problem.clone().unwrap().succedent().to_vec();
+    let names = th.names();
+    let pool = &mut th.pool;
+    let side = |p: &TermPool, f: TermIdx, i: usize| p.subs_of(f)[i];
+    let (num, denom) = (side(pool, f[0], 0), side(pool, f[0], 1));
+    let x = side(pool, denom, 1);
+    let (l, z) = (side(pool, f[1], 0), side(pool, f[1], 1));
+    let show =
+        |pool: &TermPool, t: Option<TermIdx>| t.map(|t| pool.show_term(names, t).to_string());
+    // the leading monomials: x * x * 2 by x
+    let q = pool.poly_div_coeff(num, denom, &[], None);
+    assert_eq!(show(pool, q).as_deref(), Some("mul(x, Z(_2(num)))"));
+    // z is no multiple of x, but modulo x * y * 2 = z
+    assert_eq!(pool.poly_div_coeff(z, x, &[], None), None);
+    let q = pool.poly_div_coeff(z, x, &[(l, z)], None);
+    assert_eq!(show(pool, q).as_deref(), Some("mul(y, Z(_2(num)))"));
+    // not with the term to avoid in it
+    let y = side(pool, side(pool, l, 0), 1);
+    assert_eq!(pool.poly_div_coeff(z, x, &[(l, z)], Some(y)), None);
 }

@@ -16,5 +16,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(eq(mul(Z(_4(_8(_1(_4(_6(_1(_8(_9(num))))))))), x), a), imp(eq(mul(Z(_2(_7(_4(_6(num))))), x), b), eq(mul(x, Z(_8(num))), add(mul(a, Z(negLit(_7(_8(_2(num)))))), mul(b, Z(_8(_7(_0(_3(_5(_3(_4(num)))))))))))))
 }

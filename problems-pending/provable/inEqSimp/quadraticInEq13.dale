@@ -22,5 +22,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> imp(eq(add(mul(Z(_1(_1(num))), a), mul(Z(_7(num)), b)), Z(_1(num))), or(leq(mul(a, b), Z(negLit(_0(_4(num))))), geq(mul(a, b), Z(negLit(_6(num))))))
 }

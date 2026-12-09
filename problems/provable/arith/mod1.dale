@@ -14,5 +14,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(and(geq(a, Z(_0(num))), gt(b, Z(_0(num)))), lt(mod(a, b), b))
 }

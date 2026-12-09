@@ -14,5 +14,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> imp(lt(add(mul(mul(Z(_3(num)), x), y), mul(Z(_7(num)), a)), Z(_4(num))), imp(lt(Z(_3(num)), mul(Z(_2(num)), x)), imp(lt(Z(_1(num)), y), gt(Z(_0(num)), a))))
 }

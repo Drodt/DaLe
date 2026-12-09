@@ -16,5 +16,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> and(and(and(and(and(and(and(geq(add(mul(a, a), Z(_0(_1(num)))), Z(_0(num))), geq(add(add(mul(mul(mul(a, a), a), a), mul(a, a)), Z(_0(_1(num)))), Z(_0(num)))), imp(geq(mul(a, a), Z(_4(num))), or(geq(a, Z(_2(num))), leq(a, Z(negLit(_2(num))))))), equiv(eq(mul(a, a), Z(_1(num))), or(eq(a, Z(_1(num))), eq(a, Z(negLit(_1(num))))))), equiv(eq(mul(a, b), Z(_1(num))), and(eq(a, b), or(eq(a, Z(_1(num))), eq(a, Z(negLit(_1(num)))))))), imp(eq(mul(a, a), Z(_2(num))), false)), geq(mul(a, a), a)), equiv(eq(mul(mul(mul(a, b), b), c), Z(_0(num))), or(or(eq(a, Z(_0(num))), eq(b, Z(_0(num)))), eq(c, Z(_0(num))))))
 }

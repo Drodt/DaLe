@@ -4,5 +4,6 @@
   \use std::Prop::*;
   \use std::FOL::*;
   \use std::Int::*;
+  \settings { mode = defOps; }
   ==> and(all<int>(true), not(false))
 }

@@ -18,6 +18,7 @@ use crate::ids::{OpDeclId, TermIdx};
 use crate::numeral::{Monomial, Numerals};
 use crate::order::TermOrder;
 use crate::pool::TermPool;
+use crate::sig::SortPat;
 
 /// How [`TermPool::poly_cmp`] compares the values of two polynomials.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,14 @@ impl TermPool {
         } else {
             None
         }
+    }
+
+    /// `t` is an integer: it has the sort of the number literals.
+    pub fn is_int(&self, t: TermIdx) -> bool {
+        self.numerals_with().is_some_and(|n| {
+            matches!(&self.signature().op_decl(n.lit).result, SortPat::Inst { decl, .. }
+                if *decl == self[self.sort_of(t)].decl())
+        })
     }
 
     /// A number literal (KeY's `literal`: built by `Z`).
@@ -450,5 +459,261 @@ impl TermPool {
         let a = self.monomial(dividend)?;
         let b = self.monomial(divisor)?;
         self.mk_monomial(&a.reduce(&b)).ok()
+    }
+}
+
+/// A polynomial of the ideal of some equations and a monomial `target`: `poly = cofactor *
+/// target` modulo the equations (KeY's `CofactorItem`).
+#[derive(Clone)]
+struct Cofactor<P> {
+    poly: P,
+    cofactor: Poly,
+}
+
+impl Monomial {
+    /// `self` divides `m` without remainder (KeY's `Monomial.divides`).
+    fn divides(&self, m: &Monomial) -> bool {
+        if m.coeff.is_zero() {
+            return true;
+        }
+        if self.coeff.is_zero() || !(&m.coeff % &self.coeff).is_zero() {
+            return false;
+        }
+        let mut rest = m.parts.clone();
+        self.parts
+            .iter()
+            .all(|p| match rest.iter().position(|q| q == p) {
+                Some(i) => {
+                    rest.swap_remove(i);
+                    true
+                }
+                None => false,
+            })
+    }
+
+    fn times(&self, m: &Monomial) -> Monomial {
+        Monomial {
+            parts: self.parts.iter().chain(&m.parts).copied().collect(),
+            coeff: &self.coeff * &m.coeff,
+        }
+    }
+}
+
+impl Poly {
+    fn constant(c: BigInt) -> Poly {
+        Poly {
+            constant: c,
+            parts: Vec::new(),
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.constant.is_zero() && self.parts.is_empty()
+    }
+
+    /// Adds a monomial that may be a constant.
+    fn add_monomial(&mut self, m: Monomial) {
+        if m.parts.is_empty() {
+            self.constant += m.coeff;
+        } else {
+            self.add_part(m);
+        }
+    }
+
+    fn add(&mut self, o: &Poly) {
+        self.constant += &o.constant;
+        for p in &o.parts {
+            self.add_part(p.clone());
+        }
+    }
+
+    fn times(&self, m: &Monomial) -> Poly {
+        let mut res = Poly::constant(BigInt::zero());
+        res.add_monomial(Monomial {
+            parts: m.parts.clone(),
+            coeff: &self.constant * &m.coeff,
+        });
+        for p in &self.parts {
+            res.add_monomial(p.times(m));
+        }
+        res
+    }
+
+    /// The only monomial of the polynomial, if it has just one.
+    fn single(&self) -> Option<Monomial> {
+        match &self.parts[..] {
+            [m] if self.constant.is_zero() => Some(m.clone()),
+            [] if !self.constant.is_zero() => Some(Monomial {
+                parts: Vec::new(),
+                coeff: self.constant.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// KeY's `MultiplesModEquationsGenerator`: polynomials `x` with `x * target = source` modulo the
+/// equations `p = 0` for `p` in `eqs`, by a simplified Gröbner basis computation that only reduces
+/// with single monomials (after J. Harrison, "Automating elementary number-theoretic proofs using
+/// Gröbner bases", 2007). Never zero.
+fn multiples_mod_equations(source: &Monomial, target: &Monomial, eqs: &[Poly]) -> Vec<Poly> {
+    if target.divides(source) {
+        let mut q = Poly::constant(BigInt::zero());
+        q.add_monomial(source.reduce(target));
+        return if q.is_zero() { Vec::new() } else { vec![q] };
+    }
+    let mut res = Vec::new();
+    let mut monos = vec![Cofactor {
+        poly: target.clone(),
+        cofactor: Poly::constant(BigInt::one()),
+    }];
+    let mut polys = eqs.to_vec();
+    loop {
+        let before = polys.len();
+        polys.retain(|p| {
+            let mut cur = Cofactor {
+                poly: p.clone(),
+                cofactor: Poly::constant(BigInt::zero()),
+            };
+            for m in &monos {
+                for part in cur.poly.parts.clone() {
+                    if m.poly.divides(&part) {
+                        let mut c = part.reduce(&m.poly);
+                        c.coeff = -c.coeff;
+                        cur.poly.add_monomial(m.poly.times(&c));
+                        cur.cofactor.add(&m.cofactor.times(&c));
+                    }
+                }
+                if let Some(mono) = cur.poly.single() {
+                    if mono.divides(source) {
+                        let q = cur.cofactor.times(&source.reduce(&mono));
+                        if !q.is_zero() {
+                            res.push(q);
+                        }
+                    }
+                    monos.push(Cofactor {
+                        poly: mono,
+                        cofactor: cur.cofactor,
+                    });
+                    return false;
+                }
+            }
+            true
+        });
+        if polys.len() == before {
+            break;
+        }
+    }
+    // KeY prepends
+    res.reverse();
+    res
+}
+
+impl TermPool {
+    /// The term of a polynomial, as KeY's `JPolynomial.toTerm`: the constant (unless 0) plus the
+    /// sum of the monomials.
+    fn mk_polynomial(&mut self, p: &Poly) -> Option<TermIdx> {
+        let add = self.add_decl()?;
+        let add = self.mk_op(add, &[], &[]).ok()?;
+        let mut sum = None;
+        for m in &p.parts {
+            let m = self.mk_monomial(m).ok()?;
+            sum = Some(match sum {
+                None => m,
+                Some(s) => self.mk(add, &[s, m]).ok()?,
+            });
+        }
+        match sum {
+            Some(s) if p.constant.is_zero() => Some(s),
+            Some(s) => {
+                let c = self.mk_literal(&p.constant).ok()?;
+                self.mk(add, &[c, s]).ok()
+            }
+            None => self.mk_literal(&p.constant).ok(),
+        }
+    }
+
+    fn occurs_in(&self, t: TermIdx, u: TermIdx) -> bool {
+        t == u || self.subs_of(u).iter().any(|&s| self.occurs_in(t, s))
+    }
+
+    /// The `q` that the next step of the polynomial division `num / denom` pulls out (KeY's
+    /// `setupDivModDivision`), so that `num - q * denom` is simpler than `num`:
+    /// * the quotient of the first summand of `num`, from the right, that the leading monomial of
+    ///   `denom` (its last summand) [reduces](Monomial::reducible_by), or
+    /// * if there is none and `denom` is no sum, a `q` with `q * denom` equal to a summand of
+    ///   `num` modulo the equations `eqs` (pairs of sides). `avoid`, the term divided, must not
+    ///   occur in `q`.
+    pub fn poly_div_coeff(
+        &mut self,
+        num: TermIdx,
+        denom: TermIdx,
+        eqs: &[(TermIdx, TermIdx)],
+        avoid: Option<TermIdx>,
+    ) -> Option<TermIdx> {
+        if self.is_int_literal(num) && self.is_int_literal(denom) {
+            return None;
+        }
+        let add = self.add_decl();
+        let lead = self.arg_if(denom, add, 1);
+        let target = self.monomial(lead.unwrap_or(denom))?;
+        let mut summands = Vec::new();
+        let mut t = num;
+        let mut todo = Vec::new();
+        loop {
+            if self.is_decl(t, add) {
+                let [a, b] = *self.subs_of(t) else {
+                    return None;
+                };
+                todo.push(a);
+                t = b;
+                continue;
+            }
+            summands.push(self.monomial(t)?);
+            match todo.pop() {
+                Some(u) => t = u,
+                None => break,
+            }
+        }
+        if let Some(m) = summands.iter().find(|m| m.reducible_by(&target)) {
+            return self.mk_monomial(&m.reduce(&target)).ok();
+        }
+        if lead.is_some() || target.coeff.is_zero() {
+            return None;
+        }
+        let sort = self.sort_of(num);
+        let minus_one = -BigInt::one();
+        let mut polys = Vec::new();
+        for &(l, r) in eqs {
+            if self.sort_of(l) == sort && self.sort_of(r) == sort {
+                let mut p = self.polynomial(l)?;
+                let mut q = self.polynomial(r)?;
+                q.multiply(&minus_one);
+                p.add(&q);
+                polys.push(p);
+            }
+        }
+        for m in &summands {
+            for q in multiples_mod_equations(m, &target, &polys) {
+                let q = self.mk_polynomial(&q)?;
+                if !avoid.is_some_and(|f| self.occurs_in(f, q)) {
+                    return Some(q);
+                }
+            }
+        }
+        None
+    }
+
+    /// `d` is a multiple of `m`, both literals (KeY's `PolynomialValuesCmpFeature.divides`).
+    pub fn is_literal_multiple(&self, d: TermIdx, m: TermIdx) -> bool {
+        match (self.literal_value(d), self.literal_value(m)) {
+            (Some(d), Some(m)) => d.is_zero() || (!m.is_zero() && (d % m).is_zero()),
+            _ => false,
+        }
+    }
+
+    /// `t` is built by the addition or the multiplication.
+    pub fn is_sum_or_product(&self, t: TermIdx) -> bool {
+        self.is_decl(t, self.add_decl()) || self.is_decl(t, self.mul_decl())
     }
 }

@@ -15,5 +15,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(geq(a, Z(_3(_1(num)))), not(lt(mul(Z(_5(num)), a), Z(_0(_5(num))))))
 }

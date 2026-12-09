@@ -13,5 +13,6 @@
   \use std::Prop::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = modelSearch; }
   ==> imp(and(leq(Z(_0(num)), a), lt(a, b)), leq(add(a, Z(_1(num))), add(mul(a, b), b)))
 }

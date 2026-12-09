@@ -18,5 +18,6 @@
   \use std::Eq::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(eq(mul(a, b), f(mul(a, b))), eq(f(f(mul(a, b))), mul(b, a)))
 }

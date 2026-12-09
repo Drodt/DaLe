@@ -225,7 +225,6 @@ pub static BUILTINS: &[Builtin] = &[
     b("find_depth", &[], Int, Stage::APP),
     b("find_at_top_level", &[], Bool, Stage::APP),
     b("find_in_antec", &[], Bool, Stage::APP),
-    b("find_rightish", &[], Bool, Stage::APP),
     b("no_self_application", &[], Bool, Stage::APP),
     // The taclet
     b("branch_count", &[], Int, Stage::TACLET),
@@ -239,6 +238,7 @@ pub static BUILTINS: &[Builtin] = &[
     b("eq", &[Term, Term], Bool, Stage::APP),
     // The shapes of integer terms (KeY's `ArithTermFeatures`), over the `\arithmetic` and
     // `\numerals` triggers
+    b("is_int", &[Term], Bool, Stage::APP),
     b("is_polynomial", &[Term], Bool, Stage::APP),
     b("is_monomial", &[Term], Bool, Stage::APP),
     b("is_int_atom", &[Term], Bool, Stage::APP),
@@ -254,12 +254,14 @@ pub static BUILTINS: &[Builtin] = &[
     b("divide_poly_up", &[Term, Term], Term, Stage::APP),
     b("monomial_column_op", &[Term, Term], Term, Stage::APP),
     b("reduce_monomials", &[Term, Term], Term, Stage::APP),
+    b("poly_div_coeff", &[Term, Term, Op], Term, Stage::SEQUENT),
     variadic("poly_lt", &[Term, Term], Any, Bool, Stage::APP),
     variadic("poly_leq", &[Term, Term], Any, Bool, Stage::APP),
     variadic("poly_eq", &[Term, Term], Any, Bool, Stage::APP),
     variadic("is_literal", &[Term, Op], Op, Bool, Stage::APP),
     variadic("is_atom", &[Term], Op, Bool, Stage::APP),
     b("has_op", &[Term, Op], Bool, Stage::APP),
+    b("contains_op", &[Term, Op], Bool, Stage::APP),
     b("matrix", &[Term], Term, Stage::APP),
     b("binder_prefix", &[Term], Int, Stage::APP),
     b("eliminable_quantifier", QUANT, Bool, Stage::APP),
@@ -271,6 +273,8 @@ pub static BUILTINS: &[Builtin] = &[
     b("abs", &[Cost], Cost, Stage::TACLET),
     // The position of the find term in its formula
     b("directly_below_op_at_idx", &[Op, Int], Bool, Stage::FORMULA),
+    b("find_rightish", &[Op, Op], Int, Stage::FORMULA),
+    b("subsumed_modulus", &[Term, Op], Bool, Stage::FORMULA),
     b("is_below", &[Any], Bool, Stage::FORMULA),
     b("not_below_quantifier", &[], Bool, Stage::FORMULA),
     b("below_binder", &[], Bool, Stage::FORMULA),

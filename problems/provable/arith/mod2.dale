@@ -16,5 +16,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
+  \settings { mode = defOps; }
   ==> imp(not(eq(b, Z(_0(num)))), all<int>(geq(mod(var(0), b), Z(_0(num)))))
 }

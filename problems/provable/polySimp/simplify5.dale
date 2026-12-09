@@ -1,9 +1,8 @@
-// From KeY: key.ui/examples/standard_key/arith/poly_division1.key
+// From KeY: key.ui/examples/standard_key/polySimp/simplify5.key
 
 \theory Decls {
   \use std::Prop::*;
   \use std::Eq::*;
-  \use std::FOL::*;
   \use std::Int::*;
   \functions {
     a -> int;
@@ -16,8 +15,8 @@
 \problem {
   \use std::Prop::*;
   \use std::Eq::*;
-  \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
-  ==> imp(exists<int>(eq(mul(mul(a, var(0)), Z(_2(num))), b)), eq(mod(add(add(Z(_3(num)), b), mul(a, a)), a), mod(Z(_3(num)), a)))
+  \settings { mode = defOps; }
+  ==> imp(eq(a, mul(add(c, d), add(d, c))), imp(eq(mul(sub(c, d), sub(c, d)), b), eq(add(a, b), mul(Z(_2(num)), add(mul(c, c), mul(d, d))))))
 }

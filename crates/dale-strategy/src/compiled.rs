@@ -22,13 +22,13 @@
 //! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]),
 //! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `binder_prefix`, `eliminable_quantifier`,
 //! `splittable_quantified` (see the `quant` module), the shapes of integer terms and KeY's
-//! arithmetic orders and comparisons (`is_polynomial`, `is_monomial`, `is_int_atom`,
+//! arithmetic orders and comparisons (`is_int`, `is_polynomial`, `is_monomial`, `is_int_atom`,
 //! `is_int_literal`, `is_neg_literal`, `is_zero_literal`, `is_one_literal`,
 //! `monomials_smaller_than`, `atoms_smaller_than`, `monomial_reducible`, `monomials_coprime`, `poly_lt`, `poly_leq`, `poly_eq`; see
 //! [`dale_logic::arith_shape`]), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
 //! `count_max_d_path`, `count_pos_d_path`,
-//! `pure_pos_d_path`, `allowed_cut_position`, and `sum` / `any` / `all` over `sub_terms(t)`,
+//! `pure_pos_d_path`, `allowed_cut_position`, `contains_op`, `find_rightish`, `subsumed_modulus`, and `sum` / `any` / `all` over `sub_terms(t)`,
 //! `left_spine(t, op)` (with a constant `op`), `super_terms(find)` and
 //! `cut_positions(not, and, or, imp)`.
 //!
@@ -52,9 +52,14 @@
 //! the [`matching`](crate::matching) module), each with the cost of the rule plus `cost`, both
 //! with `t` bound. A rule may have one such clause and no other free schema variable.
 //!
+//! Rulesets with `instantiate t = value;` compute the free schema variables instead, one instance
+//! per match. The value is a call of a term builder: `coeff_gcd`, `divide_poly_down`,
+//! `divide_poly_up`, `monomial_column_op`, `reduce_monomials` or `poly_div_coeff` (which also
+//! reads the equations of the antecedent).
+//!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers
-//! `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
+//! `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
 //! `branch_mult_count` and `relevant_formulas`.
 //!
 //! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`
@@ -64,7 +69,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dale_logic::{Bindings, Find, Replace, Rule, RuleId, SvId, TermIdx, TermOrder, TermPool};
+use dale_logic::{
+    Bindings, Find, Replace, Rule, RuleId, Sequent, SvId, TermIdx, TermOrder, TermPool,
+};
 use dale_syn::cost as catalogue;
 use dale_syn::ir::{
     self, BinOp, CallArg, CostItemKind, Def, DefId, DefKind, Expr, ExprKind, ItemKind, Res,
@@ -157,6 +164,9 @@ enum Builder {
     DividePoly(Rounding),
     /// `reduce_monomials(dividend, divisor)` (KeY's `ReduceMonomialsProjection`).
     ReduceMonomials,
+    /// `poly_div_coeff(num, denom, eq)`: the next quotient of a polynomial division, also modulo
+    /// the equations (of `eq`) in the antecedent ([`TermPool::poly_div_coeff`]).
+    PolyDivCoeff,
 }
 
 impl Builder {
@@ -167,15 +177,40 @@ impl Builder {
             "divide_poly_up" => Builder::DividePoly(Rounding::Up),
             "monomial_column_op" => Builder::DividePoly(Rounding::MinRemainder),
             "reduce_monomials" => Builder::ReduceMonomials,
+            "poly_div_coeff" => Builder::PolyDivCoeff,
             _ => return None,
         })
     }
 
-    fn build(self, pool: &mut TermPool, a: TermIdx, b: TermIdx) -> Option<TermIdx> {
-        match self {
-            Builder::CoeffGcd => pool.coeff_gcd(a, b),
-            Builder::DividePoly(r) => pool.divide_polynomial(a, b, r),
-            Builder::ReduceMonomials => pool.reduce_monomials(a, b),
+    /// `find`: the term `\find` matched.
+    fn build(
+        self,
+        pool: &mut TermPool,
+        seq: &Sequent,
+        find: Option<TermIdx>,
+        args: &[Val],
+    ) -> Option<TermIdx> {
+        match (self, args) {
+            (Builder::CoeffGcd, &[Val::Term(a), Val::Term(b)]) => pool.coeff_gcd(a, b),
+            (Builder::DividePoly(r), &[Val::Term(a), Val::Term(b)]) => {
+                pool.divide_polynomial(a, b, r)
+            }
+            (Builder::ReduceMonomials, &[Val::Term(a), Val::Term(b)]) => {
+                pool.reduce_monomials(a, b)
+            }
+            (Builder::PolyDivCoeff, &[Val::Term(num), Val::Term(denom), Val::Op(eq)]) => {
+                let eqs: Vec<(TermIdx, TermIdx)> = seq
+                    .antecedent()
+                    .iter()
+                    .filter(|&&f| pool[pool.op_of(f)].decl() == eq)
+                    .filter_map(|&f| match *pool.subs_of(f) {
+                        [l, r] => Some((l, r)),
+                        _ => None,
+                    })
+                    .collect();
+                pool.poly_div_coeff(num, denom, &eqs, find)
+            }
+            _ => None,
         }
     }
 }
@@ -483,15 +518,17 @@ impl CompiledCosts {
         let mut b = cx.bindings.clone();
         let mut terms = Vec::with_capacity(steps.len());
         for s in steps {
-            let args: SmallVec<[Val; 2]> = {
+            let (args, find): (SmallVec<[Val; 3]>, _) = {
                 let c = cost_ctx(cx, pool, &b);
                 let mut ev = Ev::new(&c, &self.order, &self.trigger_ops, slots);
-                s.args.iter().map(|a| ev.eval(a)).collect()
+                let args = s.args.iter().map(|a| ev.eval(a)).collect();
+                let find = match ev.eval(&CExpr::Call(B::Find, Box::new([]))) {
+                    Val::Term(t) => Some(t),
+                    _ => None,
+                };
+                (args, find)
             };
-            let [Val::Term(x), Val::Term(y)] = args[..] else {
-                return;
-            };
-            let Some(t) = s.builder.build(pool, x, y) else {
+            let Some(t) = s.builder.build(pool, cx.seq, find, &args) else {
                 return;
             };
             if b.set(pool, cx.rule, s.sv, t).is_err() {
@@ -1191,6 +1228,8 @@ impl<'t> Compiler<'t> {
                         | B::FindAtTop
                         | B::FindInAntec
                         | B::DirectlyBelow
+                        | B::FindRightish
+                        | B::SubsumedModulus
                         | B::NotBelowQuantifier
                         | B::BelowBinder
                         | B::CountMaxDPath
@@ -1251,6 +1290,10 @@ impl<'t> Compiler<'t> {
             },
             "directly_below_op_at_idx" if seq_find => lit(Val::Bool(false)),
             "directly_below_op_at_idx" => call(B::DirectlyBelow, args),
+            "find_rightish" if seq_find => lit(Val::Int(0)),
+            "find_rightish" => call(B::FindRightish, args),
+            "subsumed_modulus" if seq_find => lit(Val::Bool(false)),
+            "subsumed_modulus" => call(B::SubsumedModulus, args),
             "not_below_quantifier" if seq_find => lit(Val::Bool(true)),
             "not_below_quantifier" => call(B::NotBelowQuantifier, args),
             "below_binder" if seq_find => lit(Val::Bool(false)),
@@ -1268,11 +1311,13 @@ impl<'t> Compiler<'t> {
             "is_atom" => call(B::IsAtom, args),
             "is_literal" => call(B::IsLiteral, args),
             "has_op" => call(B::HasOp, args),
+            "contains_op" => call(B::ContainsOp, args),
             "term_smaller_than" => call(B::TermSmaller, args),
             "literals_smaller_than" => call(B::LiteralsSmaller, args),
             "clauses_smaller_than" => call(B::ClausesSmaller, args),
             "matrix" => call(B::Matrix, args),
             "binder_prefix" => call(B::BinderPrefix, args),
+            "is_int" => call(B::IntShape(IntShape::Int), args),
             "is_polynomial" => call(B::IntShape(IntShape::Polynomial), args),
             "is_monomial" => call(B::IntShape(IntShape::Monomial), args),
             "is_int_atom" => call(B::IntShape(IntShape::Atom), args),
@@ -1284,7 +1329,7 @@ impl<'t> Compiler<'t> {
             "atoms_smaller_than" => call(B::AtomsSmaller, args),
             "monomial_reducible" => call(B::MonomialReducible, args),
             "coeff_gcd" | "divide_poly_down" | "divide_poly_up" | "monomial_column_op"
-            | "reduce_monomials" => {
+            | "reduce_monomials" | "poly_div_coeff" => {
                 CExpr::Unsupported(format!("`{name}` outside of `instantiate t = ...`"))
             }
             "monomials_coprime" => call(B::MonomialsCoprime, args),
