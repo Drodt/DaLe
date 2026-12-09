@@ -194,6 +194,21 @@ impl TermOrder {
             .then_with(|| cmp_meta(oa.meta(), ob.meta()))
     }
 
+    /// Compares the top symbols of two terms by when they were introduced, as KeY's
+    /// `introductionTime` in its arithmetic orders: a definitional Skolem constant is newer than
+    /// every other symbol, and the newer one is smaller. `Equal` if neither is one, or both the
+    /// same.
+    pub fn def_skolem_cmp(&self, pool: &TermPool, a: TermIdx, b: TermIdx) -> Ordering {
+        let (oa, ob) = (&pool[pool[a].op()], &pool[pool[b].op()]);
+        let (ka, kb) = (self.ops[oa.decl().index()], self.ops[ob.decl().index()]);
+        match (ka.def_skolem, kb.def_skolem) {
+            (true, true) => cmp_meta(ob.meta(), oa.meta()),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => Ordering::Equal,
+        }
+    }
+
     fn sort_rank(&self, pool: &TermPool, s: SortIdx) -> SortRank {
         self.sorts
             .get(pool[s].decl().index())

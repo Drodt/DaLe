@@ -585,8 +585,8 @@ fn binders_are_absent_in_propositional_formulas() {
 fn unsupported_builtins_make_rules_manual_with_a_message() {
     for (sets, what) in [
         (
-            "probe { if atoms_smaller_than(find, find) { 1 } else { 0 } }",
-            "`atoms_smaller_than`",
+            "probe { if find_rightish { 1 } else { 0 } }",
+            "`find_rightish`",
         ),
         ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
@@ -1091,6 +1091,122 @@ fn clauses_smaller_than() {
             "S0[] and(or(q(c), q(d)), q(d)) = 1",
             "S1[] and(q(d), or(q(c), q(d))) = 0",
             "S2[] and(q(d), q(c)) = 1",
+        ]
+    );
+}
+
+/// A theory over `std::Int` with the `\costs` items `costs`, the ruleset `rulesets` and the rule
+/// `probeRule` (see [`probe_theory`]), and the integer constants `x`, `y`, `z`.
+fn int_probe(costs: &str, rulesets: &str, rule: &str, refs: &str, seq: &str) -> Theory {
+    load(
+        &format!(
+            "\\use std::FOL::*; \\use std::Eq::*; \\use std::Int::*;\n\\functions {{ x -> int; y -> int; z -> int; }}\n\\predicates {{ p(int); }}\n\\costs {{ {costs} }}\n\\rulesets {{ {rulesets} }}\n\\rules {{ probeRule {{ {rule} \\rulesets({refs}) }} }}"
+        ),
+        &format!("\\use std::FOL::*; \\use std::Eq::*; \\use std::Int::*; {seq}"),
+    )
+}
+
+/// The value of `expr` at every integer equation `eq(a, b)` of `seq` (with `a` and `b` bound).
+fn on_int_equations(expr: &str, seq: &str) -> Vec<String> {
+    let th = int_probe(
+        "",
+        &format!("probe(a: Term<int>, b: Term<int>) {{ {expr} }}"),
+        "\\schemaVar a: int; \\schemaVar b: int; \\find(eq(a, b)) \\replacewith(eq(a, b))",
+        "probe(a, b)",
+        seq,
+    );
+    assert!(CompiledCosts::new(&th).diags().is_empty());
+    costs_of(&th)
+}
+
+#[test]
+fn integer_shapes() {
+    // monomial 1, polynomial 10, atom 100, literal 1000, negative literal 10000, zero 100000,
+    // one 1000000
+    let got = on_int_equations(
+        "(if is_monomial(a) { 1 } else { 0 }) + (if is_polynomial(a) { 10 } else { 0 })
+         + (if is_int_atom(a) { 100 } else { 0 }) + (if is_int_literal(a) { 1000 } else { 0 })
+         + (if is_neg_literal(a) { 10000 } else { 0 })
+         + (if is_zero_literal(a) { 100000 } else { 0 })
+         + (if is_one_literal(a) { 1000000 } else { 0 })",
+        "==> eq(x, x), eq(mul(mul(x, y), Z(_3(num))), x), eq(mul(Z(_3(num)), x), x),
+             eq(mul(x, add(y, z)), x), eq(add(add(mul(x, y), z), Z(_2(num))), x),
+             eq(add(x, add(y, z)), x), eq(Z(negLit(_1(num))), x), eq(Z(_0(num)), x),
+             eq(Z(_1(num)), x), eq(Z(_1(_1(num))), x), eq(sub(x, y), x)",
+    );
+    assert_eq!(
+        got,
+        [
+            "S0[] eq(x, x) = 111",
+            // `sub` is an atom: the normalisation removes it first
+            "S10[] eq(sub(x, y), x) = 111",
+            "S1[] eq(mul(mul(x, y), Z(_3(num))), x) = 11",
+            "S2[] eq(mul(Z(_3(num)), x), x) = 0",
+            "S3[] eq(mul(x, add(y, z)), x) = 0",
+            "S4[] eq(add(add(mul(x, y), z), Z(_2(num))), x) = 10",
+            "S5[] eq(add(x, add(y, z)), x) = 0",
+            "S6[] eq(Z(negLit(_1(num))), x) = 11111",
+            "S7[] eq(Z(_0(num)), x) = 101111",
+            "S8[] eq(Z(_1(num)), x) = 1001111",
+            "S9[] eq(Z(_1(_1(num))), x) = 1111",
+        ]
+    );
+}
+
+#[test]
+fn monomial_and_atom_orders() {
+    // monomials_smaller_than(a, b) 1, (b, a) 10, atoms_smaller_than(a, b) 100, (b, a) 1000
+    let got = on_int_equations(
+        "(if monomials_smaller_than(a, b) { 1 } else { 0 })
+         + (if monomials_smaller_than(b, a) { 10 } else { 0 })
+         + (if atoms_smaller_than(a, b) { 100 } else { 0 })
+         + (if atoms_smaller_than(b, a) { 1000 } else { 0 })",
+        "==> eq(x, mul(x, y)), eq(Z(_3(num)), x), eq(add(Z(_3(num)), x), mul(y, Z(_2(num)))),
+             eq(x, x), eq(Z(_2(num)), Z(_3(num)))",
+    );
+    assert_eq!(
+        got,
+        [
+            // degree first; literal summands and coefficients are left out
+            "S0[] eq(x, mul(x, y)) = 1",
+            // no monomials on the left: smaller than any; a literal is the smallest atom
+            "S1[] eq(Z(_3(num)), x) = 101",
+            // `x` is smaller than `y` (by name); a sum is one atom, not smaller than a literal
+            "S2[] eq(add(Z(_3(num)), x), mul(y, Z(_2(num)))) = 1",
+            "S3[] eq(x, x) = 0",
+            // no monomials at all; the literals by the term order
+            "S4[] eq(Z(_2(num)), Z(_3(num))) = 100",
+        ]
+    );
+}
+
+#[test]
+fn polynomial_values_and_monomial_division() {
+    // poly_lt(a, b) 1, poly_leq(a, b) 10, poly_eq(a, b) 100, poly_eq(a, b, 1, 1, -1) 1000,
+    // poly_eq(a, b, 2, 1) 10000, monomial_reducible(a, b) 100000,
+    // monomials_coprime(a, b) 1000000
+    let got = on_int_equations(
+        "(if poly_lt(a, b) { 1 } else { 0 }) + (if poly_leq(a, b) { 10 } else { 0 })
+         + (if poly_eq(a, b) { 100 } else { 0 }) + (if poly_eq(a, b, 1, 1, -1) { 1000 } else { 0 })
+         + (if poly_eq(a, b, 2, 1) { 10000 } else { 0 })
+         + (if monomial_reducible(a, b) { 100000 } else { 0 })
+         + (if monomials_coprime(a, b) { 1000000 } else { 0 })",
+        "==> eq(add(x, Z(_1(num))), add(Z(_2(num)), x)), eq(add(x, y), add(y, x)),
+             eq(x, mul(x, Z(_2(num)))), eq(mul(x, y), x), eq(x, mul(x, y)), eq(mul(x, y), z),
+             eq(add(x, y), add(x, z))",
+    );
+    assert_eq!(
+        got,
+        [
+            // a sum is one part of a monomial
+            "S0[] eq(add(x, Z(_1(num))), add(Z(_2(num)), x)) = 1001011",
+            "S1[] eq(add(x, y), add(y, x)) = 1000110",
+            // 1 cannot be reduced by 2 (KeY's order on coefficients: 1 - 2 = -1 is not smaller)
+            "S2[] eq(x, mul(x, Z(_2(num)))) = 10000",
+            "S3[] eq(mul(x, y), x) = 100000",
+            "S4[] eq(x, mul(x, y)) = 0",
+            "S5[] eq(mul(x, y), z) = 1000000",
+            "S6[] eq(add(x, y), add(x, z)) = 1000000",
         ]
     );
 }

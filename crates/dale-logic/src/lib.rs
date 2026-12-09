@@ -25,6 +25,7 @@
 
 mod apply;
 mod arena;
+pub mod arith_shape;
 mod display;
 mod error;
 mod ids;

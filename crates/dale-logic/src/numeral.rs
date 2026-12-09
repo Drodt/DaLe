@@ -43,6 +43,9 @@ pub struct Numerals {
     /// The multiplication (`mul(int, int) -> int`), if declared: needed by the monomial
     /// operators.
     pub mul: Option<OpDeclId>,
+    /// The addition (`add(int, int) -> int`), if declared: needed by the polynomial features
+    /// ([`crate::arith_shape`]).
+    pub add: Option<OpDeclId>,
 }
 
 /// What an evaluated operator computes ([`crate::OpKind::Eval`]). The arithmetic
@@ -259,6 +262,23 @@ impl Monomial {
             parts: Self::difference(&self.parts, &by.parts),
             coeff: divide_min_rem(&self.coeff, &by.coeff),
         }
+    }
+
+    /// `self` can be made smaller (KeY's reduction order on the coefficient) by subtracting a
+    /// multiple of `by`: `by`'s parts are among `self`'s, and the coefficient can be reduced
+    /// (KeY's `by.reducible(self)`).
+    pub fn reducible_by(&self, by: &Monomial) -> bool {
+        use std::cmp::Ordering::Less;
+        let (a, c) = (&self.coeff, &by.coeff);
+        if compare_red(&(a + c), a) != Less && compare_red(&(a - c), a) != Less {
+            return false;
+        }
+        Self::difference(&by.parts, &self.parts).is_empty()
+    }
+
+    /// `self` and `m` have no part in common (KeY's `variablesAreCoprime`).
+    pub fn coprime(&self, m: &Monomial) -> bool {
+        Self::difference(&self.parts, &m.parts).len() == self.parts.len()
     }
 
     /// The least common reducible of `self` and `by`, divided by `by`

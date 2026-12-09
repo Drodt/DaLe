@@ -21,7 +21,11 @@
 //! `find_at_top_level`, `find_in_antec`, `branch_count`, `contains`, `eq`, `is_atom`,
 //! `is_literal`, `has_op`, `term_smaller_than` (in the theory's [`TermOrder`]),
 //! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `binder_prefix`, `eliminable_quantifier`,
-//! `splittable_quantified` (see the `quant` module), `scale`, `min`,
+//! `splittable_quantified` (see the `quant` module), the shapes of integer terms and KeY's
+//! arithmetic orders and comparisons (`is_polynomial`, `is_monomial`, `is_int_atom`,
+//! `is_int_literal`, `is_neg_literal`, `is_zero_literal`, `is_one_literal`,
+//! `monomials_smaller_than`, `atoms_smaller_than`, `monomial_reducible`, `monomials_coprime`, `poly_lt`, `poly_leq`, `poly_eq`; see
+//! [`dale_logic::arith_shape`]), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
 //! `count_max_d_path`, `count_pos_d_path`,
 //! `pure_pos_d_path`, `allowed_cut_position`, and `sum` / `any` / `all` over `sub_terms(t)`,
@@ -49,16 +53,13 @@
 //! with `t` bound. A rule may have one such clause and no other free schema variable.
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
-//! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers the other term
-//! orders (`atoms_smaller_than`, `monomials_smaller_than`),
-//! `is_polynomial`, `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
+//! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers
+//! `find_rightish`, `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
 //! `branch_mult_count` and `relevant_formulas`.
 //!
 //! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`
 //! and `relevant_formulas` need a definition first (and the first two a
 //! way to name rules or rulesets in a cost expression, which the resolver does not have).
-//! TODO: the monomial and atom orders (KeY: `MonomialsSmallerThanFeature`, ...), once
-//! a theory has rules that need them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -72,10 +73,11 @@ use dale_syn::ir::{
 use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
-use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, Val};
+use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, IntShape, Val};
 use crate::hash::{FxMap, FxSet};
 use crate::matching::{Binding, InstCache};
 use crate::triggers::{Trigger, TriggerOps};
+use dale_logic::arith_shape::PolyCmp;
 use smallvec::SmallVec;
 
 /// How the strategy treats a rule.
@@ -1049,6 +1051,23 @@ impl<'t> Compiler<'t> {
             "clauses_smaller_than" => call(B::ClausesSmaller, args),
             "matrix" => call(B::Matrix, args),
             "binder_prefix" => call(B::BinderPrefix, args),
+            "is_polynomial" => call(B::IntShape(IntShape::Polynomial), args),
+            "is_monomial" => call(B::IntShape(IntShape::Monomial), args),
+            "is_int_atom" => call(B::IntShape(IntShape::Atom), args),
+            "is_int_literal" => call(B::IntShape(IntShape::Literal), args),
+            "is_neg_literal" => call(B::IntShape(IntShape::NegLiteral), args),
+            "is_zero_literal" => call(B::IntShape(IntShape::Zero), args),
+            "is_one_literal" => call(B::IntShape(IntShape::One), args),
+            "monomials_smaller_than" => call(B::MonomialsSmaller, args),
+            "atoms_smaller_than" => call(B::AtomsSmaller, args),
+            "monomial_reducible" => call(B::MonomialReducible, args),
+            "monomials_coprime" => call(B::MonomialsCoprime, args),
+            "poly_lt" | "poly_leq" | "poly_eq" if !matches!(args.len(), 2 | 4 | 5) => {
+                CExpr::Unsupported(format!("`{name}` with {} arguments", args.len()))
+            }
+            "poly_lt" => call(B::Poly(PolyCmp::Lt), args),
+            "poly_leq" => call(B::Poly(PolyCmp::Leq), args),
+            "poly_eq" => call(B::Poly(PolyCmp::Eq), args),
             "eliminable_quantifier" => call(B::EliminableQuantifier, args),
             "splittable_quantified" => call(B::SplittableQuantified, args),
             "scale" | "min" | "max" | "abs" => {

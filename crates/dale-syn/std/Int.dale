@@ -109,14 +109,47 @@
     const INEQ_ANTISYMM: Cost = -20;
     const INEQ_PULLOUT_GCD_ANTEC: Cost = -10;
     const NONLIN_DIVIDE_INEQUATION: Cost = -1400;
+    const MUL_ORDER: Cost = -100;
+    const MUL_ASSOC: Cost = -80;
+    const ADD_ORDER: Cost = -60;
+    const ADD_ASSOC: Cost = -10;
+    const DISTRIBUTE: Cost = -35;
+    const EQ_BALANCE: Cost = -30;
+    const INEQ_CONTRAD: Cost = -60;
+    const INEQ_COMMUTE: Cost = -40;
 
     // The cost `c` of a ruleset of KeY's polynomial and inequation normalisation
-    // (`polySimp_*`, `inEqSimp_*`).
-    // TODO: `c`, once the rulesets that are `top` below are expressible. Until then the whole
-    // normalisation is off: its expanding half alone only makes integer goals harder (e.g.
-    // `==> leq(x, add(x, 1))` is moved to the antecedent by `inEqSimp_leqRight` and then stuck).
+    // (`polySimp_*`, `inEqSimp_*`): one place to switch the whole normalisation off.
     fn arith(c: Cost) -> Cost {
-      top
+      c
+    }
+
+    // KeY's `ArithTermFeatures` that are not builtins. `sub(t, 1)` is only read of a product.
+    fn non_neg_literal(t: Term<int>) -> Bool {
+      is_int_literal(t) && !is_neg_literal(t)
+    }
+    fn pos_literal(t: Term<int>) -> Bool {
+      non_neg_literal(t) && !is_zero_literal(t)
+    }
+    // A product of a monomial and a negative literal.
+    fn neg_monomial(t: Term<int>) -> Bool {
+      has_op(t, mul) && is_monomial(sub(t, 0)) && is_neg_literal(sub(t, 1))
+    }
+    // A monomial whose coefficient is not negative.
+    fn non_neg_monomial(t: Term<int>) -> Bool {
+      is_monomial(t) && !(has_op(t, mul) && is_neg_literal(sub(t, 1)))
+    }
+    fn at_least_two_literal(t: Term<int>) -> Bool {
+      pos_literal(t) && !is_one_literal(t)
+    }
+    // An equation whose left side is an atom times a literal of at least 2.
+    fn at_least_two_lc_equation(f: Term<Formula>) -> Bool {
+      has_op(f, eq) && has_op(sub(f, 0), mul) && is_int_atom(sub(sub(f, 0), 0))
+        && at_least_two_literal(sub(sub(f, 0), 1))
+    }
+    // A monomial without coefficient.
+    fn non_coeff_monomial(t: Term<int>) -> Bool {
+      is_monomial(t) && !(has_op(t, mul) && is_int_literal(sub(t, 1)))
     }
   }
 
@@ -128,10 +161,10 @@
   // `inEqSimp_propagation`, ...) and secondary rulesets whose cost guards the application by
   // the shape of the instantiation: whether a schema variable is a monomial, a polynomial or a
   // literal, the order of monomials (`MonomialsSmallerThanFeature`), the gcd of coefficients, or
-  // by instantiating schema variables the `\find` does not bind. The cost language has none of
-  // these yet, so those rulesets are `top` (marked TODO with the KeY feature). Without their
-  // guards, rules such as `polySimp_addComm0` would rewrite without end. The primary categories
-  // keep KeY's cost, but behind `arith`, which is `top` until the guarded ones exist.
+  // by instantiating schema variables the `\find` does not bind. The secondary rulesets take
+  // the instantiations they look at as parameters. The ones that need the gcd of coefficients,
+  // instantiate schema variables, or apply equations (`ReducibleMonomialsFeature`) are not
+  // expressible yet and `top` (marked TODO with the KeY feature).
   \rulesets {
     // KeY: infinite.
     simplify_int { top }
@@ -159,41 +192,97 @@
     polySimp_elimSubNeg { arith(POLY_EXPAND) }
     polySimp_elimOneLeft { arith(POLY_EXPAND) }
     polySimp_elimOneRight { arith(POLY_EXPAND) }
-    // TODO: `homoRight` a polynomial other than 0, and `homoLeft` a sum, a negative monomial,
-    // or not smaller than `homoRight` (`MonomialsSmallerThanFeature`).
-    polySimp_homo { top }
-    // TODO: `pullOutLeft` / `pullOutRight` literals (non-strict), then `PolynomialCost.EXPAND`.
-    polySimp_pullOutFactor { top }
-    // TODO: `commRight` a monomial; `commLeft` a sum, or an atom smaller than `commRight`
-    // (`AtomsSmallerThanFeature`); then `PolynomialCost.MUL_ORDER`.
-    polySimp_mulOrder { top }
-    // TODO: `mulAssocMono0`, `mulAssocMono1` monomials and `mulAssocAtom` an atom, then
-    // `PolynomialCost.MUL_ASSOC`.
-    polySimp_mulAssoc { top }
-    // TODO: `commLeft` a monomial, `commRight` a polynomial, monomial order, then
-    // `PolynomialCost.ADD_ORDER`.
-    polySimp_addOrder { top }
-    // TODO: `addAssocPoly0`, `addAssocPoly1` polynomials and `addAssocMono` a monomial, then
-    // `PolynomialCost.ADD_ASSOC`.
-    polySimp_addAssoc { top }
-    // TODO: `distSummand0`, `distSummand1` polynomials, `distCoeff` a monomial or polynomial,
-    // then `PolynomialCost.DISTRIBUTE`.
-    polySimp_dist { top }
-    // TODO: `sepResidue` a polynomial, `sepPosMono` / `sepNegMono` a non-negative / negative
-    // monomial, monomial order, then `LinearEquationCost.BALANCE`.
-    polySimp_balance { top }
-    // TODO: `invertRight` the literal 0 and `invertLeft` a negative monomial, then
-    // `LinearEquationCost.BALANCE`.
-    polySimp_normalise { top }
-    // TODO: the find not directly below `mul`, the `\assumes` matched, and the equation's left
-    // side a monomial that reduces the find (`ReducibleMonomialsFeature`; for a find in an
-    // equation with two or more linear combinations only in the antecedent), then
+    // The guards of KeY's `IntegerStrategy.setupPolySimp`, over the instantiations the rules
+    // pass. They orient the normalisation (by the monomial and atom orders), so that rules such
+    // as `polySimp_addComm0` do not rewrite without end.
+    polySimp_homo(homoLeft: Term<int>, homoRight: Term<int>) {
+      if is_polynomial(homoRight) && !is_zero_literal(homoRight) && (has_op(homoLeft, add) ||
+          neg_monomial(homoLeft) || !monomials_smaller_than(homoRight, homoLeft)) {
+        arith(POLY_EXPAND)
+      } else {
+        top
+      }
+    }
+    // With `int_literal` on `pullOutLeft` and `pullOutRight`, where the rule has them.
+    polySimp_pullOutFactor { arith(POLY_EXPAND) }
+    polySimp_mulOrder(commLeft: Term<int>, commRight: Term<int>) {
+      if is_monomial(commRight) && (has_op(commLeft, add) || (is_int_atom(commLeft) &&
+          atoms_smaller_than(commLeft, commRight))) {
+        arith(MUL_ORDER)
+      } else {
+        top
+      }
+    }
+    polySimp_mulAssoc(mono0: Term<int>, mono1: Term<int>, atom: Term<int>) {
+      if is_monomial(mono0) && is_monomial(mono1) && is_int_atom(atom) {
+        arith(MUL_ASSOC)
+      } else {
+        top
+      }
+    }
+    polySimp_addOrder(commLeft: Term<int>, commRight: Term<int>) {
+      if is_monomial(commLeft) && is_polynomial(commRight) && monomials_smaller_than(commRight,
+          commLeft) {
+        arith(ADD_ORDER)
+      } else {
+        top
+      }
+    }
+    polySimp_addAssoc(poly0: Term<int>, poly1: Term<int>, mono: Term<int>) {
+      if is_polynomial(poly0) && is_polynomial(poly1) && is_monomial(mono) {
+        arith(ADD_ASSOC)
+      } else {
+        top
+      }
+    }
+    polySimp_dist(coeff: Term<int>, summand0: Term<int>, summand1: Term<int>) {
+      if is_polynomial(summand0) && is_polynomial(summand1) && is_polynomial(coeff) {
+        arith(DISTRIBUTE + if is_monomial(coeff) { DISTRIBUTE + 20 } else { 0 })
+      } else {
+        top
+      }
+    }
+    // With `int_nonNegMonomial` or `int_negMonomial` on the monomial.
+    polySimp_balance(residue: Term<int>, mono: Term<int>) {
+      if is_polynomial(residue) && monomials_smaller_than(residue, mono) {
+        arith(EQ_BALANCE)
+      } else {
+        top
+      }
+    }
+    polySimp_normalise(invertLeft: Term<int>, invertRight: Term<int>) {
+      if is_zero_literal(invertRight) && neg_monomial(invertLeft) {
+        arith(EQ_BALANCE)
+      } else {
+        top
+      }
+    }
+    // The find not directly below `mul`, and reducible by the left side of the equation
+    // (`ReducibleMonomialsFeature`), which is a different term; an equation whose left side has
+    // a coefficient of at least 2 only on such equations in the antecedent. Then
     // `LinearEquationCost.APPLY_EQ_MONOMIAL_TIEBREAK`.
-    polySimp_applyEq { top }
-    // TODO: the `\assumes` matched, `cpLeft1` smaller than `cpLeft2`
-    // (`MonomialsSmallerThanFeature`), and their least common reducible not trivial
-    // (`TrivialMonomialLCRFeature`).
-    polySimp_critPair { top }
+    polySimp_applyEq {
+      let lhs = sub(assumes(0), 0);
+      if !directly_below_op_at_idx(mul, -1) && !eq(lhs, find)
+          && (!at_least_two_lc_equation(assumes(0))
+            || (find_in_antec && at_least_two_lc_equation(find_formula)))
+          && monomial_reducible(find, lhs) {
+        arith(1)
+      } else {
+        top
+      }
+    }
+    // `cpLeft1` smaller than `cpLeft2` (`MonomialsSmallerThanFeature`), and their least common
+    // reducible not trivial (`TrivialMonomialLCRFeature`: a common factor). Not twice with the
+    // same equations, as `inEqSimp_saturate`.
+    polySimp_critPair(cpLeft1: Term<int>, cpLeft2: Term<int>) {
+      guard no_duplicate_app;
+      if monomials_smaller_than(cpLeft1, cpLeft2) && !monomials_coprime(cpLeft1, cpLeft2) {
+        0
+      } else {
+        top
+      }
+    }
     // TODO: KeY instantiates `aePseudoTargetFactor` (the quotient of the monomials).
     polySimp_applyEqPseudo { top }
     // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv` (the gcd of the
@@ -218,45 +307,172 @@
     inEqSimp_antiSymm { arith(INEQ_ANTISYMM) }
     inEqSimp_strengthen { arith(INEQ_STRENGTHEN) }
     inEqSimp_pullOutGcd_antec { arith(INEQ_PULLOUT_GCD_ANTEC) }
-    // TODO: `commRight` a monomial, `commLeft` a polynomial, monomial order, then
-    // `LinearInequationCost.COMMUTE`.
-    inEqSimp_commute { top }
-    // TODO: as `polySimp_homo`.
-    inEqSimp_homo { top }
-    // TODO: as `polySimp_balance`.
-    inEqSimp_balance { top }
-    // TODO: as `polySimp_normalise`.
-    inEqSimp_normalise { top }
-    // TODO: `esLeft` a monomial without coefficient, `esCoeff1` / `esCoeff2` non-negative
-    // literals, `esRight1` / `esRight2` polynomials.
-    inEqSimp_exactShadow { top }
-    // TODO: `contradLeft` a monomial, the right sides polynomials and compared
-    // (`polyLt`), the `\assumes` matched and different from the find, then
-    // `LinearInequationCost.CONTRAD`.
-    inEqSimp_contradInEqs { top }
-    // TODO: as `inEqSimp_contradInEqs`.
-    inEqSimp_contradEqs { top }
-    // TODO: `subsumLeft` a monomial, the right sides polynomials and compared (`polyLeq`),
-    // the coefficients positive literals.
-    inEqSimp_subsumption { top }
+    // The guards of KeY's `IntegerStrategy.setupInEqSimp`. The comparisons of the right
+    // sides (KeY's `PolynomialValuesCmpFeature`), with the coefficients the rule has, are
+    // passed by the rules as `cmp`, and the coefficients checked with `int_posLiteral` /
+    // `int_nonNegLiteral`. KeY checks some of these only once the `\assumes` is matched, which
+    // a candidate here always is.
+    inEqSimp_commute(commLeft: Term<int>, commRight: Term<int>) {
+      if is_monomial(commRight) && is_polynomial(commLeft) && monomials_smaller_than(commLeft,
+          commRight) {
+        arith(INEQ_COMMUTE)
+      } else {
+        top
+      }
+    }
+    inEqSimp_homo(homoLeft: Term<int>, homoRight: Term<int>) {
+      if is_polynomial(homoRight) && !is_zero_literal(homoRight) && (has_op(homoLeft, add) ||
+          neg_monomial(homoLeft) || !monomials_smaller_than(homoRight, homoLeft)) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_balance(residue: Term<int>, mono: Term<int>) {
+      if is_polynomial(residue) && monomials_smaller_than(residue, mono) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_normalise(invertLeft: Term<int>, invertRight: Term<int>) {
+      if is_zero_literal(invertRight) && neg_monomial(invertLeft) {
+        0
+      } else {
+        top
+      }
+    }
+    // `cmp`: the new inequation would follow from the find (`polyLeq`), then it is not added.
+    inEqSimp_exactShadow(esLeft: Term<int>, esRight1: Term<int>, esRight2: Term<int>, cmp: Bool) {
+      if non_coeff_monomial(esLeft) && is_polynomial(esRight1) && is_polynomial(esRight2) && !cmp
+              {
+        0
+      } else {
+        top
+      }
+    }
+    // `cmp`: the bounds contradict each other (`polyLt`).
+    inEqSimp_contradInEqs(left: Term<int>, smaller: Term<int>, bigger: Term<int>, cmp: Bool) {
+      if is_monomial(left) && different_assumes_and_find && is_polynomial(smaller) &&
+          is_polynomial(bigger) && cmp {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_contradEqs(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_lt(smaller,
+          bigger) {
+        arith(INEQ_CONTRAD)
+      } else {
+        top
+      }
+    }
+    // `cmp`: one bound subsumes the other (`polyLeq`).
+    inEqSimp_subsumption(left: Term<int>, smaller: Term<int>, bigger: Term<int>, cmp: Bool) {
+      if is_monomial(left) && different_assumes_and_find && is_polynomial(smaller) &&
+          is_polynomial(bigger) && cmp {
+        0
+      } else {
+        top
+      }
+    }
+
+    // Coefficients and monomials the rules have only in some variants (KeY's non-strict
+    // `applyTF`).
+    int_literal(t: Term<int>) {
+      if is_int_literal(t) {
+        0
+      } else {
+        top
+      }
+    }
+    int_nonNegLiteral(t: Term<int>) {
+      if non_neg_literal(t) {
+        0
+      } else {
+        top
+      }
+    }
+    int_posLiteral(t: Term<int>) {
+      if pos_literal(t) {
+        0
+      } else {
+        top
+      }
+    }
+    int_nonNegMonomial(t: Term<int>) {
+      if non_neg_monomial(t) {
+        0
+      } else {
+        top
+      }
+    }
+    int_negMonomial(t: Term<int>) {
+      if neg_monomial(t) {
+        0
+      } else {
+        top
+      }
+    }
     // TODO: KeY instantiates `elimGcd`, `elimGcdLeftDiv` and `elimGcdRightDiv`.
     inEqSimp_pullOutGcd_leq { top }
     // TODO: as `inEqSimp_pullOutGcd_leq`.
     inEqSimp_pullOutGcd_geq { top }
 
-    // Normalisation of formulas (e.g. quantified ones).
-    // TODO: the left side a monomial, the right sides polynomials, compared with `polyLt`.
-    inEqSimp_and_contradInEqs { top }
-    // TODO: as above, compared with `polyLeq`.
-    inEqSimp_andOr_subsumption { top }
-    // TODO: as above, compared with `polyLt`.
-    inEqSimp_and_subsumptionEq { top }
-    // TODO: as above, compared with `polyLeq`.
-    inEqSimp_or_tautInEqs { top }
-    // TODO: as above, the right sides one apart (`polyEq`).
-    inEqSimp_or_weaken { top }
-    // TODO: as above, the right sides two apart (`polyEq`).
-    inEqSimp_or_antiSymm { top }
+    // Normalisation of formulas (e.g. quantified ones): the left side a monomial, the right
+    // sides polynomials, and compared.
+    inEqSimp_and_contradInEqs(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_lt(smaller,
+          bigger) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_andOr_subsumption(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_leq(smaller,
+          bigger) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_and_subsumptionEq(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_lt(smaller,
+          bigger) {
+        0
+      } else {
+        top
+      }
+    }
+    // `smaller <= 1 + bigger`.
+    inEqSimp_or_tautInEqs(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_leq(smaller,
+          bigger, 1, 1, 1) {
+        0
+      } else {
+        top
+      }
+    }
+    // `1 + smaller = bigger`.
+    inEqSimp_or_weaken(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_eq(smaller,
+          bigger, 1, 1, -1) {
+        0
+      } else {
+        top
+      }
+    }
+    // `2 + smaller = bigger`.
+    inEqSimp_or_antiSymm(left: Term<int>, smaller: Term<int>, bigger: Term<int>) {
+      if is_monomial(left) && is_polynomial(smaller) && is_polynomial(bigger) && poly_eq(smaller,
+          bigger, 1, 1, -2) {
+        0
+      } else {
+        top
+      }
+    }
 
     // ---- non-linear arithmetic ----
     inEqSimp_special_nonLin {
@@ -1240,7 +1456,7 @@
       \assumes(eq(cpLeft1, cpRight1) ==>)
       \find(eq(cpLeft2, cpRight2) ==>)
       \add(eq(add(mul(mono_div_lcr(cpLeft2, cpLeft1), add(mul(Z(negLit(_1(num))), cpRight1), cpLeft1)), mul(mono_div_lcr(cpLeft1, cpLeft2), add(cpRight2, mul(Z(negLit(_1(num))), cpLeft2)))), Z(_0(num))) ==>)
-      \rulesets(polySimp_saturate, polySimp_critPair, notHumanReadable)
+      \rulesets(polySimp_saturate, polySimp_critPair(cpLeft1, cpLeft2), notHumanReadable)
     }
 
     polySimp_addLiterals {
@@ -1305,7 +1521,7 @@
       \schemaVar homoRight: int;
       \find(eq(homoLeft, homoRight))
       \replacewith(eq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
-      \rulesets(polySimp_expand, polySimp_homo, notHumanReadable)
+      \rulesets(polySimp_expand, polySimp_homo(homoLeft, homoRight), notHumanReadable)
     }
 
     polySimp_rightDist {
@@ -1314,7 +1530,7 @@
       \schemaVar distSummand1: int;
       \find(mul(distCoeff, add(distSummand0, distSummand1)))
       \replacewith(add(mul(distCoeff, distSummand0), mul(distSummand1, distCoeff)))
-      \rulesets(polySimp_expand, polySimp_dist)
+      \rulesets(polySimp_expand, polySimp_dist(distCoeff, distSummand0, distSummand1))
     }
 
     polySimp_addAssoc {
@@ -1323,7 +1539,7 @@
       \schemaVar addAssocMono: int;
       \find(add(addAssocPoly0, add(addAssocPoly1, addAssocMono)))
       \replacewith(add(add(addAssocPoly0, addAssocPoly1), addAssocMono))
-      \rulesets(polySimp_expand, polySimp_addAssoc)
+      \rulesets(polySimp_expand, polySimp_addAssoc(addAssocPoly0, addAssocPoly1, addAssocMono))
     }
 
     polySimp_mulAssoc {
@@ -1332,7 +1548,7 @@
       \schemaVar mulAssocAtom: int;
       \find(mul(mulAssocMono0, mul(mulAssocMono1, mulAssocAtom)))
       \replacewith(mul(mul(mulAssocMono0, mulAssocMono1), mulAssocAtom))
-      \rulesets(polySimp_expand, polySimp_mulAssoc)
+      \rulesets(polySimp_expand, polySimp_mulAssoc(mulAssocMono0, mulAssocMono1, mulAssocAtom))
     }
 
     polySimp_addComm0 {
@@ -1340,7 +1556,7 @@
       \schemaVar commRight: int;
       \find(add(commLeft, commRight))
       \replacewith(add(commRight, commLeft))
-      \rulesets(polySimp_expand, polySimp_addOrder)
+      \rulesets(polySimp_expand, polySimp_addOrder(commLeft, commRight))
     }
 
     polySimp_addComm1 {
@@ -1349,7 +1565,7 @@
       \schemaVar commRight: int;
       \find(add(add(i0, commLeft), commRight))
       \replacewith(add(add(i0, commRight), commLeft))
-      \rulesets(polySimp_expand, polySimp_addOrder)
+      \rulesets(polySimp_expand, polySimp_addOrder(commLeft, commRight))
     }
 
     polySimp_mulComm0 {
@@ -1357,7 +1573,7 @@
       \schemaVar commRight: int;
       \find(mul(commLeft, commRight))
       \replacewith(mul(commRight, commLeft))
-      \rulesets(polySimp_expand, polySimp_mulOrder)
+      \rulesets(polySimp_expand, polySimp_mulOrder(commLeft, commRight))
     }
 
     polySimp_mulComm1 {
@@ -1366,7 +1582,7 @@
       \schemaVar commRight: int;
       \find(mul(mul(i0, commLeft), commRight))
       \replacewith(mul(mul(i0, commRight), commLeft))
-      \rulesets(polySimp_expand, polySimp_mulOrder)
+      \rulesets(polySimp_expand, polySimp_mulOrder(commLeft, commRight))
     }
 
     polySimp_pullOutFactor0 {
@@ -1375,7 +1591,7 @@
       \schemaVar pullOutRight: int;
       \find(add(mul(pullOutCommon, pullOutLeft), mul(pullOutCommon, pullOutRight)))
       \replacewith(mul(pullOutCommon, add(pullOutLeft, pullOutRight)))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutLeft), int_literal(pullOutRight))
     }
 
     polySimp_pullOutFactor1 {
@@ -1383,7 +1599,7 @@
       \schemaVar pullOutRight: int;
       \find(add(pullOutCommon, mul(pullOutCommon, pullOutRight)))
       \replacewith(mul(pullOutCommon, add(Z(_1(num)), pullOutRight)))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutRight))
     }
 
     polySimp_pullOutFactor2 {
@@ -1391,7 +1607,7 @@
       \schemaVar pullOutLeft: int;
       \find(add(mul(pullOutCommon, pullOutLeft), pullOutCommon))
       \replacewith(mul(pullOutCommon, add(pullOutLeft, Z(_1(num)))))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutLeft))
     }
 
     polySimp_pullOutFactor3 {
@@ -1408,7 +1624,7 @@
       \schemaVar pullOutRight: int;
       \find(add(add(i0, mul(pullOutCommon, pullOutLeft)), mul(pullOutCommon, pullOutRight)))
       \replacewith(add(i0, mul(pullOutCommon, add(pullOutLeft, pullOutRight))))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutLeft), int_literal(pullOutRight))
     }
 
     polySimp_pullOutFactor1b {
@@ -1417,7 +1633,7 @@
       \schemaVar pullOutRight: int;
       \find(add(add(i0, pullOutCommon), mul(pullOutCommon, pullOutRight)))
       \replacewith(add(i0, mul(pullOutCommon, add(Z(_1(num)), pullOutRight))))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutRight))
     }
 
     polySimp_pullOutFactor2b {
@@ -1426,7 +1642,7 @@
       \schemaVar pullOutLeft: int;
       \find(add(add(i0, mul(pullOutCommon, pullOutLeft)), pullOutCommon))
       \replacewith(add(i0, mul(pullOutCommon, add(pullOutLeft, Z(_1(num))))))
-      \rulesets(polySimp_expand, polySimp_pullOutFactor)
+      \rulesets(polySimp_expand, polySimp_pullOutFactor, int_literal(pullOutLeft))
     }
 
     polySimp_pullOutFactor3b {
@@ -1442,7 +1658,7 @@
       \schemaVar invertRight: int;
       \find(eq(invertLeft, invertRight))
       \replacewith(eq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
-      \rulesets(polySimp_directEquations, polySimp_normalise)
+      \rulesets(polySimp_directEquations, polySimp_normalise(invertLeft, invertRight))
     }
 
     polySimp_sepPosMonomial {
@@ -1450,7 +1666,7 @@
       \schemaVar sepPosMono: int;
       \find(eq(add(sepResidue, sepPosMono), Z(_0(num))))
       \replacewith(eq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
-      \rulesets(polySimp_directEquations, polySimp_balance, notHumanReadable)
+      \rulesets(polySimp_directEquations, polySimp_balance(sepResidue, sepPosMono), int_nonNegMonomial(sepPosMono), notHumanReadable)
     }
 
     polySimp_sepNegMonomial {
@@ -1458,7 +1674,7 @@
       \schemaVar sepNegMono: int;
       \find(eq(add(sepResidue, sepNegMono), Z(_0(num))))
       \replacewith(eq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
-      \rulesets(polySimp_directEquations, polySimp_balance)
+      \rulesets(polySimp_directEquations, polySimp_balance(sepResidue, sepNegMono), int_negMonomial(sepNegMono))
     }
 
     apply_eq_pseudo_eq {
@@ -1557,7 +1773,7 @@
       \schemaVar commRight: int;
       \find(leq(commLeft, commRight))
       \replacewith(geq(commRight, commLeft))
-      \rulesets(inEqSimp_expand, inEqSimp_commute)
+      \rulesets(inEqSimp_expand, inEqSimp_commute(commLeft, commRight))
     }
 
     inEqSimp_commuteGeq {
@@ -1565,7 +1781,7 @@
       \schemaVar commRight: int;
       \find(geq(commLeft, commRight))
       \replacewith(leq(commRight, commLeft))
-      \rulesets(inEqSimp_expand, inEqSimp_commute)
+      \rulesets(inEqSimp_expand, inEqSimp_commute(commLeft, commRight))
     }
 
     inEqSimp_homoInEq0 {
@@ -1573,7 +1789,7 @@
       \schemaVar homoRight: int;
       \find(leq(homoLeft, homoRight))
       \replacewith(geq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
-      \rulesets(inEqSimp_expand, inEqSimp_homo, notHumanReadable)
+      \rulesets(inEqSimp_expand, inEqSimp_homo(homoLeft, homoRight), notHumanReadable)
     }
 
     inEqSimp_homoInEq1 {
@@ -1581,7 +1797,7 @@
       \schemaVar homoRight: int;
       \find(geq(homoLeft, homoRight))
       \replacewith(leq(add(homoRight, mul(homoLeft, Z(negLit(_1(num))))), Z(_0(num))))
-      \rulesets(inEqSimp_expand, inEqSimp_homo, notHumanReadable)
+      \rulesets(inEqSimp_expand, inEqSimp_homo(homoLeft, homoRight), notHumanReadable)
     }
 
     inEqSimp_invertInEq0 {
@@ -1589,7 +1805,7 @@
       \schemaVar invertRight: int;
       \find(leq(invertLeft, invertRight))
       \replacewith(geq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise(invertLeft, invertRight), notHumanReadable)
     }
 
     inEqSimp_invertInEq1 {
@@ -1597,7 +1813,7 @@
       \schemaVar invertRight: int;
       \find(geq(invertLeft, invertRight))
       \replacewith(leq(mul(invertLeft, Z(negLit(_1(num)))), mul(invertRight, Z(negLit(_1(num))))))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_normalise(invertLeft, invertRight), notHumanReadable)
     }
 
     inEqSimp_sepPosMonomial0 {
@@ -1605,7 +1821,7 @@
       \schemaVar sepPosMono: int;
       \find(leq(add(sepResidue, sepPosMono), Z(_0(num))))
       \replacewith(leq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance(sepResidue, sepPosMono), int_nonNegMonomial(sepPosMono), notHumanReadable)
     }
 
     inEqSimp_sepNegMonomial0 {
@@ -1613,7 +1829,7 @@
       \schemaVar sepNegMono: int;
       \find(leq(add(sepResidue, sepNegMono), Z(_0(num))))
       \replacewith(geq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance(sepResidue, sepNegMono), int_negMonomial(sepNegMono), notHumanReadable)
     }
 
     inEqSimp_sepPosMonomial1 {
@@ -1621,7 +1837,7 @@
       \schemaVar sepPosMono: int;
       \find(geq(add(sepResidue, sepPosMono), Z(_0(num))))
       \replacewith(geq(sepPosMono, mul(sepResidue, Z(negLit(_1(num))))))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance(sepResidue, sepPosMono), int_nonNegMonomial(sepPosMono), notHumanReadable)
     }
 
     inEqSimp_sepNegMonomial1 {
@@ -1629,7 +1845,7 @@
       \schemaVar sepNegMono: int;
       \find(geq(add(sepResidue, sepNegMono), Z(_0(num))))
       \replacewith(leq(mul(sepNegMono, Z(negLit(_1(num)))), sepResidue))
-      \rulesets(inEqSimp_directInEquations, inEqSimp_balance, notHumanReadable)
+      \rulesets(inEqSimp_directInEquations, inEqSimp_balance(sepResidue, sepNegMono), int_negMonomial(sepNegMono), notHumanReadable)
     }
 
     inEqSimp_antiSymm {
@@ -1650,7 +1866,7 @@
       \assumes(leq(mul(esLeft, esCoeff1), esRight1) ==>)
       \find(geq(mul(esLeft, esCoeff2), esRight2) ==>)
       \add(imp(and(gt(esCoeff1, Z(_0(num))), gt(esCoeff2, Z(_0(num)))), geq(add(mul(Z(negLit(_1(num))), mul(esCoeff1, esRight2)), mul(esCoeff2, esRight1)), Z(_0(num)))) ==>)
-      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow(esLeft, esRight1, esRight2, poly_leq(esRight2, esRight1, esCoeff1, esCoeff2)), int_nonNegLiteral(esCoeff1), int_nonNegLiteral(esCoeff2), notHumanReadable)
     }
 
     inEqSimp_exactShadow1 {
@@ -1661,7 +1877,7 @@
       \assumes(leq(esLeft, esRight1) ==>)
       \find(geq(mul(esLeft, esCoeff2), esRight2) ==>)
       \add(imp(gt(esCoeff2, Z(_0(num))), geq(add(mul(Z(negLit(_1(num))), esRight2), mul(esCoeff2, esRight1)), Z(_0(num)))) ==>)
-      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow(esLeft, esRight1, esRight2, poly_leq(esRight2, esRight1, 1, esCoeff2)), int_nonNegLiteral(esCoeff2), notHumanReadable)
     }
 
     inEqSimp_exactShadow2 {
@@ -1672,7 +1888,7 @@
       \assumes(leq(mul(esLeft, esCoeff1), esRight1) ==>)
       \find(geq(esLeft, esRight2) ==>)
       \add(imp(gt(esCoeff1, Z(_0(num))), geq(add(mul(Z(negLit(_1(num))), mul(esCoeff1, esRight2)), esRight1), Z(_0(num)))) ==>)
-      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow(esLeft, esRight1, esRight2, poly_leq(esRight2, esRight1, esCoeff1, 1)), int_nonNegLiteral(esCoeff1), notHumanReadable)
     }
 
     inEqSimp_exactShadow3 {
@@ -1682,7 +1898,7 @@
       \assumes(leq(esLeft, esRight1) ==>)
       \find(geq(esLeft, esRight2) ==>)
       \add(geq(add(mul(Z(negLit(_1(num))), esRight2), esRight1), Z(_0(num))) ==>)
-      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow, notHumanReadable)
+      \rulesets(inEqSimp_saturate, inEqSimp_exactShadow(esLeft, esRight1, esRight2, poly_leq(esRight2, esRight1)), notHumanReadable)
     }
 
     inEqSimp_subsumption0 {
@@ -1692,7 +1908,7 @@
       \assumes(leq(subsumLeft, subsumRightSmaller) ==>)
       \find(leq(subsumLeft, subsumRightBigger))
       \replacewith(or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger)), notHumanReadable)
     }
 
     inEqSimp_subsumption1 {
@@ -1702,7 +1918,7 @@
       \assumes(geq(subsumLeft, subsumRightBigger) ==>)
       \find(geq(subsumLeft, subsumRightSmaller))
       \replacewith(or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger)), notHumanReadable)
     }
 
     inEqSimp_subsumption2 {
@@ -1714,7 +1930,7 @@
       \assumes(leq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller) ==>)
       \find(leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger))
       \replacewith(or(and(and(gt(subsumCoeffSmaller, Z(_0(num))), gt(subsumCoeffBigger, Z(_0(num)))), leq(mul(subsumCoeffBigger, subsumRightSmaller), mul(subsumCoeffSmaller, subsumRightBigger))), leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger, subsumCoeffBigger, subsumCoeffSmaller)), int_posLiteral(subsumCoeffSmaller), int_posLiteral(subsumCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_subsumption4 {
@@ -1725,7 +1941,7 @@
       \assumes(leq(subsumLeft, subsumRightSmaller) ==>)
       \find(leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger))
       \replacewith(or(and(gt(subsumCoeffBigger, Z(_0(num))), leq(mul(subsumCoeffBigger, subsumRightSmaller), subsumRightBigger)), leq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger, subsumCoeffBigger, 1)), int_posLiteral(subsumCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_subsumption5 {
@@ -1737,7 +1953,7 @@
       \assumes(geq(mul(subsumLeft, subsumCoeffBigger), subsumRightBigger) ==>)
       \find(geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller))
       \replacewith(or(and(and(gt(subsumCoeffSmaller, Z(_0(num))), gt(subsumCoeffBigger, Z(_0(num)))), leq(mul(subsumCoeffBigger, subsumRightSmaller), mul(subsumCoeffSmaller, subsumRightBigger))), geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger, subsumCoeffBigger, subsumCoeffSmaller)), int_posLiteral(subsumCoeffSmaller), int_posLiteral(subsumCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_subsumption6 {
@@ -1748,7 +1964,7 @@
       \assumes(geq(subsumLeft, subsumRightBigger) ==>)
       \find(geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller))
       \replacewith(or(and(gt(subsumCoeffSmaller, Z(_0(num))), leq(subsumRightSmaller, mul(subsumCoeffSmaller, subsumRightBigger))), geq(mul(subsumLeft, subsumCoeffSmaller), subsumRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger, poly_leq(subsumRightSmaller, subsumRightBigger, 1, subsumCoeffSmaller)), int_posLiteral(subsumCoeffSmaller), notHumanReadable)
     }
 
     inEqSimp_contradInEq0 {
@@ -1758,7 +1974,7 @@
       \assumes(leq(contradLeft, contradRightSmaller) ==>)
       \find(geq(contradLeft, contradRightBigger))
       \replacewith(and(geq(contradRightSmaller, contradRightBigger), geq(contradLeft, contradRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger)), notHumanReadable)
     }
 
     inEqSimp_contradInEq1 {
@@ -1768,7 +1984,7 @@
       \assumes(geq(contradLeft, contradRightBigger) ==>)
       \find(leq(contradLeft, contradRightSmaller))
       \replacewith(and(geq(contradRightSmaller, contradRightBigger), leq(contradLeft, contradRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger)), notHumanReadable)
     }
 
     inEqSimp_contradInEq2 {
@@ -1780,7 +1996,7 @@
       \assumes(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller) ==>)
       \find(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger))
       \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), mul(contradCoeffSmaller, contradRightBigger)))), geq(mul(contradLeft, contradCoeffBigger), contradRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger, contradCoeffBigger, contradCoeffSmaller)), int_posLiteral(contradCoeffSmaller), int_posLiteral(contradCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_contradInEq3 {
@@ -1791,7 +2007,7 @@
       \assumes(leq(contradLeft, contradRightSmaller) ==>)
       \find(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger))
       \replacewith(and(imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), contradRightBigger)), geq(mul(contradLeft, contradCoeffBigger), contradRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger, contradCoeffBigger, 1)), int_posLiteral(contradCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_contradInEq4 {
@@ -1803,7 +2019,7 @@
       \assumes(geq(mul(contradLeft, contradCoeffBigger), contradRightBigger) ==>)
       \find(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller))
       \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), imp(gt(contradCoeffBigger, Z(_0(num))), geq(mul(contradCoeffBigger, contradRightSmaller), mul(contradCoeffSmaller, contradRightBigger)))), leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger, contradCoeffBigger, contradCoeffSmaller)), int_posLiteral(contradCoeffSmaller), int_posLiteral(contradCoeffBigger), notHumanReadable)
     }
 
     inEqSimp_contradInEq5 {
@@ -1814,7 +2030,7 @@
       \assumes(geq(contradLeft, contradRightBigger) ==>)
       \find(leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller))
       \replacewith(and(imp(gt(contradCoeffSmaller, Z(_0(num))), geq(contradRightSmaller, mul(contradCoeffSmaller, contradRightBigger))), leq(mul(contradLeft, contradCoeffSmaller), contradRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger, poly_lt(contradRightSmaller, contradRightBigger, 1, contradCoeffSmaller)), int_posLiteral(contradCoeffSmaller), notHumanReadable)
     }
 
     inEqSimp_strengthen0 {
@@ -1842,7 +2058,7 @@
       \assumes(leq(contradLeft, contradRightSmaller) ==>)
       \find(eq(contradLeft, contradRightBigger))
       \replacewith(and(geq(add(contradRightSmaller, mul(Z(negLit(_1(num))), contradRightBigger)), Z(_0(num))), eq(contradLeft, contradRightBigger)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs(contradLeft, contradRightSmaller, contradRightBigger), notHumanReadable)
     }
 
     inEqSimp_contradEq7 {
@@ -1852,7 +2068,7 @@
       \assumes(geq(contradLeft, contradRightBigger) ==>)
       \find(eq(contradLeft, contradRightSmaller))
       \replacewith(and(leq(add(contradRightBigger, mul(Z(negLit(_1(num))), contradRightSmaller)), Z(_0(num))), eq(contradLeft, contradRightSmaller)))
-      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs, notHumanReadable)
+      \rulesets(inEqSimp_propagation, inEqSimp_contradEqs(contradLeft, contradRightSmaller, contradRightBigger), notHumanReadable)
     }
 
     irrflConcrete1 {
@@ -1912,7 +2128,7 @@
       \schemaVar contradRightBigger: int;
       \find(and(leq(contradLeft, contradRightSmaller), geq(contradLeft, contradRightBigger)))
       \replacewith(and(and(leq(contradLeft, contradRightSmaller), geq(contradLeft, contradRightBigger)), geq(contradRightSmaller, contradRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_contradInEq1 {
@@ -1922,7 +2138,7 @@
       \schemaVar contradRightBigger: int;
       \find(and(and(b, leq(contradLeft, contradRightSmaller)), geq(contradLeft, contradRightBigger)))
       \replacewith(and(and(and(b, leq(contradLeft, contradRightSmaller)), geq(contradLeft, contradRightBigger)), geq(contradRightSmaller, contradRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_contradInEqs(contradLeft, contradRightSmaller, contradRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_strengthen0 {
@@ -1965,7 +2181,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(leq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
       \replacewith(and(leq(subsumLeft, subsumRightSmaller), or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption1 {
@@ -1975,7 +2191,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(and(b, leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
       \replacewith(and(and(b, leq(subsumLeft, subsumRightSmaller)), or(leq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption2 {
@@ -1984,7 +2200,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(geq(subsumLeft, subsumRightSmaller), geq(subsumLeft, subsumRightBigger)))
       \replacewith(and(or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption3 {
@@ -1994,7 +2210,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(and(b, geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
       \replacewith(and(and(b, or(leq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightSmaller))), geq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption4 {
@@ -2003,7 +2219,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(leq(subsumLeft, subsumRightSmaller), not(eq(subsumLeft, subsumRightBigger))))
       \replacewith(and(leq(subsumLeft, subsumRightSmaller), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightBigger)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption5 {
@@ -2013,7 +2229,7 @@
       \schemaVar subsumRightBigger: int;
       \find(and(and(b, leq(subsumLeft, subsumRightSmaller)), not(eq(subsumLeft, subsumRightBigger))))
       \replacewith(and(and(b, leq(subsumLeft, subsumRightSmaller)), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightBigger)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption6 {
@@ -2022,7 +2238,7 @@
       \schemaVar subsumRightSmaller: int;
       \find(and(geq(subsumLeft, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller))))
       \replacewith(and(geq(subsumLeft, subsumRightBigger), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_and_subsumption7 {
@@ -2032,7 +2248,7 @@
       \schemaVar subsumRightSmaller: int;
       \find(and(and(b, geq(subsumLeft, subsumRightBigger)), not(eq(subsumLeft, subsumRightSmaller))))
       \replacewith(and(and(b, geq(subsumLeft, subsumRightBigger)), or(lt(subsumRightSmaller, subsumRightBigger), not(eq(subsumLeft, subsumRightSmaller)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_and_subsumptionEq(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_antiSymm0 {
@@ -2041,7 +2257,7 @@
       \schemaVar antiSymmRightBigger: int;
       \find(or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger)))
       \replacewith(ifThenElse(eq(add(Z(_2(num)), antiSymmRightSmaller), antiSymmRightBigger), not(eq(antiSymmLeft, add(Z(_1(num)), antiSymmRightSmaller))), or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm(antiSymmLeft, antiSymmRightSmaller, antiSymmRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_antiSymm1 {
@@ -2051,7 +2267,7 @@
       \schemaVar antiSymmRightBigger: int;
       \find(or(or(b, leq(antiSymmLeft, antiSymmRightSmaller)), geq(antiSymmLeft, antiSymmRightBigger)))
       \replacewith(or(b, ifThenElse(eq(add(Z(_2(num)), antiSymmRightSmaller), antiSymmRightBigger), not(eq(antiSymmLeft, add(Z(_1(num)), antiSymmRightSmaller))), or(leq(antiSymmLeft, antiSymmRightSmaller), geq(antiSymmLeft, antiSymmRightBigger)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_antiSymm(antiSymmLeft, antiSymmRightSmaller, antiSymmRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_tautInEq0 {
@@ -2060,7 +2276,7 @@
       \schemaVar tautRightSmaller: int;
       \find(or(leq(tautLeft, tautRightBigger), geq(tautLeft, tautRightSmaller)))
       \replacewith(or(or(leq(tautLeft, tautRightBigger), geq(tautLeft, tautRightSmaller)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs(tautLeft, tautRightSmaller, tautRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_tautInEq1 {
@@ -2070,7 +2286,7 @@
       \schemaVar tautRightSmaller: int;
       \find(or(or(b, leq(tautLeft, tautRightBigger)), geq(tautLeft, tautRightSmaller)))
       \replacewith(or(or(or(b, leq(tautLeft, tautRightBigger)), geq(tautLeft, tautRightSmaller)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs(tautLeft, tautRightSmaller, tautRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_tautInEq2 {
@@ -2079,7 +2295,7 @@
       \schemaVar tautRightBigger: int;
       \find(or(geq(tautLeft, tautRightSmaller), leq(tautLeft, tautRightBigger)))
       \replacewith(or(or(geq(tautLeft, tautRightSmaller), leq(tautLeft, tautRightBigger)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs(tautLeft, tautRightSmaller, tautRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_tautInEq3 {
@@ -2089,7 +2305,7 @@
       \schemaVar tautRightBigger: int;
       \find(or(or(b, geq(tautLeft, tautRightSmaller)), leq(tautLeft, tautRightBigger)))
       \replacewith(or(or(or(b, geq(tautLeft, tautRightSmaller)), leq(tautLeft, tautRightBigger)), geq(tautRightBigger, add(Z(negLit(_1(num))), tautRightSmaller))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_tautInEqs(tautLeft, tautRightSmaller, tautRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_weaken0 {
@@ -2098,7 +2314,7 @@
       \schemaVar weakenRightBigger: int;
       \find(or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger)))
       \replacewith(ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), leq(weakenLeft, weakenRightBigger), or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken(weakenLeft, weakenRightSmaller, weakenRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_weaken1 {
@@ -2107,7 +2323,7 @@
       \schemaVar weakenRightBigger: int;
       \find(or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger)))
       \replacewith(ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), geq(weakenLeft, weakenRightSmaller), or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken(weakenLeft, weakenRightSmaller, weakenRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_weaken2 {
@@ -2117,7 +2333,7 @@
       \schemaVar weakenRightBigger: int;
       \find(or(or(b, leq(weakenLeft, weakenRightSmaller)), eq(weakenLeft, weakenRightBigger)))
       \replacewith(or(b, ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), leq(weakenLeft, weakenRightBigger), or(leq(weakenLeft, weakenRightSmaller), eq(weakenLeft, weakenRightBigger)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken(weakenLeft, weakenRightSmaller, weakenRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_weaken3 {
@@ -2127,7 +2343,7 @@
       \schemaVar weakenRightBigger: int;
       \find(or(or(b, eq(weakenLeft, weakenRightSmaller)), geq(weakenLeft, weakenRightBigger)))
       \replacewith(or(b, ifThenElse(eq(weakenRightBigger, add(Z(_1(num)), weakenRightSmaller)), geq(weakenLeft, weakenRightSmaller), or(eq(weakenLeft, weakenRightSmaller), geq(weakenLeft, weakenRightBigger)))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_or_weaken(weakenLeft, weakenRightSmaller, weakenRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption0 {
@@ -2136,7 +2352,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(leq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
       \replacewith(or(and(geq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption1 {
@@ -2146,7 +2362,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(or(b, leq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
       \replacewith(or(or(b, and(geq(subsumRightSmaller, subsumRightBigger), leq(subsumLeft, subsumRightSmaller))), leq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption2 {
@@ -2155,7 +2371,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(geq(subsumLeft, subsumRightSmaller), geq(subsumLeft, subsumRightBigger)))
       \replacewith(or(geq(subsumLeft, subsumRightSmaller), and(geq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption3 {
@@ -2165,7 +2381,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(or(b, geq(subsumLeft, subsumRightSmaller)), geq(subsumLeft, subsumRightBigger)))
       \replacewith(or(or(b, geq(subsumLeft, subsumRightSmaller)), and(geq(subsumRightSmaller, subsumRightBigger), geq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption4 {
@@ -2174,7 +2390,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(eq(subsumLeft, subsumRightSmaller), leq(subsumLeft, subsumRightBigger)))
       \replacewith(or(and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption5 {
@@ -2184,7 +2400,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(or(b, eq(subsumLeft, subsumRightSmaller)), leq(subsumLeft, subsumRightBigger)))
       \replacewith(or(or(b, and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightSmaller))), leq(subsumLeft, subsumRightBigger)))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption6 {
@@ -2193,7 +2409,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(geq(subsumLeft, subsumRightSmaller), eq(subsumLeft, subsumRightBigger)))
       \replacewith(or(geq(subsumLeft, subsumRightSmaller), and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     inEqSimp_or_subsumption7 {
@@ -2203,7 +2419,7 @@
       \schemaVar subsumRightBigger: int;
       \find(or(or(b, geq(subsumLeft, subsumRightSmaller)), eq(subsumLeft, subsumRightBigger)))
       \replacewith(or(or(b, geq(subsumLeft, subsumRightSmaller)), and(gt(subsumRightSmaller, subsumRightBigger), eq(subsumLeft, subsumRightBigger))))
-      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption, notHumanReadable)
+      \rulesets(inEqSimp_forNormalisation, inEqSimp_andOr_subsumption(subsumLeft, subsumRightSmaller, subsumRightBigger), notHumanReadable)
     }
 
     applyEq_and_int0 {

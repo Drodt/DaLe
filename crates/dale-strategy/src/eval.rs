@@ -17,8 +17,8 @@
 //! `\find`) spreads to the whole expression; the candidate's cost is then `top`.
 
 use dale_logic::{
-    Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermOrder, TermPool,
-    instance_is,
+    BigInt, Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermOrder,
+    TermPool, arith_shape::PolyCmp, instance_is,
 };
 use dale_syn::ir::{BinOp, DefId};
 use smallvec::SmallVec;
@@ -42,6 +42,19 @@ pub(crate) enum Val {
     /// The value of an option (`\options`), constant for a proof.
     Opt(DefId),
     Err,
+}
+
+/// The shape tests of integer terms (KeY's `ArithTermFeatures`; see
+/// [`dale_logic::arith_shape`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntShape {
+    Polynomial,
+    Monomial,
+    Atom,
+    Literal,
+    NegLiteral,
+    Zero,
+    One,
 }
 
 /// The builtins that read the candidate (the others are folded when compiling).
@@ -84,6 +97,21 @@ pub(crate) enum B {
     Matrix,
     /// `binder_prefix(t)`: the number of those binders.
     BinderPrefix,
+    /// `is_polynomial(t)`, `is_monomial(t)`, ...
+    IntShape(IntShape),
+    /// `monomials_smaller_than(a, b)` (KeY's `MonomialsSmallerThanFeature`).
+    MonomialsSmaller,
+    /// `atoms_smaller_than(a, b)` (KeY's `AtomsSmallerThanFeature`).
+    AtomsSmaller,
+    /// `monomial_reducible(a, b)`: the monomial `a` can be reduced by `b` (KeY's
+    /// `ReducibleMonomialsFeature.createReducible`).
+    MonomialReducible,
+    /// `monomials_coprime(a, b)`: the monomials have no factor in common (KeY's
+    /// `TrivialMonomialLCRFeature`).
+    MonomialsCoprime,
+    /// `poly_lt(a, b[, ka, kb[, off]])`, ...: `ka * a` compares to `kb * b + off` (KeY's
+    /// `PolynomialValuesCmpFeature`); the coefficients are literals or integers.
+    Poly(PolyCmp),
     /// `eliminable_quantifier(t, all, exists, eq, not, and, or)`.
     EliminableQuantifier,
     /// `splittable_quantified(f, all, exists, and, or)`.
@@ -985,6 +1013,55 @@ impl<'a, 'c> Ev<'a, 'c> {
             },
             B::Matrix => opt(term(0).map(|t| Val::Term(quant::matrix(pool, t)))),
             B::BinderPrefix => opt(term(0).map(|t| Val::Int(quant::binder_prefix(pool, t)))),
+            B::IntShape(shape) => opt(term(0).map(|t| {
+                Val::Bool(match shape {
+                    IntShape::Polynomial => pool.is_polynomial(t),
+                    IntShape::Monomial => pool.is_monomial(t),
+                    IntShape::Atom => pool.is_int_atom(t),
+                    IntShape::Literal => pool.is_int_literal(t),
+                    IntShape::NegLiteral => pool.is_neg_literal(t),
+                    IntShape::Zero => pool.is_digit_literal(t, 0),
+                    IntShape::One => pool.is_digit_literal(t, 1),
+                })
+            })),
+            B::MonomialsSmaller => match (term(0), term(1)) {
+                (Some(a), Some(b)) => Val::Bool(self.order.monomials_smaller_than(pool, a, b)),
+                _ => Val::Err,
+            },
+            B::AtomsSmaller => match (term(0), term(1)) {
+                (Some(a), Some(b)) => Val::Bool(self.order.atoms_smaller_than(pool, a, b)),
+                _ => Val::Err,
+            },
+            B::MonomialReducible | B::MonomialsCoprime => match (term(0), term(1)) {
+                (Some(x), Some(y)) => match (pool.monomial(x), pool.monomial(y)) {
+                    (Some(x), Some(y)) if b == B::MonomialReducible => {
+                        Val::Bool(x.reducible_by(&y))
+                    }
+                    (Some(x), Some(y)) => Val::Bool(x.coprime(&y)),
+                    _ => Val::Err,
+                },
+                _ => Val::Err,
+            },
+            B::Poly(cmp) => {
+                let int_arg = |i: usize, default: i64| match vs.get(i) {
+                    None => Some(BigInt::from(default)),
+                    Some(Val::Int(k)) => Some(BigInt::from(*k)),
+                    Some(Val::Term(t)) => pool.literal_value(*t),
+                    _ => None,
+                };
+                match (
+                    term(0),
+                    term(1),
+                    int_arg(2, 1),
+                    int_arg(3, 1),
+                    int_arg(4, 0),
+                ) {
+                    (Some(a), Some(b), Some(ka), Some(kb), Some(off)) => {
+                        opt(pool.poly_cmp(cmp, a, &ka, b, &kb, &off).map(Val::Bool))
+                    }
+                    _ => Val::Err,
+                }
+            }
             B::EliminableQuantifier => {
                 match (
                     term(0),

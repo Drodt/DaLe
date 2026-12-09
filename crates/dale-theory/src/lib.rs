@@ -112,6 +112,7 @@ fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(),
         ]));
     }
     let mul = t.arithmetic.first().map(|a| a[2]);
+    let add = t.arithmetic.first().map(|a| a[0]);
     if mul.is_none() && evals.iter().any(|(_, e)| e.is_monomial()) {
         return Err(LoadError::Signature(vec![
             "monomial \\eval operators need the multiplication (\\arithmetic trigger)".into(),
@@ -124,6 +125,7 @@ fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(),
         digits,
         truth,
         mul,
+        add,
     });
     Ok(())
 }
