@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/subsumptionExample.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(geq(a, Z(_3(_1(num)))), not(lt(mul(Z(_5(num)), a), Z(_0(_5(num))))))
+}

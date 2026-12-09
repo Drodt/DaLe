@@ -1,0 +1,20 @@
+// From KeY: key.ui/examples/standard_key/polySimp/simplify17.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    x -> int;
+    y -> int;
+    z -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(eq(add(mul(Z(_2(num)), z), x), Z(_2(num))), imp(eq(add(mul(Z(_2(num)), y), mul(Z(_3(num)), x)), Z(_1(num))), false))
+}

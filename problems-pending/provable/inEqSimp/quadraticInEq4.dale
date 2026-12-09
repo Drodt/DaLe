@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/quadraticInEq4.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(geq(c, Z(_2(num))), geq(d, Z(_3(num)))), equiv(geq(mul(c, d), mul(Z(_2(num)), Z(_3(num)))), geq(mul(c, sub(d, Z(_3(num)))), mul(Z(_2(num)), sub(d, Z(_3(num)))))))
+}

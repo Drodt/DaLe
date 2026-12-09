@@ -1,0 +1,20 @@
+// From KeY: key.ui/examples/standard_key/polySimp/simplify22.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    x -> int;
+    y -> int;
+    z -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(and(and(gt(x, Z(_0(num))), gt(y, Z(_0(num)))), eq(mul(mul(Z(_2(num)), z), z), y)), geq(mul(mul(z, z), x), mul(y, x))), false)
+}

@@ -1,0 +1,24 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/normalisation9.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+  }
+  \predicates {
+    p(int, int);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> exists<int>(all<int>(or(or(or(or(or(or(or(or(p(add(var(0), Z(_1(num))), var(1)), lt(var(0), Z(_4(_1(num))))), eq(var(0), Z(negLit(_2(num))))), eq(var(0), Z(_4(_1(num))))), eq(var(0), Z(_5(_1(num))))), geq(var(0), Z(_7(_1(num))))), eq(var(0), Z(_0(_2(num))))), eq(var(0), Z(_6(_1(num))))), p(var(0), var(1)))))
+}

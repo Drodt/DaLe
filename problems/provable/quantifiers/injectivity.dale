@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/injectivity.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \functions {
+    f(int) -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> imp(all<int>(all<int>(imp(not(eq(var(1), var(0))), not(eq(f(var(1)), f(var(0))))))), not(eq(f(Z(_0(num))), f(Z(_1(num))))))
+}

@@ -1,0 +1,213 @@
+// From KeY: key.ui/examples/standard_key/pred_log/steam1.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \sorts { S; }
+  \predicates {
+    animal(S);
+    grain(S);
+    plant(S);
+    likestoeat(S, S);
+    wolf(S);
+    fox(S);
+    bird(S);
+    caterpillar(S);
+    snail(S);
+    smallerThan(S, S);
+    VEGGY(S);
+    CARNY(S);
+    SOLUTION(S, S, S);
+  }
+  // KeY's strategy does not bind these heuristics, so they cost nothing there (an unbound rule
+  // set adds no feature).
+  \rulesets {
+    steam { 0 }
+    steam_split { 0 }
+    steam_solutions { 0 }
+    steam_close { 0 }
+  }
+
+  \rules {
+    wolf_is_animal {
+      \schemaVar p: S;
+      \find(wolf(p) ==>)
+      \add(animal(p) ==>)
+      \rulesets(steam)
+    }
+
+    fox_is_animal {
+      \schemaVar p: S;
+      \find(fox(p) ==>)
+      \add(animal(p) ==>)
+      \rulesets(steam)
+    }
+
+    bird_is_animal {
+      \schemaVar p: S;
+      \find(bird(p) ==>)
+      \add(animal(p) ==>)
+      \rulesets(steam)
+    }
+
+    caterpillar_is_animal {
+      \schemaVar p: S;
+      \find(caterpillar(p) ==>)
+      \add(animal(p) ==>)
+      \rulesets(steam)
+    }
+
+    snail_is_animal {
+      \schemaVar p: S;
+      \find(snail(p) ==>)
+      \add(animal(p) ==>)
+      \rulesets(steam)
+    }
+
+    grain_is_plant {
+      \schemaVar p: S;
+      \find(grain(p) ==>)
+      \add(plant(p) ==>)
+      \rulesets(steam)
+    }
+
+    snail_smallerThan_than_bird {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(bird(q) ==>)
+      \find(snail(p) ==>)
+      \add(smallerThan(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    caterpillar_smallerThan_than_bird {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(bird(q) ==>)
+      \find(caterpillar(p) ==>)
+      \add(smallerThan(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    bird_smallerThan_than_fox {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(fox(q) ==>)
+      \find(bird(p) ==>)
+      \add(smallerThan(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    fox_smallerThan_than_wolf {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(wolf(q) ==>)
+      \find(fox(p) ==>)
+      \add(smallerThan(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    wolf_dont_eat_fox {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(fox(q) ==>)
+      \find(wolf(p) ==>)
+      \add(not(likestoeat(p, q)) ==>)
+      \rulesets(steam)
+    }
+
+    wolf_dont_eat_grain {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(grain(q) ==>)
+      \find(wolf(p) ==>)
+      \add(not(likestoeat(p, q)) ==>)
+      \rulesets(steam)
+    }
+
+    bird_eat_caterpillar {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(caterpillar(q) ==>)
+      \find(bird(p) ==>)
+      \add(likestoeat(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    bird_dont_eat_snail {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(snail(q) ==>)
+      \find(bird(p) ==>)
+      \add(not(likestoeat(p, q)) ==>)
+      \rulesets(steam)
+    }
+
+    caterpillar_eats_a_plant {
+      \schemaVar p: S;
+      \find(caterpillar(p) ==>)
+      \add(exists<S>(and(plant(var(0)), likestoeat(p, var(0)))) ==>)
+      \rulesets(steam)
+    }
+
+    snail_eats_a_plant {
+      \schemaVar p: S;
+      \find(snail(p) ==>)
+      \add(exists<S>(and(plant(var(0)), likestoeat(p, var(0)))) ==>)
+      \rulesets(steam)
+    }
+
+    animal_VEGGY_or_CARNY {
+      \schemaVar p: S;
+      \find(animal(p) ==>)
+      "Vegetarian": \add(VEGGY(p) ==>);
+      "Carnivorous": \add(CARNY(p) ==>)
+      \rulesets(steam_split)
+    }
+
+    VEGGY_eats_plants {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \assumes(plant(q) ==>)
+      \find(VEGGY(p) ==>)
+      \add(likestoeat(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    carnie_eats_smallerThan_veggies {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \schemaVar r: S;
+      \assumes(smallerThan(q, p), animal(q), plant(r), likestoeat(q, r) ==>)
+      \find(CARNY(p) ==>)
+      \add(likestoeat(p, q) ==>)
+      \rulesets(steam)
+    }
+
+    solution {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \schemaVar r: S;
+      \assumes(likestoeat(p, q), likestoeat(q, r), animal(p), animal(q) ==>)
+      \find(grain(r) ==>)
+      \add(SOLUTION(p, q, r) ==>)
+      \rulesets(steam_solutions)
+    }
+
+    close_solved {
+      \schemaVar p: S;
+      \schemaVar q: S;
+      \schemaVar r: S;
+      \find(SOLUTION(p, q, r) ==>)
+      \closegoal
+      \rulesets(steam_close)
+    }
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use Decls::*;
+  ==> imp(and(and(and(and(and(exists<S>(wolf(var(0))), exists<S>(fox(var(0)))), exists<S>(bird(var(0)))), exists<S>(caterpillar(var(0)))), exists<S>(snail(var(0)))), exists<S>(grain(var(0)))), false)
+}

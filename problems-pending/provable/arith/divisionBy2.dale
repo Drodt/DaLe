@@ -1,0 +1,18 @@
+// From KeY: key.ui/examples/standard_key/arith/divisionBy2.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> equiv(or(eq(a, Z(_0(num))), eq(a, Z(negLit(_1(num))))), eq(div(a, Z(_2(num))), a))
+}

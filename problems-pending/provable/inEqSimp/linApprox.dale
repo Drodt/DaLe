@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/linApprox.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(geq(a, b), imp(geq(c, d), geq(mul(sub(a, b), sub(c, d)), Z(_0(num)))))
+}

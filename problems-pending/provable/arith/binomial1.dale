@@ -1,0 +1,9 @@
+// From KeY: key.ui/examples/standard_key/arith/binomial1.key
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  ==> all<int>(all<int>(eq(mul(add(var(1), var(0)), add(var(1), var(0))), add(add(mul(var(1), var(1)), mul(mul(Z(_2(num)), var(1)), var(0))), mul(var(0), var(0))))))
+}

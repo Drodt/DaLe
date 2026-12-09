@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/arith/mod7.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(eq(mod(a, Z(_3(num))), b), or(or(eq(b, Z(_0(num))), eq(b, Z(_1(num)))), eq(b, Z(_2(num)))))
+}

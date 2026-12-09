@@ -1,0 +1,24 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/elimination0.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+  }
+  \predicates {
+    p(int);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = free; }
+  ==> imp(all<int>(all<int>(imp(eq(var(1), Z(_3(_1(num)))), p(add(var(1), var(0)))))), p(add(Z(_3(_1(num))), a)))
+}

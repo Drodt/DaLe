@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/polySimp/simplify5.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(eq(a, mul(add(c, d), add(d, c))), imp(eq(mul(sub(c, d), sub(c, d)), b), eq(add(a, b), mul(Z(_2(num)), add(mul(c, c), mul(d, d))))))
+}

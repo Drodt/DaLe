@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/arith/poly_division0.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> and(imp(not(eq(a, Z(_2(num)))), eq(div(sub(sub(mul(mul(Z(_2(num)), a), a), mul(Z(_3(num)), a)), Z(_2(num))), sub(a, Z(_2(num)))), add(Z(_1(num)), mul(Z(_2(num)), a)))), eq(div(mul(a, Z(_3(num))), Z(_2(num))), add(a, div(a, Z(_2(num))))))
+}

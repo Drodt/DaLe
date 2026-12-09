@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/pred_log/equalities3.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(eq(Z(_5(num)), a), eq(add(Z(_5(_1(num))), add(Z(_3(num)), neg(a))), b)), eq(mul(a, b), Z(_5(_6(num)))))
+}

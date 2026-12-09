@@ -1,0 +1,34 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/normalisation12.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \predicates {
+    p(int);
+    q(int);
+  }
+  // KeY's `userTaclets1`, set to USER_TACLETS_LOW (`USER_TACLET_LOW_PRIORITY`).
+  \rulesets {
+    userTaclets1 { 10000 }
+  }
+
+  \rules {
+    removep13 {
+      \find(p(Z(_3(_1(num)))) ==>)
+      \replacewith(false ==>)
+      \rulesets(userTaclets1)
+    }
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> imp(not(q(Z(_1(num)))), imp(all<int>(or(or(or(not(eq(var(0), Z(_0(num)))), p(var(0))), q(add(var(0), Z(_1(num))))), p(Z(_3(_1(num)))))), p(Z(_0(num)))))
+}

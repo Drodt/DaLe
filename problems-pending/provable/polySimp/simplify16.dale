@@ -1,0 +1,22 @@
+// From KeY: key.ui/examples/standard_key/polySimp/simplify16.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+    f(int) -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(eq(mul(a, b), f(mul(a, b))), eq(f(f(mul(a, b))), mul(b, a)))
+}

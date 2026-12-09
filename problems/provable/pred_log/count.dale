@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/pred_log/count.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \sorts { s; }
+  \predicates {
+    p(int);
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(all<int>(imp(p(var(0)), p(add(var(0), Z(_1(num)))))), p(Z(_0(num)))), p(Z(_2(num))))
+}

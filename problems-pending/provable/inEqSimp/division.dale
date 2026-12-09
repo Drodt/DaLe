@@ -1,0 +1,21 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/division.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> and(and(imp(not(eq(a, Z(_0(num)))), eq(div(Z(_0(num)), a), Z(_0(num)))), imp(not(eq(a, Z(_0(num)))), leq(mul(div(b, a), a), b))), imp(and(and(geq(d, Z(_0(num))), geq(b, a)), gt(a, Z(_0(num)))), leq(div(d, b), div(d, a))))
+}

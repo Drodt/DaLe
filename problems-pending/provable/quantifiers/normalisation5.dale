@@ -1,0 +1,32 @@
+// From KeY: key.ui/examples/standard_key/quantifiers/normalisation5.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+  }
+  \predicates {
+    p(int);
+    ff;
+  }
+  \rules {
+    ffEqFalse {
+      \find(ff ==>)
+      \replacewith(false ==>)
+      \rulesets(concrete)
+    }
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  \settings { quantifierSplitting = nonSplitting; }
+  ==> equiv(exists<int>(and(and(and(p(add(var(0), Z(_1(num)))), eq(add(var(0), a), Z(_9(_1(num))))), eq(var(0), sub(Z(_6(num)), a))), p(var(0)))), ff)
+}

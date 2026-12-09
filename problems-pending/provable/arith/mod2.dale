@@ -1,0 +1,20 @@
+// From KeY: key.ui/examples/standard_key/arith/mod2.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \functions {
+    b -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Eq::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(not(eq(b, Z(_0(num)))), all<int>(geq(mod(var(0), b), Z(_0(num)))))
+}

@@ -1,0 +1,18 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/quadraticInEq5.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    x -> int;
+    y -> int;
+    a -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(lt(add(mul(mul(Z(_3(num)), x), y), mul(Z(_7(num)), a)), Z(_4(num))), imp(lt(Z(_3(num)), mul(Z(_2(num)), x)), imp(lt(Z(_1(num)), y), gt(Z(_0(num)), a))))
+}

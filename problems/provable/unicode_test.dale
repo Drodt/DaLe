@@ -1,0 +1,8 @@
+// From KeY: key.ui/examples/standard_key/unicode_test.key
+
+\problem {
+  \use std::Prop::*;
+  \use std::FOL::*;
+  \use std::Int::*;
+  ==> and(all<int>(true), not(false))
+}

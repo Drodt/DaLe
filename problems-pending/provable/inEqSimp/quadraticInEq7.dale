@@ -1,0 +1,17 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/quadraticInEq7.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(leq(Z(_0(num)), a), lt(a, b)), leq(add(a, Z(_1(num))), add(mul(a, b), b)))
+}

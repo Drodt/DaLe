@@ -1,0 +1,19 @@
+// From KeY: key.ui/examples/standard_key/inEqSimp/inequations2.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \functions {
+    a -> int;
+    b -> int;
+    c -> int;
+    d -> int;
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use std::Int::*;
+  \use Decls::*;
+  ==> imp(and(geq(mul(Z(_5(num)), a), Z(_1(num))), leq(mul(Z(_7(num)), a), Z(_6(num)))), false)
+}

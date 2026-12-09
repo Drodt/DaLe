@@ -1,0 +1,37 @@
+// From KeY: key.ui/examples/standard_key/prop_log/doubleNeg.key
+
+\theory Decls {
+  \use std::Prop::*;
+  \predicates {
+    A;
+    B;
+  }
+  // KeY's strategy does not bind these heuristics, so they cost nothing there (an unbound rule
+  // set adds no feature).
+  \rulesets {
+    recursion { 0 }
+    recursion_test { 0 }
+  }
+
+  \rules {
+    recursion_inf {
+      \schemaVar b: Formula;
+      \find(b)
+      \replacewith(b)
+      \rulesets(recursion)
+    }
+
+    recursion_test {
+      \schemaVar b: Formula;
+      \find(b)
+      \add(==> A)
+      \rulesets(recursion_test)
+    }
+  }
+}
+
+\problem {
+  \use std::Prop::*;
+  \use Decls::*;
+  ==> imp(imp(A, B), not(not(imp(A, B))))
+}
