@@ -156,6 +156,11 @@
     fn non_coeff_monomial(t: Term<int>) -> Bool {
       is_monomial(t) && !(has_op(t, mul) && is_int_literal(sub(t, 1)))
     }
+    // `x` is a proper factor of the product `prod`, both without coefficient.
+    fn divisible_product(prod: Term<int>, x: Term<int>) -> Bool {
+      non_coeff_monomial(prod) && non_coeff_monomial(x) && !eq(prod, x)
+        && monomial_reducible(prod, x)
+    }
   }
 
   // The rulesets of KeY's `IntegerStrategy` (with KeY's default arithmetic treatment, `BASIC`:
@@ -440,6 +445,20 @@
         top
       }
     }
+    int_nonPosLiteral(t: Term<int>) {
+      if is_neg_literal(t) || is_zero_literal(t) {
+        0
+      } else {
+        top
+      }
+    }
+    int_negLiteral(t: Term<int>) {
+      if is_neg_literal(t) {
+        0
+      } else {
+        top
+      }
+    }
     int_nonNegMonomial(t: Term<int>) {
       if non_neg_monomial(t) {
         0
@@ -542,12 +561,39 @@
     inEqSimp_nonLin_multiply { top }
     inEqSimp_split_eq { top }
     inEqSimp_signCases { top }
-    // TODO: KeY instantiates `divY`.
-    inEqSimp_nonLin_divide { top }
-    // TODO: as `inEqSimp_nonLin_divide`.
-    inEqSimp_nonLin_pos { top }
-    // TODO: as `inEqSimp_nonLin_divide`.
-    inEqSimp_nonLin_neg { top }
+    // Dividing an (in)equation on the product `prod = x * y` by a bound of its factor `x`, which
+    // bounds the quotient `y`. The signs of the bounds are checked by the `int_*Literal` rulesets
+    // of the rules.
+    inEqSimp_nonLin_divide(prod: Term<int>, x: Term<int>, y: Term<int>) {
+      instantiate y = reduce_monomials(prod, x);
+      if divisible_product(prod, x) {
+        0
+      } else {
+        top
+      }
+    }
+    // As `inEqSimp_nonLin_divide`, but the bounds only give the sign of `y`: not if the antecedent
+    // has it already (KeY's `setupNonLinTermIsPosNeg`).
+    inEqSimp_nonLin_pos(prod: Term<int>, x: Term<int>, y: Term<int>) {
+      instantiate y = reduce_monomials(prod, x);
+      if divisible_product(prod, x)
+          && all(f in antec_formulas(): !(has_op(f, geq) && eq(sub(f, 0), y)
+            && pos_literal(sub(f, 1)))) {
+        0
+      } else {
+        top
+      }
+    }
+    inEqSimp_nonLin_neg(prod: Term<int>, x: Term<int>, y: Term<int>) {
+      instantiate y = reduce_monomials(prod, x);
+      if divisible_product(prod, x)
+          && all(f in antec_formulas(): !(has_op(f, leq) && eq(sub(f, 0), y)
+            && is_neg_literal(sub(f, 1)))) {
+        0
+      } else {
+        top
+      }
+    }
     // TODO: KeY instantiates `squareFac` with the factors of squares in the sequent.
     inEqSimp_nonNegSquares { top }
   }
@@ -1296,7 +1342,7 @@
       \assumes(geq(divX, divXBoundPos) ==>)
       \find(leq(divProd, divProdBoundNonNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(geq(divProdBoundNonNeg, Z(_0(num))), leq(divY, div(divProdBoundNonNeg, divXBoundPos))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_posLiteral(divXBoundPos), int_nonNegLiteral(divProdBoundNonNeg))
     }
 
     divide_inEq1 {
@@ -1308,7 +1354,7 @@
       \assumes(geq(divX, divXBoundNonNeg) ==>)
       \find(leq(divProd, divProdBoundNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), leq(divY, Z(negLit(_1(num))))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg(divProd, divX, divY), int_nonNegLiteral(divXBoundNonNeg), int_negLiteral(divProdBoundNeg))
     }
 
     divide_inEq2 {
@@ -1320,7 +1366,7 @@
       \assumes(geq(divX, divXBoundPos) ==>)
       \find(geq(divProd, divProdBoundNonPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(leq(divProdBoundNonPos, Z(_0(num))), geq(divY, div(sub(add(divProdBoundNonPos, divXBoundPos), Z(_1(num))), divXBoundPos))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_posLiteral(divXBoundPos), int_nonPosLiteral(divProdBoundNonPos))
     }
 
     divide_inEq3 {
@@ -1332,7 +1378,7 @@
       \assumes(geq(divX, divXBoundNonNeg) ==>)
       \find(geq(divProd, divProdBoundPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), geq(divY, Z(_1(num)))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos(divProd, divX, divY), int_nonNegLiteral(divXBoundNonNeg), int_posLiteral(divProdBoundPos))
     }
 
     divide_inEq4 {
@@ -1344,7 +1390,7 @@
       \assumes(leq(divX, divXBoundNeg) ==>)
       \find(geq(divProd, divProdBoundNonPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(leq(divProdBoundNonPos, Z(_0(num))), leq(divY, div(divProdBoundNonPos, divXBoundNeg))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_negLiteral(divXBoundNeg), int_nonPosLiteral(divProdBoundNonPos))
     }
 
     divide_inEq5 {
@@ -1356,7 +1402,7 @@
       \assumes(leq(divX, divXBoundNonPos) ==>)
       \find(geq(divProd, divProdBoundPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), leq(divY, Z(negLit(_1(num))))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg(divProd, divX, divY), int_nonPosLiteral(divXBoundNonPos), int_posLiteral(divProdBoundPos))
     }
 
     divide_inEq6 {
@@ -1368,7 +1414,7 @@
       \assumes(leq(divX, divXBoundNeg) ==>)
       \find(leq(divProd, divProdBoundNonNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(geq(divProdBoundNonNeg, Z(_0(num))), geq(divY, div(divProdBoundNonNeg, divXBoundNeg))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_negLiteral(divXBoundNeg), int_nonNegLiteral(divProdBoundNonNeg))
     }
 
     divide_inEq7 {
@@ -1380,7 +1426,7 @@
       \assumes(leq(divX, divXBoundNonPos) ==>)
       \find(leq(divProd, divProdBoundNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), geq(divY, Z(_1(num)))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos(divProd, divX, divY), int_nonPosLiteral(divXBoundNonPos), int_negLiteral(divProdBoundNeg))
     }
 
     divide_eq0 {
@@ -1392,7 +1438,7 @@
       \assumes(geq(divX, divXBoundPos) ==>)
       \find(eq(divProd, divProdBoundNonNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(geq(divProdBoundNonNeg, Z(_0(num))), leq(divY, div(divProdBoundNonNeg, divXBoundPos))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_posLiteral(divXBoundPos), int_nonNegLiteral(divProdBoundNonNeg))
     }
 
     divide_eq1 {
@@ -1404,7 +1450,7 @@
       \assumes(geq(divX, divXBoundNonNeg) ==>)
       \find(eq(divProd, divProdBoundNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), leq(divY, Z(negLit(_1(num))))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg(divProd, divX, divY), int_nonNegLiteral(divXBoundNonNeg), int_negLiteral(divProdBoundNeg))
     }
 
     divide_eq2 {
@@ -1416,7 +1462,7 @@
       \assumes(geq(divX, divXBoundPos) ==>)
       \find(eq(divProd, divProdBoundNonPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundPos, Z(_1(num))), imp(leq(divProdBoundNonPos, Z(_0(num))), geq(divY, div(sub(add(divProdBoundNonPos, divXBoundPos), Z(_1(num))), divXBoundPos))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_posLiteral(divXBoundPos), int_nonPosLiteral(divProdBoundNonPos))
     }
 
     divide_eq3 {
@@ -1428,7 +1474,7 @@
       \assumes(geq(divX, divXBoundNonNeg) ==>)
       \find(eq(divProd, divProdBoundPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(geq(divXBoundNonNeg, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), geq(divY, Z(_1(num)))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos(divProd, divX, divY), int_nonNegLiteral(divXBoundNonNeg), int_posLiteral(divProdBoundPos))
     }
 
     divide_eq4 {
@@ -1440,7 +1486,7 @@
       \assumes(leq(divX, divXBoundNeg) ==>)
       \find(eq(divProd, divProdBoundNonPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(leq(divProdBoundNonPos, Z(_0(num))), leq(divY, div(divProdBoundNonPos, divXBoundNeg))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_negLiteral(divXBoundNeg), int_nonPosLiteral(divProdBoundNonPos))
     }
 
     divide_eq5 {
@@ -1452,7 +1498,7 @@
       \assumes(leq(divX, divXBoundNonPos) ==>)
       \find(eq(divProd, divProdBoundPos) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(geq(divProdBoundPos, Z(_1(num))), leq(divY, Z(negLit(_1(num))))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_neg(divProd, divX, divY), int_nonPosLiteral(divXBoundNonPos), int_posLiteral(divProdBoundPos))
     }
 
     divide_eq6 {
@@ -1464,7 +1510,7 @@
       \assumes(leq(divX, divXBoundNeg) ==>)
       \find(eq(divProd, divProdBoundNonNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNeg, Z(negLit(_1(num)))), imp(geq(divProdBoundNonNeg, Z(_0(num))), geq(divY, div(divProdBoundNonNeg, divXBoundNeg))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_divide(divProd, divX, divY), int_negLiteral(divXBoundNeg), int_nonNegLiteral(divProdBoundNonNeg))
     }
 
     divide_eq7 {
@@ -1476,7 +1522,7 @@
       \assumes(leq(divX, divXBoundNonPos) ==>)
       \find(eq(divProd, divProdBoundNeg) ==>)
       \add(imp(eq(divProd, mul(divX, divY)), imp(leq(divXBoundNonPos, Z(_0(num))), imp(leq(divProdBoundNeg, Z(negLit(_1(num)))), geq(divY, Z(_1(num)))))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonLin_pos(divProd, divX, divY), int_nonPosLiteral(divXBoundNonPos), int_negLiteral(divProdBoundNeg))
     }
 
     // --------------------------------------------------------------------
