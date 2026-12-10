@@ -116,8 +116,9 @@
       }
     }
 
-    // The cut formula of `cut` is not determined by matching: never automatic.
-    cut { top }
+    // The cut formula of `cut` is not determined by matching: not automatic here (`Int` proposes
+    // formulas).
+    cut(t: Term<Formula>) { top }
 
     // Cut on an atom nested in a formula, where splitting the formula would branch anyway
     // (the find formula itself is split by `beta`). There are no quantifiers here, so the cut
@@ -465,7 +466,7 @@
         \add(cutFormula ==>);
       "CUT: #cutFormula FALSE":
         \add( ==> cutFormula)
-      \rulesets(cut)
+      \rulesets(cut(cutFormula))
     }
 
     cut_direct {

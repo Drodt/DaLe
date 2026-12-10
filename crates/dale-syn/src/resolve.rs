@@ -12,7 +12,7 @@ use crate::{
     ir::{DefId, DefKind, LocalDefId, Res},
     raw_theory::{
         self as raw, File, Ident, NodeId, PathSegment, Span, UseTree, UseTreeKind, Visit,
-        visit_binder, visit_cost_item, visit_cost_param, visit_expr, visit_file,
+        visit_binder, visit_cost_item, visit_cost_param, visit_expr, visit_file, visit_for_loop,
         visit_function_decl, visit_generic_param, visit_item, visit_item_kind, visit_module,
         visit_predicate_decl, visit_rule, visit_rule_set_decl, visit_schema_var_decl, visit_sort,
         visit_sort_decl, visit_term, visit_theory, visit_use_tree,
@@ -524,6 +524,11 @@ impl<'a, 'ast> Visit<'ast> for DefCollector<'a> {
         self.create_def(x.id, Some(x.var.node), DefKind::CostLocal);
         visit_binder(self, x);
     }
+
+    fn visit_for_loop(&mut self, x: &'ast raw::ForLoop) {
+        self.create_def(x.id, Some(x.var.node), DefKind::CostLocal);
+        visit_for_loop(self, x);
+    }
 }
 
 pub struct ScopeBuilder<'a, 'cx> {
@@ -541,6 +546,20 @@ pub struct ScopeBuilder<'a, 'cx> {
 }
 
 impl<'a, 'cx> ScopeBuilder<'a, 'cx> {
+    /// Resolves the loops of an `instantiate`, then `body` in the scope of all their variables.
+    /// Each generator sees the variables of the loops before it.
+    fn resolve_loops(&mut self, loops: &[raw::ForLoop], body: &dyn Fn(&mut Self)) {
+        let [l, rest @ ..] = loops else {
+            return body(self);
+        };
+        self.visit_expr(&l.generator);
+        let def = self.resolver.node_id_to_def_id[&l.id].to_def_id();
+        self.with_scope(Namespace::CostNS, ScopeKind::Normal, |this| {
+            this.add_res(Namespace::CostNS, l.var, Res::Def(DefKind::CostLocal, def));
+            this.resolve_loops(rest, body);
+        });
+    }
+
     pub fn new(cx: Ctx<'cx>, resolver: &'a mut Resolver) -> Self {
         Self {
             cx,
@@ -952,7 +971,12 @@ impl<'a, 'ast, 'cx> Visit<'ast> for ScopeBuilder<'a, 'cx> {
             }
             for c in &x.computes {
                 this.visit_expr(&c.var);
-                this.visit_expr(&c.value);
+                this.resolve_loops(&c.loops, &|this| {
+                    if let Some(cond) = &c.cond {
+                        this.visit_expr(cond);
+                    }
+                    this.visit_expr(&c.value);
+                });
             }
             if let Some(i) = &x.instantiate {
                 this.visit_expr(&i.var);

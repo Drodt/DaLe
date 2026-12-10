@@ -489,11 +489,27 @@ pub struct Instantiate {
 
 /// `instantiate t = value;` in a ruleset: the free schema variable that the rule passes as
 /// parameter `t` is instantiated with the term `value` computes.
+///
+/// `instantiate t = value { for x in gen, ... if cond }`: one instance for every choice of the
+/// loop variables for which `cond` holds. A generator sees the variables before it. Several
+/// clauses for the same `t` are alternatives.
 #[derive(Debug, Clone)]
 pub struct Compute {
     pub span: Span,
     pub var: Expr,
     pub value: Expr,
+    /// Empty for `instantiate t = value;`.
+    pub loops: Vec<ForLoop>,
+    pub cond: Option<Expr>,
+}
+
+/// `x in generator` of an `instantiate`.
+#[derive(Debug, Clone)]
+pub struct ForLoop {
+    pub id: NodeId,
+    pub span: Span,
+    pub var: Ident,
+    pub generator: Expr,
 }
 
 /// A ruleset declaration that refers to a ruleset of a used theory instead of introducing a new one.

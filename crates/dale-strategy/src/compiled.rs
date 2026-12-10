@@ -24,7 +24,7 @@
 //! `splittable_quantified` (see the `quant` module), the shapes of integer terms and KeY's
 //! arithmetic orders and comparisons (`is_int`, `is_polynomial`, `is_monomial`, `is_int_atom`,
 //! `is_int_literal`, `is_neg_literal`, `is_zero_literal`, `is_one_literal`,
-//! `monomials_smaller_than`, `atoms_smaller_than`, `monomial_reducible`, `monomials_coprime`, `poly_lt`, `poly_leq`, `poly_eq`; see
+//! `monomials_smaller_than`, `atoms_smaller_than`, `monomial_reducible`, `monomials_coprime`, `product_within`, `product_is`, `is_root`, `poly_lt`, `poly_leq`, `poly_eq`; see
 //! [`dale_logic::arith_shape`]), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
 //! `count_max_d_path`, `count_pos_d_path`,
@@ -37,7 +37,8 @@
 //! in the formulas of the sequent), the generators `sequent_formulas()`, `antec_formulas()` and
 //! `succ_formulas()`, and the guards `no_duplicate_app` (veto if the rule was applied on the
 //! branch with the same instantiation at the same find), `eq_no_duplicate_app` (the same; see
-//! below) and `no_duplicate_app_mod_pos` (the same, at any find).
+//! below) and `no_duplicate_app_mod_pos` (the same, at any find). `ruleset_applications` is how
+//! many steps of the branch applied a rule of the ruleset whose cost it is in.
 //!
 //! KeY's `NonDuplicateAppFeature` compares the find by the identity of its sequent formula, so
 //! a formula that was removed and added again counts as new; `EqNonDuplicateAppFeature` compares
@@ -53,16 +54,19 @@
 //! with `t` bound. A rule may have one such clause and no other free schema variable.
 //!
 //! Rulesets with `instantiate t = value;` compute the free schema variables instead, one instance
-//! per match. The value is a call of a term builder: `coeff_gcd`, `divide_poly_down`,
-//! `divide_poly_up`, `monomial_column_op`, `reduce_monomials` or `poly_div_coeff` (which also
-//! reads the equations of the antecedent).
+//! per match. The value is a term of the match or a call of a term builder: `coeff_gcd`,
+//! `divide_poly_down`, `divide_poly_up`, `monomial_column_op`, `reduce_monomials`,
+//! `poly_div_coeff` (which also reads the equations of the antecedent), `equation` or
+//! `root_bounds`. `instantiate t = value { for x in gen, ... if cond }` computes one instance for
+//! every choice of the loop variables that satisfies `cond`, on every goal. Several clauses for the
+//! same variable are alternatives, and equal terms count once.
 //!
 //! A rule whose cost needs anything else after folding is not automatic, and
 //! [`CompiledCosts::diags`] says why (once per ruleset and builtin). That covers
 //! `no_self_application`, `is_below`, `prefix_restriction`, `introduced_symbol_by`, `formula_added_by_rule`,
-//! `branch_mult_count` and `relevant_formulas`.
+//! and `relevant_formulas`.
 //!
-//! TODO: `introduced_symbol_by`, `formula_added_by_rule`, `branch_mult_count`
+//! TODO: `introduced_symbol_by`, `formula_added_by_rule`
 //! and `relevant_formulas` need a definition first (and the first two a
 //! way to name rules or rulesets in a cost expression, which the resolver does not have).
 
@@ -80,11 +84,11 @@ use dale_syn::ir::{
 use dale_theory::{Diag, Theory};
 
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
-use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, IntShape, Val};
+use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, IntShape, Loop, Val};
 use crate::hash::{FxMap, FxSet};
 use crate::matching::{Binding, InstCache};
 use crate::triggers::{Trigger, TriggerOps};
-use dale_logic::arith_shape::{PolyCmp, Rounding};
+use dale_logic::arith_shape::{PolyCmp, RootOps, Rounding};
 use smallvec::SmallVec;
 
 /// How the strategy treats a rule.
@@ -138,8 +142,10 @@ fn cost_ctx<'a>(cx: &'a InstCtx<'a>, pool: &'a TermPool, bindings: &'a Bindings)
 enum InstSpec {
     /// `instantiate t from triggers(src) { cost }`.
     Triggers(TriggerInst),
-    /// `instantiate t = value;`, possibly several (KeY's instantiation without retry): one
-    /// instance, computed in order, each step seeing the variables bound before it.
+    /// `instantiate t = value;` and `instantiate t = value { for ... }`, possibly several: the
+    /// variables are computed in order, each step seeing those bound before it. Steps for the same
+    /// variable are alternatives. Without loops and alternatives, this is one instance (KeY's
+    /// instantiation without retry).
     Computed {
         steps: Vec<ComputeStep>,
         /// The locals of the arguments.
@@ -147,10 +153,12 @@ enum InstSpec {
     },
 }
 
-/// One `instantiate t = f(args);`.
+/// One `instantiate t = f(args) { for loops if cond }`.
 #[derive(Clone, Debug)]
 struct ComputeStep {
     sv: SvId,
+    loops: Vec<Loop>,
+    cond: Option<CExpr>,
     builder: Builder,
     args: Vec<CExpr>,
 }
@@ -158,6 +166,13 @@ struct ComputeStep {
 /// The builtins that build the term of an `instantiate t = value;`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Builder {
+    /// Any other expression: its value, a term.
+    Value,
+    /// `equation(a, b, eq)`: the equation `a = b`.
+    Equation,
+    /// `root_bounds(f, eq, leq, geq, and, or)`: the solutions of `x^n REL l`
+    /// ([`TermPool::root_bounds`]).
+    RootBounds,
     /// `coeff_gcd(mono, poly)` (KeY's `CoeffGcdProjection`).
     CoeffGcd,
     /// `divide_poly_down(d, poly)`, `divide_poly_up(d, poly)`, `monomial_column_op(d, poly)`.
@@ -172,6 +187,8 @@ enum Builder {
 impl Builder {
     fn named(name: &str) -> Option<Builder> {
         Some(match name {
+            "equation" => Builder::Equation,
+            "root_bounds" => Builder::RootBounds,
             "coeff_gcd" => Builder::CoeffGcd,
             "divide_poly_down" => Builder::DividePoly(Rounding::Down),
             "divide_poly_up" => Builder::DividePoly(Rounding::Up),
@@ -191,6 +208,30 @@ impl Builder {
         args: &[Val],
     ) -> Option<TermIdx> {
         match (self, args) {
+            (Builder::Value, &[Val::Term(t)]) => Some(t),
+            (Builder::Equation, &[Val::Term(a), Val::Term(b), Val::Op(eq)]) => {
+                pool.mk_plain(eq, a, b)
+            }
+            (
+                Builder::RootBounds,
+                &[
+                    Val::Term(f),
+                    Val::Op(eq),
+                    Val::Op(leq),
+                    Val::Op(geq),
+                    Val::Op(and),
+                    Val::Op(or),
+                ],
+            ) => pool.root_bounds(
+                f,
+                RootOps {
+                    eq,
+                    leq,
+                    geq,
+                    and,
+                    or,
+                },
+            ),
             (Builder::CoeffGcd, &[Val::Term(a), Val::Term(b)]) => pool.coeff_gcd(a, b),
             (Builder::DividePoly(r), &[Val::Term(a), Val::Term(b)]) => {
                 pool.divide_polynomial(a, b, r)
@@ -324,7 +365,7 @@ impl CostModel for CompiledCosts {
         let spec = match self.inst.get(cx.rule_id as usize) {
             Some(Some(InstSpec::Triggers(spec))) => spec,
             Some(Some(InstSpec::Computed { steps, slots })) => {
-                self.computed_instance(pool, cx, steps, *slots, out);
+                self.computed_instances(pool, cx, steps, *slots, out);
                 return;
             }
             _ => return,
@@ -505,9 +546,10 @@ impl CostModel for CompiledCosts {
 }
 
 impl CompiledCosts {
-    /// The one instance of `instantiate t = value;` steps, if every step computes a term that
-    /// fits, and its cost (with all of them bound) is not `top`.
-    fn computed_instance(
+    /// The instances of `instantiate t = value` steps whose cost (with all variables bound) is not
+    /// `top`: every combination of the terms the steps compute for each variable that fits, each
+    /// once, in the order they are found.
+    fn computed_instances(
         &self,
         pool: &mut TermPool,
         cx: &InstCtx<'_>,
@@ -515,31 +557,68 @@ impl CompiledCosts {
         slots: u32,
         out: &mut Vec<Instance>,
     ) {
-        let mut b = cx.bindings.clone();
-        let mut terms = Vec::with_capacity(steps.len());
-        for s in steps {
-            let (args, find): (SmallVec<[Val; 3]>, _) = {
-                let c = cost_ctx(cx, pool, &b);
-                let mut ev = Ev::new(&c, &self.order, &self.trigger_ops, slots);
-                let args = s.args.iter().map(|a| ev.eval(a)).collect();
-                let find = match ev.eval(&CExpr::Call(B::Find, Box::new([]))) {
-                    Val::Term(t) => Some(t),
-                    _ => None,
-                };
-                (args, find)
-            };
-            let Some(t) = s.builder.build(pool, cx.seq, find, &args) else {
-                return;
-            };
-            if b.set(pool, cx.rule, s.sv, t).is_err() {
-                return;
+        let mut found = vec![(cx.bindings.clone(), Vec::new())];
+        for (i, s) in steps.iter().enumerate() {
+            if steps[..i].iter().any(|p| p.sv == s.sv) {
+                continue;
             }
-            terms.push((s.sv, t));
+            let mut next = Vec::new();
+            for (b, terms) in found {
+                let mut seen: FxSet<TermIdx> = FxSet::default();
+                for alt in steps[i..].iter().filter(|a| a.sv == s.sv) {
+                    for t in self.step_values(pool, cx, &b, alt, slots) {
+                        let mut b = b.clone();
+                        if seen.insert(t) && b.set(pool, cx.rule, s.sv, t).is_ok() {
+                            let mut terms = terms.clone();
+                            terms.push((s.sv, t));
+                            next.push((b, terms));
+                        }
+                    }
+                }
+            }
+            found = next;
         }
-        let cost = self.cost(&cost_ctx(cx, pool, &b));
-        if !cost.is_top() {
-            out.push(Instance { terms, cost });
+        for (b, terms) in found {
+            let cost = self.cost(&cost_ctx(cx, pool, &b));
+            if !cost.is_top() {
+                out.push(Instance { terms, cost });
+            }
         }
+    }
+
+    /// The terms `step` computes with the bindings `b`: one for every choice of its loop variables
+    /// that passes its condition (and for which the value is defined).
+    fn step_values(
+        &self,
+        pool: &mut TermPool,
+        cx: &InstCtx<'_>,
+        b: &Bindings,
+        step: &ComputeStep,
+        slots: u32,
+    ) -> Vec<TermIdx> {
+        // the arguments first: building terms needs the pool
+        let mut calls: Vec<SmallVec<[Val; 6]>> = Vec::new();
+        let find = {
+            let c = cost_ctx(cx, pool, b);
+            let mut ev = Ev::new(&c, &self.order, &self.trigger_ops, slots);
+            ev.for_each(&step.loops, &mut |ev| {
+                if step
+                    .cond
+                    .as_ref()
+                    .is_none_or(|c| ev.eval(c) == Val::Bool(true))
+                {
+                    calls.push(step.args.iter().map(|a| ev.eval(a)).collect());
+                }
+            });
+            match ev.eval(&CExpr::Call(B::Find, Box::new([]))) {
+                Val::Term(t) => Some(t),
+                _ => None,
+            }
+        };
+        calls
+            .iter()
+            .filter_map(|args| step.builder.build(pool, cx.seq, find, args))
+            .collect()
     }
 }
 
@@ -567,8 +646,16 @@ struct Compiler<'t> {
     depth: u32,
     /// The rule's `instantiate`, once compiled.
     inst: Option<InstSpec>,
+    /// The rules of every ruleset (the original declaration).
+    members: HashMap<DefId, Vec<RuleId>>,
+    /// The rules of the ruleset whose cost is compiled.
+    set_rules: Vec<RuleId>,
     /// The value of every option: its default or what the problem's `\settings` choose.
     options: HashMap<DefId, DefId>,
+}
+
+fn is_top(e: &CExpr) -> bool {
+    matches!(e, CExpr::Lit(Val::Cost(c)) if c.is_top())
 }
 
 /// A value that can be used in place of its expression without evaluating it twice.
@@ -579,7 +666,7 @@ fn trivial(e: &CExpr) -> bool {
 impl<'t> Compiler<'t> {
     fn new(th: &'t Theory) -> Self {
         let mut chains: HashMap<DefId, Vec<&'static RuleSetDecl<'static>>> = HashMap::new();
-        let mut ir_rules = HashMap::new();
+        let mut ir_rules: HashMap<DefId, &'static IrRule> = HashMap::new();
         for item in th.items() {
             match item.kind {
                 ItemKind::RuleSets(ds) => {
@@ -607,11 +694,22 @@ impl<'t> Compiler<'t> {
                 _ => {}
             }
         }
+        let mut members: HashMap<DefId, Vec<RuleId>> = HashMap::new();
+        for (i, info) in th.info.iter().enumerate() {
+            let refs = ir_rules.get(&info.def).and_then(|r| r.rule_sets);
+            for x in refs.map_or(&[][..], |(_, refs)| refs) {
+                if let Res::Def(DefKind::RuleSet, base) = x.path.res {
+                    members.entry(base).or_default().push(i as RuleId);
+                }
+            }
+        }
         Compiler {
             th,
             map: th.parsed.map,
             chains,
             ir_rules,
+            members,
+            set_rules: Vec::new(),
             diags: Vec::new(),
             reported: Vec::new(),
             rule: None,
@@ -646,6 +744,7 @@ impl<'t> Compiler<'t> {
             let Some(chain) = self.chains.get(&base).cloned() else {
                 continue;
             };
+            self.set_rules = self.members.get(&base).cloned().unwrap_or_default();
             let e = self.rule_set_ref(x, &chain);
             let mut names = Vec::new();
             e.unsupported(&mut names);
@@ -748,7 +847,8 @@ impl<'t> Compiler<'t> {
             {
                 e = CExpr::Unsupported(err);
             }
-            if !d.computes.is_empty() {
+            // (nothing to instantiate if the cost is `top` anyway, e.g. because of an option)
+            if !d.computes.is_empty() && !is_top(&e) {
                 match self.computes(&params, &args, d.computes) {
                     // the cost of the match is only evaluated once all its variables are bound
                     // (with them unbound, it only decides whether to instantiate at all)
@@ -766,7 +866,7 @@ impl<'t> Compiler<'t> {
             }
             // a guard vetoes: the cost is `top` unless it passes (nothing to veto if it is `top`
             // anyway)
-            let top = matches!(e, CExpr::Lit(Val::Cost(c)) if c.is_top());
+            let top = is_top(&e);
             for g in d.guards.iter().rev().filter(|_| !top) {
                 let n = g.segments.last().map_or("?", |s| self.name(s.ident.name));
                 let pass = match n {
@@ -831,35 +931,80 @@ impl<'t> Compiler<'t> {
             if !rule.is_free(sv) {
                 continue;
             }
-            let ExprKind::Call(p, call_args) = c.value.kind else {
-                return Err("`instantiate t = ...` with a value other than a term builder".into());
-            };
-            let builder = match p.res {
-                Res::Builtin(s) => Builder::named(self.name(s)),
-                _ => None,
-            };
-            let Some(builder) = builder else {
-                return Err("`instantiate t = ...` with a value other than a term builder".into());
-            };
-            let mut cargs = Vec::new();
-            for a in call_args {
-                let CallArg::Expr(a) = a else {
-                    return Err("`instantiate t = ...` with a binder argument".into());
-                };
-                let e = self.with_params(params, args.clone(), |cc| cc.expr(a));
+            let supported = |e: CExpr| {
                 let mut names = Vec::new();
                 e.unsupported(&mut names);
-                if let Some(n) = names.into_iter().next() {
-                    return Err(n);
-                }
-                cargs.push(e);
+                names.into_iter().next().map_or(Ok(e), Err)
+            };
+            let mut loops = Vec::new();
+            for l in c.loops {
+                // the definitions are unique, so the loop variables can stay in scope
+                let mut generator = None;
+                let arg =
+                    self.with_params(params, args.clone(), |cc| match cc.generator(l.generator) {
+                        Ok((arg, g)) => {
+                            generator = Some(g);
+                            arg
+                        }
+                        Err(e) => e,
+                    });
+                let arg = supported(arg)?;
+                let Some(generator) = generator else {
+                    return Err(
+                        "an `instantiate` loop over something other than a generator".into(),
+                    );
+                };
+                let slot = self.slot();
+                self.env.insert(l.def, CExpr::Local(slot));
+                loops.push(Loop {
+                    slot,
+                    generator,
+                    arg,
+                });
             }
+            let cond = match c.cond {
+                Some(e) => Some(supported(
+                    self.with_params(params, args.clone(), |cc| cc.expr(e)),
+                )?),
+                None => None,
+            };
+            let call = match c.value.kind {
+                ExprKind::Call(p, call_args) => match p.res {
+                    Res::Builtin(s) => Builder::named(self.name(s)).map(|b| (b, call_args)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let mut cargs = Vec::new();
+            let builder = match call {
+                Some((builder, call_args)) => {
+                    for a in call_args {
+                        let CallArg::Expr(a) = a else {
+                            return Err("`instantiate t = ...` with a binder argument".into());
+                        };
+                        cargs.push(supported(
+                            self.with_params(params, args.clone(), |cc| cc.expr(a)),
+                        )?);
+                    }
+                    builder
+                }
+                None => {
+                    cargs.push(supported(
+                        self.with_params(params, args.clone(), |cc| cc.expr(c.value)),
+                    )?);
+                    Builder::Value
+                }
+            };
             new.push(ComputeStep {
                 sv,
+                loops,
+                cond,
                 builder,
                 args: cargs,
             });
-            svs.push(sv);
+            if !svs.contains(&sv) {
+                svs.push(sv);
+            }
         }
         if new.is_empty() {
             return Ok(svs);
@@ -1127,25 +1272,19 @@ impl<'t> Compiler<'t> {
         }
     }
 
-    /// `sum(x in gen: body)`, `any(..)`, `all(..)`.
-    fn binder(&mut self, name: &str, bd: &'static ir::Binder<'static>) -> CExpr {
-        let kind = match name {
-            "sum" => Fold::Sum,
-            "any" => Fold::Any,
-            "all" => Fold::All,
-            _ => return CExpr::Lit(Val::Err),
-        };
-        let ExprKind::Call(gp, gargs) = bd.generator.kind else {
-            return CExpr::Lit(Val::Err);
+    /// A generator and its argument; instead, `Err` or what is unsupported.
+    fn generator(&mut self, e: &'static IrExpr) -> Result<(CExpr, Gen), CExpr> {
+        let ExprKind::Call(gp, gargs) = e.kind else {
+            return Err(CExpr::Lit(Val::Err));
         };
         let Res::Builtin(gsym) = gp.res else {
-            return CExpr::Lit(Val::Err);
+            return Err(CExpr::Lit(Val::Err));
         };
         let gname = self.name(gsym);
-        let (garg, generator) = if gname == "cut_positions" {
+        Ok(if gname == "cut_positions" {
             let (rule, _) = self.rule.expect("costs are compiled per rule");
             if matches!(rule.find(), Find::None) {
-                return CExpr::Lit(Val::Err);
+                return Err(CExpr::Lit(Val::Err));
             }
             let ops: Option<Vec<_>> = gargs
                 .iter()
@@ -1158,20 +1297,24 @@ impl<'t> Compiler<'t> {
                 })
                 .collect();
             let Some(c) = ops.as_deref().and_then(CutConns::from_ops) else {
-                return CExpr::Unsupported("`cut_positions` of non-constant connectives".into());
+                return Err(CExpr::Unsupported(
+                    "`cut_positions` of non-constant connectives".into(),
+                ));
             };
             // The generator reads the find formula, not an argument.
             (CExpr::Lit(Val::Bool(true)), Gen::CutPositions(c))
         } else if gname == "left_spine" {
             let [CallArg::Expr(t), CallArg::Expr(o)] = gargs else {
-                return CExpr::Lit(Val::Err);
+                return Err(CExpr::Lit(Val::Err));
             };
             let garg = self.expr(t);
             match self.expr(o).as_lit() {
                 Some(Val::Op(op)) => (garg, Gen::LeftSpine(op)),
-                Some(_) => return CExpr::Lit(Val::Err),
+                Some(_) => return Err(CExpr::Lit(Val::Err)),
                 None => {
-                    return CExpr::Unsupported("`left_spine` of a non-constant operator".into());
+                    return Err(CExpr::Unsupported(
+                        "`left_spine` of a non-constant operator".into(),
+                    ));
                 }
             }
         } else {
@@ -1179,7 +1322,7 @@ impl<'t> Compiler<'t> {
                 [CallArg::Expr(e)] => self.expr(e),
                 // the generators of the sequent's formulas take no argument
                 [] => CExpr::Lit(Val::Bool(true)),
-                _ => return CExpr::Lit(Val::Err),
+                _ => return Err(CExpr::Lit(Val::Err)),
             };
             let generator = match gname {
                 "sequent_formulas" => Gen::SequentFormulas,
@@ -1188,11 +1331,27 @@ impl<'t> Compiler<'t> {
                 "sub_terms" => Gen::SubTerms,
                 "super_terms" if matches!(garg, CExpr::Call(B::Find, _)) => Gen::SuperTerms,
                 "super_terms" => {
-                    return CExpr::Unsupported("`super_terms` of a term other than `find`".into());
+                    return Err(CExpr::Unsupported(
+                        "`super_terms` of a term other than `find`".into(),
+                    ));
                 }
-                n => return CExpr::Unsupported(format!("`{n}`")),
+                n => return Err(CExpr::Unsupported(format!("`{n}`"))),
             };
             (garg, generator)
+        })
+    }
+
+    /// `sum(x in gen: body)`, `any(..)`, `all(..)`.
+    fn binder(&mut self, name: &str, bd: &'static ir::Binder<'static>) -> CExpr {
+        let kind = match name {
+            "sum" => Fold::Sum,
+            "any" => Fold::Any,
+            "all" => Fold::All,
+            _ => return CExpr::Lit(Val::Err),
+        };
+        let (garg, generator) = match self.generator(bd.generator) {
+            Ok(g) => g,
+            Err(e) => return e,
         };
         let slot = self.slot();
         let body = self.with_params(&[bd.def], vec![CExpr::Local(slot)], |c| c.expr(bd.body));
@@ -1333,6 +1492,16 @@ impl<'t> Compiler<'t> {
                 CExpr::Unsupported(format!("`{name}` outside of `instantiate t = ...`"))
             }
             "monomials_coprime" => call(B::MonomialsCoprime, args),
+            "product_within" => call(B::ProductWithin { exactly: false }, args),
+            "is_root" => call(B::IsRoot, args),
+            "product_is" => call(B::ProductWithin { exactly: true }, args),
+            "ruleset_applications" => CExpr::Call(
+                B::Applications,
+                self.set_rules
+                    .iter()
+                    .map(|&r| lit(Val::Int(r as i64)))
+                    .collect(),
+            ),
             "poly_lt" | "poly_leq" | "poly_eq" if !matches!(args.len(), 2 | 4 | 5) => {
                 CExpr::Unsupported(format!("`{name}` with {} arguments", args.len()))
             }

@@ -609,7 +609,148 @@ fn multiples_mod_equations(source: &Monomial, target: &Monomial, eqs: &[Poly]) -
     res
 }
 
+/// The solutions of an (in)equation `x^n REL l` in `x`, as linear (in)equations (see
+/// [`TermPool::root_solutions`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Roots {
+    /// `x = r`
+    Eq(BigInt),
+    /// `x <= r`
+    Leq(BigInt),
+    /// `x >= r`
+    Geq(BigInt),
+    /// `-r <= x <= r`
+    Within(BigInt),
+    /// `x <= -r` or `x >= r`
+    Outside(BigInt),
+    /// `x = r` or `x = -r`, for `r > 0`
+    PlusMinus(BigInt),
+}
+
+/// The largest `r` with `r^n <= v`; `None` if there is none (`v < 0` and `n` even).
+fn floor_root(v: &BigInt, n: u32) -> Option<BigInt> {
+    if v.sign() != num_bigint::Sign::Minus {
+        return Some(v.nth_root(n));
+    }
+    if n.is_multiple_of(2) {
+        return None;
+    }
+    // rounded towards 0
+    let r = v.nth_root(n);
+    Some(if &r.pow(n) > v { r - 1 } else { r })
+}
+
+/// The operators [`TermPool::root_bounds`] reads and builds formulas with.
+#[derive(Clone, Copy, Debug)]
+pub struct RootOps {
+    pub eq: OpDeclId,
+    pub leq: OpDeclId,
+    pub geq: OpDeclId,
+    pub and: OpDeclId,
+    pub or: OpDeclId,
+}
+
 impl TermPool {
+    /// `x` and the solutions of the formula `f`, if it is `x^n = l`, `x^n <= l` or `x^n >= l` with
+    /// `n > 1`, `x` no literal and `l` a literal, and it has solutions but not every number is one
+    /// (KeY's `RootsGenerator`). Without `geq`, only `x^n = l` and `x^n <= l`.
+    pub fn root_solutions(
+        &self,
+        f: TermIdx,
+        eq: OpDeclId,
+        leq: OpDeclId,
+        geq: Option<OpDeclId>,
+    ) -> Option<(TermIdx, Roots)> {
+        let &[lhs, rhs] = self.subs_of(f) else {
+            return None;
+        };
+        let l = self.literal_value(rhs)?;
+        let m = self.monomial(lhs)?;
+        let x = *m.parts.first()?;
+        if m.coeff != BigInt::from(1) || m.parts.len() < 2 || m.parts.iter().any(|&p| p != x) {
+            return None;
+        }
+        let n = m.parts.len() as u32;
+        let even = n.is_multiple_of(2);
+        let zero = BigInt::from(0);
+        let op = self[self.op_of(f)].decl();
+        let roots = if op == eq {
+            let r = floor_root(&l, n)?;
+            if r.pow(n) != l {
+                return None;
+            }
+            if even && r != zero {
+                Roots::PlusMinus(r)
+            } else {
+                Roots::Eq(r)
+            }
+        } else if op == leq {
+            let r = floor_root(&l, n)?;
+            match even {
+                true if l == zero => Roots::Eq(r),
+                true => Roots::Within(r),
+                false => Roots::Leq(r),
+            }
+        } else if geq == Some(op) {
+            if even && l <= zero {
+                return None;
+            }
+            let r = floor_root(&l, n)?;
+            let r = if r.pow(n) < l { r + 1 } else { r };
+            if even {
+                Roots::Outside(r)
+            } else {
+                Roots::Geq(r)
+            }
+        } else {
+            return None;
+        };
+        Some((x, roots))
+    }
+
+    /// The formula of the [solutions](Self::root_solutions) of `f`. For `x = r` or `x = -r`, it is
+    /// KeY's formula of the numbers that are *no* solutions: one branch of a cut with it
+    /// contradicts `f`, the other splits into the two solutions.
+    pub fn root_bounds(&mut self, f: TermIdx, ops: RootOps) -> Option<TermIdx> {
+        let (x, roots) = self.root_solutions(f, ops.eq, ops.leq, Some(ops.geq))?;
+        let leq = |p: &mut Self, r: BigInt| p.mk_relation(ops.leq, x, &r);
+        let geq = |p: &mut Self, r: BigInt| p.mk_relation(ops.geq, x, &r);
+        match roots {
+            Roots::Eq(r) => {
+                let r = self.mk_literal(&r).ok()?;
+                self.mk_plain(ops.eq, x, r)
+            }
+            Roots::Leq(r) => leq(self, r),
+            Roots::Geq(r) => geq(self, r),
+            Roots::Within(r) => {
+                let (a, b) = (geq(self, -&r)?, leq(self, r)?);
+                self.mk_plain(ops.and, a, b)
+            }
+            Roots::Outside(r) => {
+                let (a, b) = (leq(self, -&r)?, geq(self, r)?);
+                self.mk_plain(ops.or, a, b)
+            }
+            Roots::PlusMinus(r) => {
+                let (a, b) = (leq(self, -&r - 1)?, geq(self, &r + 1)?);
+                let outside = self.mk_plain(ops.or, a, b)?;
+                let (a, b) = (geq(self, -&r + 1)?, leq(self, r - 1)?);
+                let between = self.mk_plain(ops.and, a, b)?;
+                self.mk_plain(ops.or, outside, between)
+            }
+        }
+    }
+
+    fn mk_relation(&mut self, op: OpDeclId, x: TermIdx, r: &BigInt) -> Option<TermIdx> {
+        let r = self.mk_literal(r).ok()?;
+        self.mk_plain(op, x, r)
+    }
+
+    /// `op(a, b)` for an operator without parameters.
+    pub fn mk_plain(&mut self, op: OpDeclId, a: TermIdx, b: TermIdx) -> Option<TermIdx> {
+        let op = self.mk_op(op, &[], &[]).ok()?;
+        self.mk(op, &[a, b]).ok()
+    }
+
     /// The term of a polynomial, as KeY's `JPolynomial.toTerm`: the constant (unless 0) plus the
     /// sum of the monomials.
     fn mk_polynomial(&mut self, p: &Poly) -> Option<TermIdx> {

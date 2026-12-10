@@ -82,7 +82,8 @@ create_visitor_traits! {
   cost_ty: CostTy<'ir>,
   expr: Expr<'ir>,
   call_arg: CallArg<'ir>,
-  binder: Binder<'ir>
+  binder: Binder<'ir>,
+  for_loop: ForLoop<'ir>
 }
 
 pub fn visit_file<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a File) {
@@ -413,6 +414,12 @@ pub fn visit_rule_set_decl<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a RuleSetD
     }
     for c in x.computes {
         v.visit_expr(c.var);
+        for l in c.loops {
+            v.visit_for_loop(l);
+        }
+        if let Some(cond) = c.cond {
+            v.visit_expr(cond);
+        }
         v.visit_expr(c.value);
     }
     if let Some(inst) = &x.instantiate {
@@ -502,4 +509,10 @@ pub fn visit_binder<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Binder<'a>) {
     v.visit_ident(&x.var);
     v.visit_expr(x.generator);
     v.visit_expr(x.body);
+}
+
+pub fn visit_for_loop<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a ForLoop<'a>) {
+    v.visit_def_id(&x.def);
+    v.visit_ident(&x.var);
+    v.visit_expr(x.generator);
 }

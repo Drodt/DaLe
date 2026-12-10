@@ -588,7 +588,6 @@ fn unsupported_builtins_make_rules_manual_with_a_message() {
             "probe { if no_self_application { 1 } else { 0 } }",
             "`no_self_application`",
         ),
-        ("probe { branch_mult_count(find) }", "`branch_mult_count`"),
         (
             "probe { sum(x in relevant_formulas(find): 1) }",
             "`relevant_formulas`",
@@ -1284,4 +1283,216 @@ fn quotients_of_polynomial_division() {
     // not with the term to avoid in it
     let y = side(pool, side(pool, l, 0), 1);
     assert_eq!(pool.poly_div_coeff(z, x, &[(l, z)], Some(y)), None);
+}
+
+/// The instances of `probeRule`, which has no `\find` and only the free variable `t`, in `seq`.
+fn loop_instances(clauses: &str, seq: &str) -> Vec<String> {
+    let th = int_probe(
+        "",
+        &format!("probe(t: Term<int>) {{ {clauses} if eq(t, t) {{ 7 }} else {{ 0 }} }}"),
+        "\\schemaVar t: int; \\add(eq(t, t) ==>)",
+        "probe(t)",
+        seq,
+    );
+    instances_of(th, "probeRule")
+}
+
+/// The instances of the rule `name`, which has no `\find` and one free variable, in the problem,
+/// as `"<term> = <cost>"` in the order found.
+fn instances_of(mut th: Theory, name: &str) -> Vec<String> {
+    let model = CompiledCosts::new(&th);
+    assert!(model.diags().is_empty(), "{:?}", model.diags());
+    let id = th.rule_named(name).unwrap();
+    let seq = th.problem.clone().unwrap();
+    let rule = &th.rules[id as usize];
+    let b = Bindings::new(rule);
+    let hist = History::default();
+    let mut out = Vec::new();
+    model.instances(
+        &mut th.pool,
+        &mut InstCache::default(),
+        &InstCtx {
+            rule_id: id,
+            rule,
+            seq: &seq,
+            find: None,
+            bindings: &b,
+            hist: &hist,
+        },
+        &mut out,
+    );
+    out.iter()
+        .map(|i| {
+            let t = th.pool.show_term(th.names(), i.terms[0].1).to_string();
+            format!("{t} = {}", i.cost.0)
+        })
+        .collect()
+}
+
+#[test]
+fn instantiation_loops() {
+    let seq = "leq(mul(x, y), z), p(x), leq(y, x) ==> leq(z, z)";
+    let spine = "instantiate t = a { for f in antec_formulas(), a in left_spine(sub(f, 0), mul) ";
+    // every choice, outer loop first, equal terms once
+    assert_eq!(
+        loop_instances(&format!("{spine} }}"), seq),
+        ["x = 7", "y = 7"]
+    );
+    assert_eq!(
+        loop_instances(
+            &format!("{spine} if has_op(f, leq) && !has_op(a, x) }}"),
+            seq
+        ),
+        ["y = 7"]
+    );
+    // alternatives; `sub(f, 1)` is not defined for `p(x)`
+    assert_eq!(
+        loop_instances(
+            &format!(
+                "{spine} if !has_op(a, x) }} instantiate t = sub(f, 1) {{ for f in sequent_formulas() }}"
+            ),
+            seq
+        ),
+        ["y = 7", "z = 7", "x = 7"]
+    );
+    // nothing to choose from
+    assert!(loop_instances("instantiate t = f { for f in succ_formulas() }", "==>").is_empty());
+    // a formula is no integer term
+    assert!(loop_instances("instantiate t = f { for f in antec_formulas() }", seq).is_empty());
+}
+
+/// [`TermPool::root_solutions`] against trying all small numbers.
+#[test]
+fn solutions_of_powers() {
+    use dale_logic::arith_shape::Roots;
+    let th = int_probe(
+        "",
+        "probe { 0 }",
+        "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+        "probe",
+        "==> eq(x, x), leq(x, x), geq(x, x)",
+    );
+    let fs: Vec<TermIdx> = th.problem.clone().unwrap().succedent().to_vec();
+    let mut pool = th.pool;
+    let ops: Vec<_> = fs.iter().map(|&f| pool.op_of(f)).collect();
+    let [eq, leq, geq] = [0, 1, 2].map(|i| pool[ops[i]].decl());
+    let x = pool.subs_of(fs[0])[0];
+    for n in 2..=5u32 {
+        let m = dale_logic::numeral::Monomial {
+            parts: vec![x; n as usize],
+            coeff: 1.into(),
+        };
+        let power = pool.mk_monomial(&m).unwrap();
+        for l in -40i64..=40 {
+            let lit = pool.mk_literal(&l.into()).unwrap();
+            for (k, &op) in ops.iter().enumerate() {
+                let f = pool.mk(op, &[power, lit]).unwrap();
+                let holds = |v: i64| match k {
+                    0 => v.pow(n) == l,
+                    1 => v.pow(n) <= l,
+                    _ => v.pow(n) >= l,
+                };
+                let range = || -50i64..=50;
+                let Some((y, roots)) = pool.root_solutions(f, eq, leq, Some(geq)) else {
+                    // no number or every number
+                    assert!(range().all(|v| holds(v) == holds(0)), "x^{n} {k} {l}");
+                    continue;
+                };
+                assert_eq!(y, x);
+                for v in range() {
+                    let b = pool.mk_literal(&v.into()).unwrap();
+                    let b = pool.literal_value(b).unwrap();
+                    let found = match &roots {
+                        Roots::Eq(r) => b == *r,
+                        Roots::Leq(r) => b <= *r,
+                        Roots::Geq(r) => b >= *r,
+                        Roots::Within(r) => -r <= b && b <= *r,
+                        Roots::Outside(r) => b <= -r || b >= *r,
+                        Roots::PlusMinus(r) => b == *r || b == -r,
+                    };
+                    assert_eq!(found, holds(v), "x^{n} {k} {l} at {v}: {roots:?}");
+                }
+            }
+        }
+    }
+}
+
+/// What `Int` proposes for `cut`, `sign_case_distinction` and `add_non_neg_square`.
+#[test]
+fn case_distinctions_of_int() {
+    let instances = |mode: &str, rule: &str, seq: &str| {
+        let seq = format!("\\settings {{ mode = {mode}; }} {seq}");
+        let th = int_probe(
+            "",
+            "probe { 0 }",
+            "\\schemaVar b: Formula; \\find(b) \\replacewith(b)",
+            "probe",
+            &seq,
+        );
+        instances_of(th, rule)
+    };
+    let square = |rel: &str, l: &str| format!("{rel}(mul(x, x), Z({l}(num))) ==>");
+    for (seq, cuts) in [
+        (
+            square("leq", "_8"),
+            &["and(geq(x, Z(negLit(_2(num)))), leq(x, Z(_2(num)))) = 1020"][..],
+        ),
+        (
+            square("geq", "_8"),
+            &["or(leq(x, Z(negLit(_3(num)))), geq(x, Z(_3(num)))) = 1050"],
+        ),
+        (
+            square("eq", "_4"),
+            &[
+                "or(or(leq(x, Z(negLit(_3(num)))), geq(x, Z(_3(num)))), and(geq(x, Z(negLit(_1(num)))), leq(x, Z(_1(num))))) = 1050",
+            ],
+        ),
+        (square("leq", "_0"), &["eq(x, Z(_0(num))) = 1000"]),
+        // no solutions, or no restriction
+        (square("eq", "_7"), &[]),
+        (square("geq", "_0"), &[]),
+        // not the power of one atom
+        ("leq(mul(x, y), Z(_8(num))) ==>".into(), &[]),
+        // a bound made strict, but not while there is an equation to prove
+        (
+            "geq(x, Z(_2(num))), leq(y, z) ==>".into(),
+            &["eq(x, Z(_2(num))) = 1300"],
+        ),
+        ("geq(x, Z(_2(num))) ==> eq(y, z)".into(), &[]),
+    ] {
+        assert_eq!(instances("modelSearch", "cut", &seq), cuts, "{seq}");
+        for mode in ["basic", "defOps"] {
+            assert!(instances(mode, "cut", &seq).is_empty(), "{mode}: {seq}");
+        }
+    }
+
+    let signs = "geq(mul(x, y), Z(_1(num))), leq(z, Z(_3(num)))";
+    for (seq, expected) in [
+        (
+            format!("{signs} ==>"),
+            &["x = 1200", "y = 1200", "z = 1200"][..],
+        ),
+        // known signs
+        (
+            format!("{signs}, geq(x, Z(_1(num))), leq(y, Z(negLit(_1(num)))) ==>"),
+            &["z = 1200"],
+        ),
+        (
+            format!("{signs}, eq(z, x), geq(x, Z(_0(num))) ==>"),
+            &["x = 1200", "y = 1200"],
+        ),
+        (format!("{signs} ==> eq(x, y)"), &[]),
+    ] {
+        let rule = "sign_case_distinction";
+        assert_eq!(instances("modelSearch", rule, &seq), expected, "{seq}");
+        assert!(instances("defOps", rule, &seq).is_empty(), "{seq}");
+    }
+
+    let seq = "leq(mul(mul(x, y), y), z) ==> eq(mul(mul(z, z), Z(_3(num))), x), p(mul(x, x))";
+    for mode in ["basic", "modelSearch"] {
+        assert_eq!(
+            instances(mode, "add_non_neg_square", seq),
+            ["y = -1400", "z = -1400"]
+        );
+    }
 }

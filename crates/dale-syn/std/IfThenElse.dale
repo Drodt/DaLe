@@ -102,7 +102,7 @@
       \schemaVar then: S;
       \schemaVar els: S;
       \find(eq(ifThenElse(phi, then, els), els))
-      \replacewith(or(phi, eq(then, els)))
+      \replacewith(or(not(phi), eq(then, els)))
       \rulesets(concrete)
       \displayname "ifthenelse_concrete"
     }

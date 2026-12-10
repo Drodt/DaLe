@@ -499,6 +499,40 @@ mod tests {
     }
 
     #[test]
+    fn instantiation_loops_are_checked() {
+        let check = |body: &str| {
+            check_src(&prop_theory(
+                "",
+                &format!("gl(a: Term<Any>, t: Term<Any>) {{ {body} 1 }}"),
+                "gl(x, x)",
+            ))
+        };
+        // a generator sees the variables before it, the condition and the value see all; clauses
+        // for the same variable are alternatives
+        let ok = check(
+            "instantiate t = y { for f in antec_formulas(), y in sub_terms(f) if eq(f, a) && eq(y, a) }
+             instantiate t = f { for f in succ_formulas() }
+             instantiate t = sub(a, 0);",
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+        let errs = check("instantiate t = f { for f in a }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+        let errs = check("instantiate t = f { for f in antec_formulas() if 1 }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+        let errs = check("instantiate a = 1 { for f in antec_formulas() }");
+        assert!(
+            matches!(errs[..], [CheckErr::CostTypeMismatch(..)]),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
     fn ruleset_arguments_are_checked() {
         let costs = "";
         let rulesets = r#"p(t: Term<Formula>, k: Int) { if is_literal(t, not) { k } else { 0 } }"#;

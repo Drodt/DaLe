@@ -189,6 +189,10 @@ const SPLIT: &[Ty] = &[Term, Op, Op, Op, Op];
 /// eliminable definitions (KeY's `LiteralsSmallerThanFeature`, `ClausesSmallerThanFeature`).
 const QUANT2: &[Ty] = &[Term, Term, Op, Op, Op, Op, Op, Op];
 
+/// A formula and the operators `eq`, `leq`, `geq`, `and`, `or` that `root_bounds` looks at and
+/// builds its result with, in this order.
+const ROOT_BOUNDS: &[Ty] = &[Term, Op, Op, Op, Op, Op];
+
 use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 
 /// The builtin catalogue (without everything that deals with programs).
@@ -248,7 +252,12 @@ pub static BUILTINS: &[Builtin] = &[
     b("is_one_literal", &[Term], Bool, Stage::APP),
     b("monomial_reducible", &[Term, Term], Bool, Stage::APP),
     b("monomials_coprime", &[Term, Term], Bool, Stage::APP),
-    // Term builders, only as the value of `instantiate t = value;` (KeY's projections)
+    b("product_within", &[Term, Term, Term], Bool, Stage::APP),
+    b("product_is", &[Term, Term, Term], Bool, Stage::APP),
+    b("is_root", &[Term, Term, Term, Op, Op], Bool, Stage::APP),
+    // Term builders, only as the value of `instantiate t = value` (KeY's projections)
+    b("equation", &[Term, Term, Op], Term, Stage::APP),
+    b("root_bounds", ROOT_BOUNDS, Term, Stage::APP),
     b("coeff_gcd", &[Term, Term], Term, Stage::APP),
     b("divide_poly_down", &[Term, Term], Term, Stage::APP),
     b("divide_poly_up", &[Term, Term], Term, Stage::APP),
@@ -295,7 +304,7 @@ pub static BUILTINS: &[Builtin] = &[
     // The proof history
     b("introduced_symbol_by", &[Any], Bool, Stage::HISTORY),
     b("formula_added_by_rule", &[Any], Bool, Stage::HISTORY),
-    b("branch_mult_count", &[Any], Int, Stage::HISTORY),
+    b("ruleset_applications", &[], Int, Stage::HISTORY),
     // Generators, only usable as `x in generator: body`
     b("sub_terms", &[Term], Gen, Stage::APP),
     b("left_spine", &[Term, Op], Gen, Stage::APP),

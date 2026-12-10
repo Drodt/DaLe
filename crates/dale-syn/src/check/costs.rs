@@ -239,6 +239,21 @@ impl<'ir> Checker<'ir> {
             if !self.is_term_param(c.var) {
                 self.errors.push(CheckErr::InstantiateVar(c.var.id));
             }
+            for l in c.loops {
+                let (tg, _) = self.cost_expr(l.generator);
+                if tg != CTy::Gen && tg != CTy::Err {
+                    self.errors.push(CheckErr::CostTypeMismatch(
+                        l.generator.id,
+                        Ty::Gen,
+                        tg.kind(),
+                    ));
+                }
+                self.cost.locals.insert(l.def, CTy::Term(None));
+            }
+            if let Some(cond) = c.cond {
+                let (tc, _) = self.cost_expr(cond);
+                self.expect(cond.id, tc, CTy::Bool);
+            }
             let (tv, _) = self.cost_expr(c.value);
             if !matches!(tv, CTy::Term(_) | CTy::Err) {
                 self.errors

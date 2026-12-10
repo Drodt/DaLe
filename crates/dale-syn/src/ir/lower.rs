@@ -852,6 +852,15 @@ impl<'ir> LowerCtx<'ir> {
             .map(|c| Compute {
                 span: self.lower_span(&c.span),
                 var: self.arena.alloc(self.lower_expr(&c.var)),
+                loops: {
+                    let loops: Vec<ForLoop<'ir>> =
+                        c.loops.iter().map(|l| self.lower_for_loop(l)).collect();
+                    self.arena.alloc_from_iter(loops)
+                },
+                cond: c
+                    .cond
+                    .as_ref()
+                    .map(|e| &*self.arena.alloc(self.lower_expr(e))),
                 value: self.arena.alloc(self.lower_expr(&c.value)),
             })
             .collect();
@@ -980,6 +989,18 @@ impl<'ir> LowerCtx<'ir> {
             }
         };
         Expr { id, span, kind }
+    }
+
+    fn lower_for_loop(&mut self, l: &raw::ForLoop) -> ForLoop<'ir> {
+        let def = self.resolver.def_id(l.id);
+        let var = self.lower_ident(&l.var);
+        self.defs.insert(def, Def::CostLocal(var));
+        ForLoop {
+            def,
+            span: self.lower_span(&l.span),
+            var,
+            generator: self.arena.alloc(self.lower_expr(&l.generator)),
+        }
     }
 
     fn lower_call_arg(&mut self, a: &raw::CallArg) -> CallArg<'ir> {

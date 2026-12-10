@@ -573,12 +573,25 @@ pub struct Instantiate<'ir> {
 }
 
 /// `instantiate t = value;` of a ruleset: the parameter `t` (the rule passes its free schema
-/// variable) and the term it is instantiated with.
+/// variable) and the term it is instantiated with. With `{ for x in gen, ... if cond }`: one
+/// instance for every choice of the loop variables for which `cond` holds.
 #[derive(Debug, Clone, Copy)]
 pub struct Compute<'ir> {
     pub span: Span,
     pub var: &'ir Expr<'ir>,
     pub value: &'ir Expr<'ir>,
+    /// Empty for `instantiate t = value;`.
+    pub loops: &'ir [ForLoop<'ir>],
+    pub cond: Option<&'ir Expr<'ir>>,
+}
+
+/// `x in generator` of an `instantiate`.
+#[derive(Debug, Clone, Copy)]
+pub struct ForLoop<'ir> {
+    pub def: DefId,
+    pub span: Span,
+    pub var: Ident,
+    pub generator: &'ir Expr<'ir>,
 }
 
 #[derive(Debug, Clone, Copy)]

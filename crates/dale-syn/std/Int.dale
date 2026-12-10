@@ -71,10 +71,9 @@
 
   \options {
     // KeY's treatment of arithmetic. `basic`: `div` and `mod` are only computed on literals and by
-    // polynomial division; `defOps`: their definitions are used as well; `modelSearch`: as
-    // `defOps` for now.
-    // TODO: multiplying inequations (`defOps`, `modelSearch`) and case distinctions
-    // (`modelSearch`).
+    // polynomial division; `defOps`: their definitions are used as well, and inequations are
+    // multiplied if the sequent bounds the product; `modelSearch`: as `defOps`, but it multiplies
+    // more, splits equations to prove, and distinguishes cases (signs, bounds and roots).
     mode = \default basic | defOps | modelSearch;
   }
 
@@ -118,6 +117,10 @@
     const INEQ_ANTISYMM: Cost = -20;
     const INEQ_PULLOUT_GCD_ANTEC: Cost = -10;
     const NONLIN_DIVIDE_INEQUATION: Cost = -1400;
+    const NONLIN_MULTIPLY: Cost = 1000;
+    const NONLIN_SPLIT_EQ: Cost = -100;
+    // KeY's `BRANCH_MULT_CAP`.
+    const MAX_MULTIPLICATIONS: Int = 8;
     const POLY_PULLOUT_GCD: Cost = -2250;
     const POLY_DIVISION: Cost = -2250;
     const MOD_LITERALS: Cost = -4000;
@@ -168,6 +171,36 @@
     // A monomial without coefficient.
     fn non_coeff_monomial(t: Term<int>) -> Bool {
       is_monomial(t) && !(has_op(t, mul) && is_int_literal(sub(t, 1)))
+    }
+    // An atom, possibly with a coefficient.
+    fn linear_monomial(t: Term<int>) -> Bool {
+      is_int_atom(t) || (has_op(t, mul) && is_int_atom(sub(t, 0)) && is_int_literal(sub(t, 1)))
+    }
+    // A normalised integer equation or inequation.
+    fn int_relation(f: Term<Formula>) -> Bool {
+      (has_op(f, leq) || has_op(f, geq) || has_op(f, eq)) && is_int(sub(f, 0))
+        && non_neg_monomial(sub(f, 0)) && is_int(sub(f, 1)) && is_polynomial(sub(f, 1))
+    }
+    // There is a normalised integer equation to prove.
+    fn int_equation_to_prove() -> Bool {
+      any(f in succ_formulas(): has_op(f, eq) && int_relation(f))
+    }
+    // `f` says that `t` has a certain value, is negative or is positive.
+    fn sign_known(t: Term<int>, f: Term<Formula>) -> Bool {
+      (has_op(f, eq) || (has_op(f, leq) && is_neg_literal(sub(f, 1)))
+          || (has_op(f, geq) && pos_literal(sub(f, 1))))
+        && eq(sub(f, 0), t)
+    }
+    // An (in)equation of a product without a coefficient and a literal.
+    fn root_relation(f: Term<Formula>) -> Bool {
+      int_relation(f) && non_coeff_monomial(sub(f, 0)) && is_int_literal(sub(f, 1))
+    }
+    // `x <= l` or `x >= l` with a literal `l`.
+    fn literal_bound(f: Term<Formula>) -> Bool {
+      (has_op(f, leq) || has_op(f, geq)) && is_int_atom(sub(f, 0)) && is_int_literal(sub(f, 1))
+    }
+    fn literal_bonus(t: Term<int>) -> Cost {
+      if is_int_literal(t) { -100 } else { 0 }
     }
     fn no_div_mod(t: Term<int>) -> Bool {
       !contains_op(t, div) && !contains_op(t, mod)
@@ -671,11 +704,89 @@
       guard no_duplicate_app;
       arith(NONLIN_DIVIDE_INEQUATION)
     }
-    // `BASIC` arithmetic: no cross-multiplication, equation splitting or sign cases.
-    inEqSimp_nonLin { top }
-    inEqSimp_nonLin_multiply { top }
-    inEqSimp_split_eq { top }
-    inEqSimp_signCases { top }
+    // Case distinctions: only with `modelSearch`.
+    inEqSimp_nonLin {
+      if mode == modelSearch { NONLIN_MULTIPLY } else { top }
+    }
+    // Multiplying the inequations `left ~ right` (the find) and `facLeft ~ facRight` (KeY's
+    // `setupMultiplyInequations`), each pair once. To keep this finite, only if the product of
+    // the left sides is bounded: it is the left side of an (in)equation of the sequent, or, with
+    // `modelSearch`, a part of one (at a higher cost). `defOps` also only multiplies linear left
+    // sides, and at most `MAX_MULTIPLICATIONS + 1` times on a branch. KeY checks the bound in its
+    // approval, as the sequent may get one later; a cost that reads the sequent is computed
+    // again on every goal.
+    //
+    // KeY's costs are from `NONLIN_MULTIPLY - 200` to `+ 100`, but its queue first holds the rule
+    // without its `\assumes`, at `+ 100`: no multiplication comes before the cuts. So that is
+    // the cost here, and KeY's differences only order the multiplications among themselves.
+    inEqSimp_nonLin_multiply(left: Term<int>, right: Term<int>, facLeft: Term<int>,
+        facRight: Term<int>) {
+      guard no_duplicate_app;
+      let cost = literal_bonus(right) + literal_bonus(facRight);
+      if mode == basic || !non_neg_monomial(left) || !is_polynomial(right)
+          || !non_neg_monomial(facLeft) || !is_polynomial(facRight)
+          || term_smaller_than(find, assumes(0)) {
+        top
+      } else if mode == defOps
+          && !(linear_monomial(left) && linear_monomial(facLeft)
+            && ruleset_applications <= MAX_MULTIPLICATIONS) {
+        top
+      } else if any(f in sequent_formulas(): int_relation(f)
+          && product_is(left, facLeft, sub(f, 0))) {
+        NONLIN_MULTIPLY + 100 + scale(cost, 0.01)
+      } else if mode == modelSearch && any(f in sequent_formulas(): int_relation(f)
+          && product_within(left, facLeft, sub(f, 0))) {
+        NONLIN_MULTIPLY + 100 + scale(cost + 100, 0.01)
+      } else {
+        top
+      }
+    }
+    // Proving an equation by two inequations. KeY also asks for a find at the top level of the
+    // succedent, which the only rule (`splitEquationSucc`) has anyway.
+    inEqSimp_split_eq { NONLIN_SPLIT_EQ }
+    // Case distinctions on the sign of a factor `t` of the left side of an (in)equation in the
+    // antecedent, unless its sign is known or there is an equation to prove (which is split
+    // first).
+    inEqSimp_signCases(t: Term<int>) {
+      guard no_duplicate_app;
+      instantiate t = a {
+        for f in antec_formulas(), a in left_spine(sub(f, 0), mul)
+        if int_relation(f) && is_int_atom(a) && !is_int_literal(a)
+      }
+      if mode != modelSearch {
+        top
+      } else if int_equation_to_prove() || any(f in antec_formulas(): sign_known(t, f)) {
+        top
+      } else {
+        NONLIN_MULTIPLY + 200
+      }
+    }
+    // Cuts with the solutions of an (in)equation `x^n ~ l` of the antecedent, and, to make a bound
+    // `x <= l` or `x >= l` strict, with `x = l`. KeY's approval, which recognises the formulas
+    // again, is not needed: the instances are computed on every goal.
+    override Prop::cut(t: Term<Formula>) {
+      guard no_duplicate_app;
+      instantiate t = root_bounds(f, eq, leq, geq, and, or) {
+        for f in antec_formulas()
+        if root_relation(f)
+      }
+      instantiate t = equation(sub(f, 0), sub(f, 1), eq) {
+        for f in antec_formulas()
+        if literal_bound(f) && !int_equation_to_prove()
+      }
+      if mode != modelSearch {
+        top
+      } else if has_op(t, or) {
+        NONLIN_MULTIPLY + 50
+      } else if has_op(t, and) {
+        NONLIN_MULTIPLY + 20
+      } else if has_op(t, eq) && !any(f in antec_formulas():
+          root_relation(f) && is_root(sub(t, 0), sub(t, 1), f, eq, leq)) {
+        NONLIN_MULTIPLY + 300
+      } else {
+        NONLIN_MULTIPLY
+      }
+    }
     // Dividing an (in)equation on the product `prod = x * y` by a bound of its factor `x`, which
     // bounds the quotient `y`. The signs of the bounds are checked by the `int_*Literal` rulesets
     // of the rules.
@@ -709,8 +820,14 @@
         top
       }
     }
-    // TODO: KeY instantiates `squareFac` with the factors of squares in the sequent.
-    inEqSimp_nonNegSquares { top }
+    // `t * t >= 0`, for every square in the left side of an (in)equation (in all modes).
+    inEqSimp_nonNegSquares(t: Term<int>) {
+      instantiate t = a {
+        for f in sequent_formulas(), a in left_spine(sub(f, 0), mul)
+        if int_relation(f) && !is_int_literal(a) && product_within(a, a, sub(f, 0))
+      }
+      0
+    }
   }
 
   \rules {
@@ -1412,7 +1529,7 @@
       \assumes(leq(multFacLeft, multFacRight) ==>)
       \find(leq(multLeft, multRight) ==>)
       \add(geq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
-      \rulesets(inEqSimp_nonLin_multiply)
+      \rulesets(inEqSimp_nonLin_multiply(multLeft, multRight, multFacLeft, multFacRight))
     }
 
     multiply_2_inEq1 {
@@ -1423,7 +1540,7 @@
       \assumes(geq(multFacLeft, multFacRight) ==>)
       \find(leq(multLeft, multRight) ==>)
       \add(leq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
-      \rulesets(inEqSimp_nonLin_multiply)
+      \rulesets(inEqSimp_nonLin_multiply(multLeft, multRight, multFacLeft, multFacRight))
     }
 
     multiply_2_inEq2 {
@@ -1434,7 +1551,7 @@
       \assumes(leq(multFacLeft, multFacRight) ==>)
       \find(geq(multLeft, multRight) ==>)
       \add(leq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
-      \rulesets(inEqSimp_nonLin_multiply)
+      \rulesets(inEqSimp_nonLin_multiply(multLeft, multRight, multFacLeft, multFacRight))
     }
 
     multiply_2_inEq3 {
@@ -1445,7 +1562,7 @@
       \assumes(geq(multFacLeft, multFacRight) ==>)
       \find(geq(multLeft, multRight) ==>)
       \add(geq(mul(multLeft, multFacLeft), add(add(mul(neg(multRight), multFacRight), mul(multRight, multFacLeft)), mul(multLeft, multFacRight))) ==>)
-      \rulesets(inEqSimp_nonLin_multiply)
+      \rulesets(inEqSimp_nonLin_multiply(multLeft, multRight, multFacLeft, multFacRight))
     }
 
     divide_inEq0 {
@@ -2874,7 +2991,7 @@
         \add(eq(signCasesLeft, Z(_0(num))) ==>);
       "#signCasesLeft is positive":
         \add(geq(signCasesLeft, Z(_1(num))) ==>)
-      \rulesets(inEqSimp_signCases)
+      \rulesets(inEqSimp_signCases(signCasesLeft))
     }
 
     // --------------------------------------------------------------------
@@ -2884,7 +3001,7 @@
     add_non_neg_square {
       \schemaVar squareFac: int;
       \add(geq(mul(squareFac, squareFac), Z(_0(num))) ==>)
-      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonNegSquares)
+      \rulesets(inEqSimp_special_nonLin, inEqSimp_nonNegSquares(squareFac))
     }
 
     // --------------------------------------------------------------------

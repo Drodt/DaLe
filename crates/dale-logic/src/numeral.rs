@@ -281,6 +281,18 @@ impl Monomial {
         Self::difference(&self.parts, &m.parts).len() == self.parts.len()
     }
 
+    /// The parts of the product `a * b` are among the parts of `self` (KeY's
+    /// `variablesSubsume`), or the same if `exactly` (`variablesEqual`).
+    pub fn subsumes_product(&self, a: &Monomial, b: &Monomial, exactly: bool) -> bool {
+        let n = a.parts.len() + b.parts.len();
+        let product: Vec<TermIdx> = a.parts.iter().chain(&b.parts).copied().collect();
+        (if exactly {
+            self.parts.len() == n
+        } else {
+            self.parts.len() >= n
+        }) && Self::difference(&product, &self.parts).is_empty()
+    }
+
     /// The least common reducible of `self` and `by`, divided by `by`
     /// ([`EvalOp::DivideLcrMonomials`]; KeY's `by.divideLCR(self)`); `None` if a coefficient is 0.
     pub fn divide_lcr(&self, by: &Monomial) -> Option<Monomial> {

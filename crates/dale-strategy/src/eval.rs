@@ -18,7 +18,9 @@
 
 use dale_logic::{
     BigInt, Bindings, Find, OpDeclId, PosInTerm, Replace, Rule, Side, SvId, TermIdx, TermOrder,
-    TermPool, arith_shape::PolyCmp, instance_is,
+    TermPool,
+    arith_shape::{PolyCmp, Roots},
+    instance_is,
 };
 use dale_syn::ir::{BinOp, DefId};
 use smallvec::SmallVec;
@@ -113,6 +115,18 @@ pub(crate) enum B {
     /// `monomials_coprime(a, b)`: the monomials have no factor in common (KeY's
     /// `TrivialMonomialLCRFeature`).
     MonomialsCoprime,
+    /// `product_within(a, b, t)`: the factors of the product of the monomials `a` and `b` are among
+    /// those of the monomial `t`, literals aside (KeY's `InEquationMultFeature.totallyBounded`);
+    /// `product_is(a, b, t)`: they are the same (`exactlyBounded`).
+    ProductWithin {
+        exactly: bool,
+    },
+    /// `is_root(x, r, f, eq, leq)`: `x = r` is the only solution of the formula `f` on a power of
+    /// `x` ([`TermPool::root_solutions`]).
+    IsRoot,
+    /// `ruleset_applications`: how many steps of the branch applied one of the rules given as
+    /// arguments (KeY's `BranchMultiplicationCountFeature`).
+    Applications,
     /// `poly_lt(a, b[, ka, kb[, off]])`, ...: `ka * a` compares to `kb * b + off` (KeY's
     /// `PolynomialValuesCmpFeature`); the coefficients are literals or integers.
     Poly(PolyCmp),
@@ -178,6 +192,16 @@ pub(crate) enum Gen {
     SuccFormulas,
 }
 
+/// A compiled `x in generator` of an `instantiate`.
+#[derive(Clone, Debug)]
+pub(crate) struct Loop {
+    /// The local of `x`.
+    pub slot: u32,
+    pub generator: Gen,
+    /// The argument of the generator, as in [`CExpr::Fold`].
+    pub arg: CExpr,
+}
+
 /// What an expression reads beyond the candidate.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Reads {
@@ -235,6 +259,12 @@ impl CExpr {
                 r.sequent = true
             }
             CExpr::Call(B::NotApplied | B::NotAppliedModPos, _) => r.history = true,
+            // `sequent`, as it reads the steps of other rules too: computed on every goal (see
+            // `CostModel::reads_sequent`)
+            CExpr::Call(B::Applications, _) => {
+                r.history = true;
+                r.sequent = true;
+            }
             CExpr::Fold {
                 generator: Gen::SequentFormulas | Gen::AntecFormulas | Gen::SuccFormulas,
                 ..
@@ -898,29 +928,48 @@ impl<'a, 'c> Ev<'a, 'c> {
         }
     }
 
-    fn fold(&mut self, kind: Fold, slot: u32, generator: Gen, arg: &CExpr, body: &CExpr) -> Val {
-        let items: SmallVec<[TermIdx; 8]> = match generator {
+    /// What `generator` yields, with the argument `arg`; `None` if it is not defined.
+    fn items(&mut self, generator: Gen, arg: &CExpr) -> Option<SmallVec<[TermIdx; 8]>> {
+        Some(match generator {
             Gen::SubTerms => match self.eval(arg) {
                 Val::Term(t) => self.pool().subs_of(t).into(),
-                _ => return Val::Err,
+                _ => return None,
             },
             Gen::LeftSpine(op) => match self.eval(arg) {
                 Val::Term(t) => quant::left_spine(self.pool(), t, op),
-                _ => return Val::Err,
+                _ => return None,
             },
             Gen::SuperTerms => {
                 if matches!(self.at, At::None) {
-                    return Val::Err;
+                    return None;
                 }
                 self.ancestors().iter().rev().map(|&(t, _)| t).collect()
             }
             Gen::CutPositions(c) => match (self.formula(), self.side()) {
                 (Some(f), Some(s)) => cut_positions(self.pool(), &c, f, s == Side::Antecedent),
-                _ => return Val::Err,
+                _ => return None,
             },
             Gen::SequentFormulas => self.cx.seq.iter().map(|(_, f)| f).collect(),
             Gen::AntecFormulas => self.cx.seq.antecedent().iter().copied().collect(),
             Gen::SuccFormulas => self.cx.seq.succedent().iter().copied().collect(),
+        })
+    }
+
+    /// Calls `f` for every choice of the variables of `loops`, the first loop outermost. A
+    /// generator that is not defined yields nothing.
+    pub(crate) fn for_each(&mut self, loops: &[Loop], f: &mut dyn FnMut(&mut Self)) {
+        let [l, rest @ ..] = loops else {
+            return f(self);
+        };
+        for t in self.items(l.generator, &l.arg).unwrap_or_default() {
+            self.locals[l.slot as usize] = Val::Term(t);
+            self.for_each(rest, f);
+        }
+    }
+
+    fn fold(&mut self, kind: Fold, slot: u32, generator: Gen, arg: &CExpr, body: &CExpr) -> Val {
+        let Some(items) = self.items(generator, arg) else {
+            return Val::Err;
         };
         let mut sum = Cost::ZERO;
         for t in items {
@@ -1053,6 +1102,19 @@ impl<'a, 'c> Ev<'a, 'c> {
                 },
                 _ => Val::Err,
             },
+            B::IsRoot => match (term(0), term(1), term(2), vs.get(3), vs.get(4)) {
+                (Some(x), Some(r), Some(f), Some(&Val::Op(eq)), Some(&Val::Op(leq))) => {
+                    Val::Bool(match pool.root_solutions(f, eq, leq, None) {
+                        Some((y, Roots::Eq(v))) => x == y && pool.literal_value(r) == Some(v),
+                        _ => false,
+                    })
+                }
+                _ => Val::Err,
+            },
+            B::ProductWithin { exactly } => opt((|| {
+                let m = |i| term(i).and_then(|t| pool.monomial(t));
+                Some(Val::Bool(m(2)?.subsumes_product(&m(0)?, &m(1)?, exactly)))
+            })()),
             B::Poly(cmp) => {
                 let int_arg = |i: usize, default: i64| match vs.get(i) {
                     None => Some(BigInt::from(default)),
@@ -1279,6 +1341,16 @@ impl<'a, 'c> Ev<'a, 'c> {
                 .map_or(Val::Err, Val::Int),
                 _ => Val::Err,
             },
+            B::Applications => {
+                let Some(hist) = self.cx.hist else {
+                    return Val::Err;
+                };
+                let n = hist
+                    .steps()
+                    .filter(|s| vs.contains(&Val::Int(s.rule as i64)))
+                    .count();
+                Val::Int(n as i64)
+            }
             B::NotApplied | B::NotAppliedModPos => {
                 let cx = self.cx;
                 let Some(hist) = cx.hist else {

@@ -663,7 +663,7 @@ RuleSetDecl: RuleSetDecl = {
 
 // The cost, or `instantiate t from gen { cost }` with an optional cost after it (the base cost of
 // the match with `t` unbound; 0 if left out). Before either, any number of
-// `instantiate t = value;` (computed instances).
+// `instantiate t = value;` or `instantiate t = value { for ... if ... }` (computed instances).
 RuleSetBody: (Vec<Compute>, Option<Instantiate>, Expr) = {
     <body:Expr> => (Vec::new(), None, body),
     <i:Instantiate> <body:Expr?> <end: @R> => {
@@ -679,13 +679,31 @@ RuleSetBody: (Vec<Compute>, Option<Instantiate>, Expr) = {
 
 // `instantiate t = coeff_gcd(l, r);`: the rule's free schema variable passed as parameter `t` is
 // instantiated with the one term `value` computes (KeY's instantiation without retry).
+// `instantiate t = a { for f in antec_formulas(), a in sub_terms(f) if is_int(a) }`: one instance
+// for every choice of the loop variables that passes the `if` (KeY's `forEach`).
 Compute: Compute = {
     <start: @L> "instantiate" <var:Expr> "=" <value:Expr> ";" <end: @R> => Compute {
         span: ctx.span(start, end),
         var,
         value,
-    }
+        loops: Vec::new(),
+        cond: None,
+    },
+    <start: @L> "instantiate" <var:Expr> "=" <value:Expr> "{" "for" <first:ForLoop> <rest:("," <ForLoop>)*> <cond:("if" <Expr>)?> "}" <end: @R> => Compute {
+        span: ctx.span(start, end),
+        var,
+        value,
+        loops: std::iter::once(first).chain(rest).collect(),
+        cond,
+    },
 }
+
+ForLoop: ForLoop = <start: @L> <var:Ident> "in" <generator:Expr> <end: @R> => ForLoop {
+    id: ctx.id(),
+    span: ctx.span(start, end),
+    var,
+    generator,
+};
 
 // `instantiate t from triggers(find) { 1000 }`: the instances of the rule's free schema variable
 // passed as parameter `t`, from a generator, each with its cost.
