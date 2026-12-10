@@ -245,7 +245,7 @@
       \schemaVar b: Formula;
       \schemaVar c: Formula;
       \schemaVar d: Formula;
-      \find(imp(imp(b, c), d) ==>)
+      \find(imp(b, imp(c, d)) ==>)
       \replacewith( ==> b);
       \replacewith( ==> c);
       \replacewith(d ==>)
