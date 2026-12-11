@@ -2,10 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "DaLe",
   "scopeName": "source.dale",
-  "fileTypes": [
-    "dale",
-    "theokey"
-  ],
+  "fileTypes": ["dale"],
   "patterns": [
     {
       "include": "#comment"

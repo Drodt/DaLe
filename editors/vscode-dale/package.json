@@ -1,7 +1,7 @@
 {
-  "name": "dale-syntax",
-  "displayName": "DaLe Syntax",
-  "description": "Syntax highlighting for DaLe theory and problem files (.dale, .theokey).",
+  "name": "dale",
+  "displayName": "DaLe",
+  "description": "Syntax highlighting for DaLe theory and problem files (.dale).",
   "version": "0.1.0",
   "publisher": "dale",
   "license": "MIT",
@@ -20,8 +20,7 @@
           "dale"
         ],
         "extensions": [
-          ".dale",
-          ".theokey"
+          ".dale"
         ],
         "configuration": "./language-configuration.json"
       }

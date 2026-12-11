@@ -211,6 +211,6 @@ top = inc("comment", "string", "use", "problem-block", "sorts-block", "signature
           "section-keyword", "clause-keyword", "modifier", "unknown-keyword",
           "item-block", "expression")
 g = {"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-     "name": "DaLe", "scopeName": "source.dale", "fileTypes": ["dale", "theokey"],
+     "name": "DaLe", "scopeName": "source.dale", "fileTypes": ["dale"],
      "patterns": top, "repository": repo}
 json.dump(g, open(sys.argv[1], "w"), indent=2)

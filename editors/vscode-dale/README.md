@@ -1,6 +1,6 @@
 # DaLe syntax highlighting for VS Code
 
-Syntax highlighting for DaLe theory and problem files (`.dale`, and the older `.theokey`).
+Syntax highlighting for DaLe theory and problem files (`.dale`).
 
 It covers:
 
