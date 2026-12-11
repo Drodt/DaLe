@@ -246,6 +246,7 @@ pub static BUILTINS: &[Builtin] = &[
     b("is_polynomial", &[Term], Bool, Stage::APP),
     b("is_monomial", &[Term], Bool, Stage::APP),
     b("is_int_atom", &[Term], Bool, Stage::APP),
+    b("contains_product", &[Term], Bool, Stage::APP),
     b("is_int_literal", &[Term], Bool, Stage::APP),
     b("is_neg_literal", &[Term], Bool, Stage::APP),
     b("is_zero_literal", &[Term], Bool, Stage::APP),

@@ -647,7 +647,9 @@
 
     // ---- division and modulo ----
     polyDivision { arith(POLY_DIVISION) }
-    // Not `0 / 0`, which `polyDiv_zero` would rewrite to itself again and again.
+    // Not `0 / 0`: `polyDiv_zero` would rewrite it to itself, and the second branch of `div_zero`
+    // (to prove `0 != 0`) would be the same goal, again and again. (KeY evaluates `0 / 0` to an
+    // unspecified constant.)
     polyDiv_nonZeroDenom(denom: Term<int>) {
       if is_zero_literal(denom) {
         top
@@ -700,6 +702,19 @@
     }
 
     // ---- non-linear arithmetic ----
+    // No cuts on formulas with a product (the rest of KeY's `cutAllowed`): their products would
+    // stay in the sequent, as facts to multiply and to square. Such a formula is split instead.
+    // Below quantifiers KeY allows these cuts (`cutAllowedBelowQuantifier`).
+    override Prop::beta {
+      if any(t in cut_positions(not, and, or, imp): Prop::cut_allowed(t) && !contains_product(t)) {
+        top
+      } else {
+        Prop::split_cost()
+      }
+    }
+    extend Prop::cut_direct {
+      if not_below_quantifier && contains_product(find) { top } else { 0 }
+    }
     inEqSimp_special_nonLin {
       guard no_duplicate_app;
       arith(NONLIN_DIVIDE_INEQUATION)
@@ -3065,7 +3080,7 @@
       \find(div(Z(_0(num)), divDenom))
       \replacewith(Z(_0(num)));
       \add(==> not(eq(divDenom, Z(_0(num)))))
-      \rulesets(simplify_enlarging)
+      \rulesets(simplify_enlarging, polyDiv_nonZeroDenom(divDenom))
     }
 
     divResZero1 {

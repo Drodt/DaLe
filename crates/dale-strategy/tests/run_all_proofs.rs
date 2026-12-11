@@ -17,8 +17,7 @@
 //! failures are reported together.
 //!
 //! `problems-pending/` (same layout) holds problems that are expected to become provable but are
-//! not yet; run them with `DALE_PROBLEMS_DIR=problems-pending`. `problems-slow/` holds problems
-//! that are proved, but take too long for every test run (use a release build).
+//! not yet; run them with `DALE_PROBLEMS_DIR=problems-pending`.
 //!
 //! Environment:
 //! * `DALE_PROBLEMS`: run only the files whose path (relative to `problems/`) contains this text;

@@ -329,12 +329,21 @@ impl<C: CostModel> Shared<'_, C> {
                     rebuild::best(&env, rebuild::all_candidates(&env, &seq, births, &g.hist))
                 }
                 State::Agenda(ag) => {
-                    ag.refresh(&env, &seq, &g.hist);
+                    ag.refresh(&env, &seq, &g.hist, false);
+                    let best = ag.best(&env, &seq);
                     if self.cfg.check_agendas {
+                        ag.refresh(&env, &seq, &g.hist, true);
                         check_agenda(&env, ag, &seq, &g.hist);
+                        let want = ag.best(&env, &seq);
+                        assert!(
+                            match (&best, &want) {
+                                (Some(a), Some(b)) => a.cmp_key(b) == Ordering::Equal,
+                                (a, b) => a.is_none() && b.is_none(),
+                            },
+                            "a postponed cost changed the choice"
+                        );
                     }
-                    let bases = ag.open_bases(&env, &seq);
-                    (ag.best(&env, &seq), bases)
+                    (best, ag.open_bases(&env, &seq))
                 }
             }
         };

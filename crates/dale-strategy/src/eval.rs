@@ -55,6 +55,8 @@ pub(crate) enum IntShape {
     Polynomial,
     Monomial,
     Atom,
+    /// Not a shape of the term alone: it has a product of two terms that are no literals.
+    ContainsProduct,
     Literal,
     NegLiteral,
     Zero,
@@ -1078,6 +1080,7 @@ impl<'a, 'c> Ev<'a, 'c> {
                     IntShape::Polynomial => pool.is_polynomial(t),
                     IntShape::Monomial => pool.is_monomial(t),
                     IntShape::Atom => pool.is_int_atom(t),
+                    IntShape::ContainsProduct => pool.contains_product(t),
                     IntShape::Literal => pool.is_int_literal(t),
                     IntShape::NegLiteral => pool.is_neg_literal(t),
                     IntShape::Zero => pool.is_digit_literal(t, 0),

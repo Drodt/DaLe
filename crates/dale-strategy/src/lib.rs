@@ -96,6 +96,7 @@
 
 mod agenda;
 mod arith;
+mod bounds;
 mod cache;
 mod candidate;
 mod compiled;

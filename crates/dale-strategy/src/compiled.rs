@@ -23,7 +23,7 @@
 //! `literals_smaller_than`, `clauses_smaller_than`, `matrix`, `binder_prefix`, `eliminable_quantifier`,
 //! `splittable_quantified` (see the `quant` module), the shapes of integer terms and KeY's
 //! arithmetic orders and comparisons (`is_int`, `is_polynomial`, `is_monomial`, `is_int_atom`,
-//! `is_int_literal`, `is_neg_literal`, `is_zero_literal`, `is_one_literal`,
+//! `contains_product`, `is_int_literal`, `is_neg_literal`, `is_zero_literal`, `is_one_literal`,
 //! `monomials_smaller_than`, `atoms_smaller_than`, `monomial_reducible`, `monomials_coprime`, `product_within`, `product_is`, `is_root`, `poly_lt`, `poly_leq`, `poly_eq`; see
 //! [`dale_logic::arith_shape`]), `scale`, `min`,
 //! `max`, `abs`, `directly_below_op_at_idx`, `not_below_quantifier`, `below_binder`,
@@ -83,6 +83,7 @@ use dale_syn::ir::{
 };
 use dale_theory::{Diag, Theory};
 
+use crate::bounds;
 use crate::cost::{Cost, CostCtx, CostModel, InstCtx, Instance};
 use crate::eval::{self, B, CExpr, CutConns, Ev, Fold, Gen, IntShape, Loop, Val};
 use crate::hash::{FxMap, FxSet};
@@ -100,12 +101,13 @@ enum RuleCost {
     Const(Cost),
     /// Evaluated per candidate; `slots` locals. `volatile`: it reads the rest of the sequent or
     /// the history, so it is evaluated on every goal; `sequent`: it reads the rest of the
-    /// sequent.
+    /// sequent; `least`: no candidate costs less (if known, and only of a volatile cost).
     Expr {
         expr: CExpr,
         slots: u32,
         volatile: bool,
         sequent: bool,
+        least: Option<Cost>,
     },
 }
 
@@ -340,6 +342,13 @@ impl CostModel for CompiledCosts {
             self.rules.get(rule as usize),
             Some(RuleCost::Expr { sequent: true, .. })
         )
+    }
+
+    fn least_cost(&self, rule: RuleId) -> Option<Cost> {
+        match self.rules.get(rule as usize) {
+            Some(RuleCost::Expr { least, .. }) => *least,
+            _ => None,
+        }
     }
 
     fn needs_history(&self) -> bool {
@@ -809,6 +818,9 @@ impl<'t> Compiler<'t> {
                 RuleCost::Expr {
                     volatile: r.sequent || r.history,
                     sequent: r.sequent,
+                    least: (r.sequent || r.history)
+                        .then(|| bounds::least(&total))
+                        .flatten(),
                     expr: total,
                     slots: self.slots,
                 }
@@ -1480,6 +1492,7 @@ impl<'t> Compiler<'t> {
             "is_polynomial" => call(B::IntShape(IntShape::Polynomial), args),
             "is_monomial" => call(B::IntShape(IntShape::Monomial), args),
             "is_int_atom" => call(B::IntShape(IntShape::Atom), args),
+            "contains_product" => call(B::IntShape(IntShape::ContainsProduct), args),
             "is_int_literal" => call(B::IntShape(IntShape::Literal), args),
             "is_neg_literal" => call(B::IntShape(IntShape::NegLiteral), args),
             "is_zero_literal" => call(B::IntShape(IntShape::Zero), args),

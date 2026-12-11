@@ -66,6 +66,13 @@
 //! that rule again: the agenda marks the point of the branch it was last brought up to date at
 //! ([`Mark`]), and computes again the costs of the candidates of the rules applied since.
 //!
+//! Such a cost can be expensive: whether to multiply two inequations is a question to every formula
+//! of the sequent, and there are many pairs. But most goals choose a cheap simplification anyway.
+//! So if the model knows a cost that the candidates of a rule are never below
+//! ([`CostModel::least_cost`]), their costs are *postponed* while the goal has a candidate that is
+//! cheaper than that. This does not change the choice. (KeY's queue does the same: it asks about
+//! an application when it gets to the front.)
+//!
 //! The matches of rules with free schema variables are kept apart too, with their cost (which
 //! only decides whether they are kept): they are the bases for instances
 //! ([`Agenda::open_bases`], [`CostModel::instances`]), which the prover computes on every goal.
@@ -207,7 +214,7 @@ impl Ord for HeapItem {
 struct Vol {
     id: u32,
     /// For a volatile rule: its cost as of the agenda's [`mark`](Agenda::mark) (as
-    /// [`Agenda::refresh`] left it); `None` if it has not been computed yet.
+    /// [`Agenda::refresh`] left it); `None` if it has not been computed yet, or was postponed.
     cost: Option<Cost>,
 }
 
@@ -583,35 +590,75 @@ impl Agenda {
     /// Brings the costs of the volatile candidates up to date with the agenda's goal: its sequent
     /// `seq` and its history `hist` (see the module documentation). [`best`](Self::best),
     /// [`candidates`](Self::candidates) and [`open_bases`](Self::open_bases) read them.
+    /// Unless `all`, the costs that cannot matter for `best` are postponed, and `candidates` must
+    /// not be called.
     pub(crate) fn refresh<C: CostModel>(
         &mut self,
         env: &Env<'_, C>,
         seq: &Sequent,
         hist: &History,
+        all: bool,
     ) {
         let mut applied: SmallVec<[RuleId; 4]> = SmallVec::new();
-        let all = !hist.rules_since(&self.mark, |r| {
+        let unknown = !hist.rules_since(&self.mark, |r| {
             if !applied.contains(&r) {
                 applied.push(r);
             }
         });
         self.mark = hist.mark();
+        let mut least = self.heap_top().map(|top| top.cand.key);
         let cands = &self.cands;
-        for list in [&mut self.volatile, &mut self.open] {
-            // dropped ones go on the way
-            list.retain(|v| cands[v.id as usize].is_some());
-            for v in list.iter_mut() {
-                let c = cands[v.id as usize].as_ref().unwrap();
-                if c.volatile
-                    && (all
-                        || v.cost.is_none()
-                        || applied.contains(&c.rule)
-                        || env.costs.reads_sequent(c.rule))
-                {
-                    v.cost = Some(volatile_cost(env, c, seq, hist));
-                }
+        let due = |v: &Vol, c: &Cand| {
+            c.volatile
+                && (unknown
+                    || v.cost.is_none()
+                    || applied.contains(&c.rule)
+                    || env.costs.reads_sequent(c.rule))
+        };
+        // dropped ones go on the way
+        self.open.retain(|v| cands[v.id as usize].is_some());
+        self.volatile.retain(|v| cands[v.id as usize].is_some());
+        for v in &mut self.open {
+            let c = cands[v.id as usize].as_ref().unwrap();
+            if due(v, c) {
+                v.cost = Some(volatile_cost(env, c, seq, hist));
             }
         }
+        // those with a known least cost wait until the others have their costs
+        let mut waiting: Vec<(usize, Cost)> = Vec::new();
+        for (i, v) in self.volatile.iter_mut().enumerate() {
+            let c = cands[v.id as usize].as_ref().unwrap();
+            if due(v, c) {
+                if !all && let Some(bound) = env.costs.least_cost(c.rule) {
+                    v.cost = None;
+                    waiting.push((i, bound + age(env, c.birth)));
+                    continue;
+                }
+                v.cost = Some(volatile_cost(env, c, seq, hist));
+            }
+            lower(&mut least, v, env, c);
+        }
+        for (i, bound) in waiting {
+            // on a tie, the candidates are compared further: only a greater key is out
+            if least.is_some_and(|l| bound > l) {
+                continue;
+            }
+            let v = &mut self.volatile[i];
+            let c = cands[v.id as usize].as_ref().unwrap();
+            v.cost = Some(volatile_cost(env, c, seq, hist));
+            lower(&mut least, v, env, c);
+        }
+    }
+
+    /// The least candidate of the rules that are not volatile.
+    fn heap_top(&mut self) -> Option<&HeapItem> {
+        while let Some(top) = self.heap.peek() {
+            if self.cands[top.id as usize].is_some() {
+                break;
+            }
+            self.heap.pop();
+        }
+        self.heap.peek()
     }
 
     /// The candidate to apply, the least by [`Candidate::cmp_key`], with positions in `seq`, the
@@ -622,20 +669,13 @@ impl Agenda {
         env: &Env<'_, C>,
         seq: &Sequent,
     ) -> Option<Candidate> {
-        let mut best = None;
-        while let Some(top) = self.heap.peek() {
-            if self.cands[top.id as usize].is_none() {
-                self.heap.pop();
-                continue;
-            }
-            best = Some(resolve(&top.cand, seq));
-            break;
-        }
+        let mut best = self.heap_top().map(|top| resolve(&top.cand, seq));
         for v in &self.volatile {
             let Some(c) = &self.cands[v.id as usize] else {
                 continue;
             };
-            let Some(cost) = refreshed(v) else {
+            // postponed: not the least
+            let Some(cost) = v.cost.filter(|c| !c.is_top()) else {
                 continue;
             };
             let key = cost + age(env, c.birth);
@@ -1327,6 +1367,14 @@ fn volatile_cost<C: CostModel>(env: &Env<'_, C>, c: &Cand, seq: &Sequent, hist: 
         bindings: &v.bindings,
         hist: Some(hist),
     })
+}
+
+/// Lowers `least`, the least key so far, to that of the volatile candidate `c`, which `v` is of.
+fn lower<C>(least: &mut Option<Cost>, v: &Vol, env: &Env<'_, C>, c: &Cand) {
+    if let Some(cost) = v.cost.filter(|c| !c.is_top()) {
+        let key = cost + age(env, c.birth);
+        *least = Some(least.map_or(key, |l| l.min(key)));
+    }
 }
 
 /// The cost of the volatile candidate `v` as of the last refresh, `None` if it is [`Cost::TOP`].

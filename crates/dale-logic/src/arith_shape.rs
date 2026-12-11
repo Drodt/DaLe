@@ -174,6 +174,23 @@ impl TermPool {
         !self.is_decl(t, self.add_decl()) && !self.is_decl(t, self.mul_decl())
     }
 
+    /// Whether `t` has a subterm that is a product of two terms that are no literals (the
+    /// opposite of KeY's `notContainsProduct`).
+    pub fn contains_product(&self, t: TermIdx) -> bool {
+        let Some(mul) = self.mul_decl() else {
+            return false;
+        };
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            let subs = self.subs_of(t);
+            if self.decl_of(t) == mul && !subs.iter().any(|&s| self.is_int_literal(s)) {
+                return true;
+            }
+            stack.extend(subs.iter().copied());
+        }
+        false
+    }
+
     /// A monomial in KeY's normal form (`monomial`): an atom, or a left-nested product of atoms
     /// that are no literals, times one last atom (the coefficient, if it is a literal).
     pub fn is_monomial(&self, t: TermIdx) -> bool {

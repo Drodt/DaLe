@@ -1119,6 +1119,17 @@ fn on_int_equations(expr: &str, seq: &str) -> Vec<String> {
 }
 
 #[test]
+fn contains_product() {
+    let got = on_int_equations(
+        "if contains_product(a) { 1 } else { 0 }",
+        "==> eq(x, x), eq(mul(x, y), x), eq(mul(x, Z(_3(num))), x), eq(mul(Z(_3(num)), x), x),
+             eq(add(z, mul(mul(x, y), Z(_3(num)))), x), eq(sub(x, mul(y, y)), x)",
+    );
+    let ones: Vec<bool> = got.iter().map(|s| s.ends_with("= 1")).collect();
+    assert_eq!(ones, [false, true, false, false, true, true], "{got:?}");
+}
+
+#[test]
 fn integer_shapes() {
     // monomial 1, polynomial 10, atom 100, literal 1000, negative literal 10000, zero 100000,
     // one 1000000

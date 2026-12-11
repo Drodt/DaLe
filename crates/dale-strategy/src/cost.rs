@@ -114,6 +114,13 @@ pub trait CostModel {
         self.is_volatile(rule)
     }
 
+    /// A cost that no candidate of the [volatile](Self::is_volatile) rule `rule` is below, if one
+    /// is known. On a goal that has a cheaper candidate anyway, the agenda then does not compute
+    /// the costs of the rule's candidates (see [`Agenda`](crate::Agenda)).
+    fn least_cost(&self, _rule: RuleId) -> Option<Cost> {
+        None
+    }
+
     /// Whether some cost reads the [`History`] ([`CostCtx::hist`]); if not, the prover does not
     /// keep it.
     fn needs_history(&self) -> bool {

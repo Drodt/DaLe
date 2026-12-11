@@ -8,16 +8,20 @@ use common::*;
 use dale_logic::StepId;
 use dale_strategy::*;
 
-/// Proves `seq` with `mode`: whether it closed, and the applied rules.
-fn prove(mode: &str, max_steps: usize, seq: &str) -> (bool, Vec<String>) {
-    let mut th = prop_problem_with(
+fn problem(mode: &str, seq: &str) -> dale_theory::Theory {
+    prop_problem_with(
         "\\use std::Int::*;
          \\functions { a -> int; b -> int; c -> int; d -> int; e -> int; }",
         &format!(
             "\\use std::FOL::*; \\use std::Eq::*; \\use std::Int::*;
              \\settings {{ mode = {mode}; }} {seq}"
         ),
-    );
+    )
+}
+
+/// Proves `seq` with `mode`: whether it closed, and the applied rules.
+fn prove(mode: &str, max_steps: usize, seq: &str) -> (bool, Vec<String>) {
+    let mut th = problem(mode, seq);
     let s = th.problem.clone().unwrap();
     let costs = CompiledCosts::new(&th);
     let cfg = Config {
@@ -31,6 +35,95 @@ fn prove(mode: &str, max_steps: usize, seq: &str) -> (bool, Vec<String>) {
         .map(|r| th.name(th.info[r as usize].name).to_string())
         .collect();
     (out.closed, rules)
+}
+
+/// `\assumes` pairs with expensive costs: postponing them, the proof is that of a search that
+/// computes every cost on every goal.
+#[test]
+fn postponed_costs() {
+    for seq in [
+        "geq(a, Z(_2(num))), geq(b, c), geq(mul(a, c), d) ==> geq(mul(a, b), d)",
+        "==> and(geq(mul(a, a), a), equiv(eq(mul(a, a), Z(_1(num))),
+             or(eq(a, Z(_1(num))), eq(a, Z(negLit(_1(num)))))))",
+        "geq(mul(a, b), Z(_1(num))), geq(mul(c, d), Z(_1(num))), geq(mul(a, c), Z(_1(num)))
+         ==> geq(mul(b, d), Z(_1(num)))",
+    ] {
+        let mut th = problem("modelSearch", seq);
+        let s = th.problem.clone().unwrap();
+        let costs = CompiledCosts::new(&th);
+        let postponed = (0..th.rules.len() as u32)
+            .filter(|&r| {
+                th.name(th.info[r as usize].name)
+                    .starts_with("multiply_2_inEq")
+            })
+            .map(|r| costs.least_cost(r))
+            .collect::<Vec<_>>();
+        // `NONLIN_MULTIPLY + 100`, and at most 2 less for literals
+        assert_eq!(postponed, [Some(Cost(1098)); 4]);
+        let mut runs = [(true, true), (false, false)].map(|(incremental, check_agendas)| {
+            let cp = th.pool.checkpoint();
+            let cfg = Config {
+                max_steps: 400,
+                incremental,
+                check_agendas,
+                ..Config::default()
+            };
+            let out = prove_theory(&mut th, &costs, s.clone(), &cfg);
+            th.pool.rollback(cp).unwrap();
+            let steps = (0..out.tree.num_steps())
+                .map(|i| out.tree.step(StepId::from_usize(i)))
+                .map(|s| (s.node(), s.application().rule))
+                .collect::<Vec<_>>();
+            (out.closed, steps)
+        });
+        assert!(runs[0].0, "{seq}");
+        let [a, b] = &mut runs;
+        assert_eq!(a, b, "{seq}");
+    }
+}
+
+/// No cut on a formula with a product: the conjunction is split. Linear formulas are cut on.
+#[test]
+fn no_cuts_on_products() {
+    let used = |rules: &[String], r: &str| rules.iter().any(|x| x == r);
+    let (closed, rules) = prove(
+        "modelSearch",
+        500,
+        "==> and(geq(mul(a, a), Z(_0(num))), geq(mul(b, b), Z(_0(num))))",
+    );
+    assert!(closed && used(&rules, "andRight"), "{rules:?}");
+    assert!(!used(&rules, "cut_direct"), "{rules:?}");
+    let (closed, rules) = prove(
+        "modelSearch",
+        500,
+        "geq(a, Z(_2(num))), geq(b, Z(_2(num)))
+         ==> and(geq(mul(a, Z(_2(num))), Z(_1(num))), geq(b, Z(_1(num))))",
+    );
+    assert!(closed, "{rules:?}");
+    let (_, rules) = prove("modelSearch", 20, "==> and(geq(a, c), geq(b, c))");
+    assert!(used(&rules, "cut_direct"), "{rules:?}");
+}
+
+/// `0 / 0` has no value: `div_zero` leaves it alone, instead of coming back to the same goal.
+#[test]
+fn zero_by_zero() {
+    let zero = "Z(_0(num))";
+    let (closed, rules) = prove(
+        "defOps",
+        200,
+        &format!("==> eq(div({zero}, {zero}), {zero})"),
+    );
+    assert!(
+        !closed && !rules.iter().any(|r| r == "div_zero"),
+        "{rules:?}"
+    );
+    assert!(rules.len() < 200, "{rules:?}");
+    let (closed, rules) = prove(
+        "defOps",
+        200,
+        &format!("==> or(eq(a, {zero}), eq(div({zero}, a), {zero}))"),
+    );
+    assert!(closed, "{rules:?}");
 }
 
 fn multiplications(rules: &[String]) -> usize {

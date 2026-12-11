@@ -45,10 +45,20 @@
       pure_pos_d_path(not, and, or, imp, equiv)
     }
 
-    // A formula worth a `cut_direct`: an atom other than `true`/`false`. Without quantifiers or
-    // programs this is all of KeY's `cutAllowed`.
+    // A formula worth a `cut_direct`: an atom other than `true`/`false`. Without quantifiers,
+    // programs or integers (see `Int`) this is all of KeY's `cutAllowed`.
     fn cut_allowed(t: Term<Formula>) -> Bool {
       is_atom(t, true, false, not, and, or, imp, equiv)
+    }
+
+    // The cost of splitting the find formula (KeY's `beta`, without the veto if a cut is
+    // possible): prefer formulas with a branch of positive literals only, with many positive
+    // literals, and with few formulas per branch.
+    fn split_cost() -> Cost {
+      DEFAULT + 20
+        + (if pure_pos_path() { PREFER + 300 } else { 0 })
+        + scale(pos_d_path(), -3.0)
+        + scale(max_d_path(), 10.0)
     }
 
     // Shared by `replace_known_left` and `replace_known_right`: only applicable if the
@@ -103,16 +113,12 @@
     alpha { DECOMPOSE }
 
     // Branching rules. If the formula has an atom where splitting it would branch anyway,
-    // `cut_direct` on that atom is used instead. Otherwise prefer formulas with a branch of
-    // positive literals only, with many positive literals, and with few formulas per branch.
+    // `cut_direct` on that atom is used instead.
     beta {
       if any(t in cut_positions(not, and, or, imp): cut_allowed(t)) {
         top
       } else {
-        DEFAULT + 20
-          + (if pure_pos_path() { PREFER + 300 } else { 0 })
-          + scale(pos_d_path(), -3.0)
-          + scale(max_d_path(), 10.0)
+        split_cost()
       }
     }
 
