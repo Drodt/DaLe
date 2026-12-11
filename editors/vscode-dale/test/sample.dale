@@ -1,0 +1,46 @@
+// Highlighting sample covering most of the DaLe syntax.
+\module Ext;
+
+\module Inline {
+  \theory Ints {
+    \use Base::Prop::{Formula, and as conj};
+    \sorts {
+      \top Any;
+      int;
+      nat \extends int;
+      Seq<E>;
+    }
+    \functions {
+      \rigid \unique zero -> nat;
+      \boundVar all<S> {S: 0}(Formula) -> Formula;
+      len<E>(Seq<E>) -> int;
+    }
+    \predicates { \rigid lt(int, int); p; }
+    \costs {
+      const BASE: Cost = -100;
+      fn weight(n: Int, s: Term<int>) -> Cost {
+        let k = n * 2; if k >= 3 && !matched_assumes { BASE + 1.5 } else { sum(x in subterms(s): depth(x)) }
+      }
+    }
+    \rulesets {
+      extend Base::alpha(r: Int) \stage(early) { guard ready; weight(r, find) }
+      override beta { top }
+    }
+    \rules {
+      andLeft {
+        \schemaVar a: Formula;
+        \schemaVar xs: Seq<int>;
+        \find(and(a, a) ==>)
+        "left": \replacewith(a ==>) \add(==> a);
+        "right": \replacewith(==> a)
+        \rulesets(alpha(2))
+        \displayname "andLeft"
+      }
+    }
+  }
+}
+
+\problem {
+  \use Inline::Ints::*;
+  lt(zero, zero) ==> all<int>(var(0)), p
+}

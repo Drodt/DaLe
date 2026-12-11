@@ -1,0 +1,37 @@
+{
+  "name": "dale-syntax",
+  "displayName": "DaLe Syntax",
+  "description": "Syntax highlighting for DaLe theory and problem files (.dale, .theokey).",
+  "version": "0.1.0",
+  "publisher": "dale",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "dale",
+        "aliases": [
+          "DaLe",
+          "dale"
+        ],
+        "extensions": [
+          ".dale",
+          ".theokey"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "dale",
+        "scopeName": "source.dale",
+        "path": "./syntaxes/dale.tmLanguage.json"
+      }
+    ]
+  }
+}
