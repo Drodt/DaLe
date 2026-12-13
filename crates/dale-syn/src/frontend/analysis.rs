@@ -98,8 +98,8 @@ pub struct SymbolInfo {
     pub def: Option<Span>,
     /// The whole declaration, where the syntax tree has a span for it.
     pub decl: Option<Span>,
-    /// Where the declaration is: the path of its theory (`std::Prop`), or the declaration it
-    /// belongs to (``rule `and_left` ``).
+    /// Where the declaration is, as Markdown: the path of its theory in backticks
+    /// (`` `std::Prop` ``), or the declaration it belongs to (``rule `and_left` ``).
     pub container: Option<String>,
     /// The declaration as source text (`\\rigid and(Formula, Formula) -> Formula`, `const CLOSE:
     /// Cost = -15000;`), possibly shortened.
@@ -889,12 +889,12 @@ mod tests {
         );
         assert_eq!(Some("the base"), k.doc.as_deref());
         assert_eq!("K", a.sources.snippet(k.def.unwrap()));
-        assert_eq!(Some("T"), k.container.as_deref());
+        assert_eq!(Some("`T`"), k.container.as_deref());
 
         let and = at(&a, SRC, "and(b", 0).unwrap();
         assert_eq!(SymbolKind::Operator, and.kind);
         assert_eq!("\\rigid and(Formula, Formula) -> Formula", and.signature);
-        assert_eq!(Some("std::Prop"), and.container.as_deref());
+        assert_eq!(Some("`std::Prop`"), and.container.as_deref());
         let (path, _) = a.sources.location(and.def.unwrap()).unwrap();
         assert!(path.ends_with("std/Prop.dale"), "{}", path.display());
 

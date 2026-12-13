@@ -114,6 +114,15 @@ pub trait CostModel {
         self.is_volatile(rule)
     }
 
+    /// Whether the cost of the candidate `cx` of a [volatile](Self::is_volatile) rule is
+    /// [`Cost::TOP`] on every goal that has its formulas: whatever the history says, as the cost
+    /// only reads it to veto (the guards). The agenda then drops the candidate when it is found,
+    /// instead of computing its cost on goal after goal. `cx.hist` is `None`. The default says
+    /// no, which is always right.
+    fn always_top(&self, _cx: &CostCtx<'_>) -> bool {
+        false
+    }
+
     /// A cost that no candidate of the [volatile](Self::is_volatile) rule `rule` is below, if one
     /// is known. On a goal that has a cheaper candidate anyway, the agenda then does not compute
     /// the costs of the rule's candidates (see [`Agenda`](crate::Agenda)).

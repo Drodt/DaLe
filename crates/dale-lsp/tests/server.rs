@@ -314,7 +314,7 @@ fn hover_shows_kind_signature_and_value() {
     assert!(h.contains("*operator* in `std::Prop`"), "{h}");
     let h = c.hover(&root, pos(ROOT, "(b)", 0, 1)).unwrap();
     assert!(h.contains("\\schemaVar b: Formula"), "{h}");
-    assert!(h.contains("*schema variable* in `rule `r``"), "{h}");
+    assert!(h.contains("*schema variable* in rule `r`"), "{h}");
     let h = c.hover(&root, pos(ROOT, "p(c)", 0, 2)).unwrap();
     assert!(h.contains("c -> S"), "{h}");
     assert!(h.contains("the constant"), "{h}");

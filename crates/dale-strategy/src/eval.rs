@@ -276,6 +276,36 @@ impl CExpr {
         r
     }
 
+    /// `self` with every guard passing: `no_duplicate_app` and its kin are `true`.
+    pub(crate) fn without_guards(&self) -> CExpr {
+        let rec = |x: &CExpr| Box::new(x.without_guards());
+        match self {
+            CExpr::Call(B::NotApplied | B::NotAppliedModPos, _) => CExpr::Lit(Val::Bool(true)),
+            CExpr::Lit(_) | CExpr::Local(_) | CExpr::Sv(_) | CExpr::Unsupported(_) => self.clone(),
+            CExpr::Call(b, args) => {
+                CExpr::Call(*b, args.iter().map(|a| a.without_guards()).collect())
+            }
+            CExpr::Neg(x) => CExpr::Neg(rec(x)),
+            CExpr::Not(x) => CExpr::Not(rec(x)),
+            CExpr::Bin(op, a, b) => CExpr::Bin(*op, rec(a), rec(b)),
+            CExpr::If(c, a, b) => CExpr::If(rec(c), rec(a), rec(b)),
+            CExpr::Let(s, a, b) => CExpr::Let(*s, rec(a), rec(b)),
+            CExpr::Fold {
+                kind,
+                slot,
+                generator,
+                arg,
+                body,
+            } => CExpr::Fold {
+                kind: *kind,
+                slot: *slot,
+                generator: *generator,
+                arg: rec(arg),
+                body: rec(body),
+            },
+        }
+    }
+
     /// Calls `f` on `self` and every subexpression.
     fn walk(&self, f: &mut impl FnMut(&CExpr)) {
         f(self);

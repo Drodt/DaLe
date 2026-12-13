@@ -101,13 +101,16 @@ enum RuleCost {
     Const(Cost),
     /// Evaluated per candidate; `slots` locals. `volatile`: it reads the rest of the sequent or
     /// the history, so it is evaluated on every goal; `sequent`: it reads the rest of the
-    /// sequent; `least`: no candidate costs less (if known, and only of a volatile cost).
+    /// sequent; `least`: no candidate costs less (if known, and only of a volatile cost);
+    /// `unguarded`: if the cost only reads the history through its guards, the cost with the
+    /// guards passing (see [`CostModel::always_top`]).
     Expr {
         expr: CExpr,
         slots: u32,
         volatile: bool,
         sequent: bool,
         least: Option<Cost>,
+        unguarded: Option<CExpr>,
     },
 }
 
@@ -342,6 +345,20 @@ impl CostModel for CompiledCosts {
             self.rules.get(rule as usize),
             Some(RuleCost::Expr { sequent: true, .. })
         )
+    }
+
+    fn always_top(&self, cx: &CostCtx<'_>) -> bool {
+        match &self.rules[cx.rule_id as usize] {
+            RuleCost::Expr {
+                unguarded: Some(expr),
+                slots,
+                ..
+            } => {
+                let v = Ev::new(cx, &self.order, &self.trigger_ops, *slots).eval(expr);
+                eval::to_cost(v).is_none_or(|c| c.is_top())
+            }
+            _ => false,
+        }
     }
 
     fn least_cost(&self, rule: RuleId) -> Option<Cost> {
@@ -821,6 +838,7 @@ impl<'t> Compiler<'t> {
                     least: (r.sequent || r.history)
                         .then(|| bounds::least(&total))
                         .flatten(),
+                    unguarded: (r.history && !r.sequent).then(|| total.without_guards()),
                     expr: total,
                     slots: self.slots,
                 }

@@ -73,6 +73,13 @@
 //! cheaper than that. This does not change the choice. (KeY's queue does the same: it asks about
 //! an application when it gets to the front.)
 //!
+//! A cost that only reads the history reads it to veto, and the branch only grows: once the cost
+//! is `top`, it stays `top`, and is not computed again.
+//!
+//! A volatile cost that only reads the history to veto (a guard such as `no_duplicate_app`) can be
+//! `top` whatever the history ([`CostModel::always_top`]): such a candidate is dropped when it is
+//! found, as one of a rule that is not volatile would be.
+//!
 //! The matches of rules with free schema variables are kept apart too, with their cost (which
 //! only decides whether they are kept): they are the bases for instances
 //! ([`Agenda::open_bases`], [`CostModel::instances`]), which the prover computes on every goal.
@@ -609,11 +616,16 @@ impl Agenda {
         let mut least = self.heap_top().map(|top| top.cand.key);
         let cands = &self.cands;
         let due = |v: &Vol, c: &Cand| {
-            c.volatile
-                && (unknown
-                    || v.cost.is_none()
-                    || applied.contains(&c.rule)
-                    || env.costs.reads_sequent(c.rule))
+            if !c.volatile {
+                return false;
+            }
+            if env.costs.reads_sequent(c.rule) {
+                return true;
+            }
+            // the history only grows, and only vetoes: `top` stays `top` on the branch
+            unknown
+                || v.cost
+                    .is_none_or(|x| !x.is_top() && applied.contains(&c.rule))
         };
         // dropped ones go on the way
         self.open.retain(|v| cands[v.id as usize].is_some());
@@ -1207,18 +1219,21 @@ impl Agenda {
         // the cost of a volatile rule's candidate is computed on every goal instead
         let volatile = env.costs.is_volatile(rule);
         let open = env.is_open(rule);
-        let cost = if volatile {
-            Cost::ZERO
+        let cx = CostCtx {
+            pool: env.pool,
+            rule_id: rule,
+            rule: &env.rules[rule as usize],
+            seq: bx.seq,
+            find: pos.as_ref(),
+            bindings: &bindings,
+            hist: None,
+        };
+        let cost = if !volatile {
+            env.costs.cost(&cx)
+        } else if env.costs.always_top(&cx) {
+            Cost::TOP
         } else {
-            env.costs.cost(&CostCtx {
-                pool: env.pool,
-                rule_id: rule,
-                rule: &env.rules[rule as usize],
-                seq: bx.seq,
-                find: pos.as_ref(),
-                bindings: &bindings,
-                hist: None,
-            })
+            Cost::ZERO
         };
         if cost.is_top() {
             return;

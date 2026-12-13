@@ -37,8 +37,8 @@ fn prove(mode: &str, max_steps: usize, seq: &str) -> (bool, Vec<String>) {
     (out.closed, rules)
 }
 
-/// `\assumes` pairs with expensive costs: postponing them, the proof is that of a search that
-/// computes every cost on every goal.
+/// `\assumes` pairs with expensive costs: postponing them, or dropping those that are `top`
+/// anyway, the proof is that of a search that computes every cost on every goal.
 #[test]
 fn postponed_costs() {
     for seq in [
@@ -47,6 +47,10 @@ fn postponed_costs() {
              or(eq(a, Z(_1(num))), eq(a, Z(negLit(_1(num)))))))",
         "geq(mul(a, b), Z(_1(num))), geq(mul(c, d), Z(_1(num))), geq(mul(a, c), Z(_1(num)))
          ==> geq(mul(b, d), Z(_1(num)))",
+        // equations: candidates of `apply_eq_monomials` whose cost is `top` whatever the guard
+        // says are dropped when found
+        "eq(mul(a, b), add(c, Z(_1(num)))), eq(mul(a, c), d)
+         ==> eq(mul(mul(a, b), c), add(mul(c, c), c))",
     ] {
         let mut th = problem("modelSearch", seq);
         let s = th.problem.clone().unwrap();
