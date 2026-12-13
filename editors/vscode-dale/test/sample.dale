@@ -15,7 +15,19 @@
       \boundVar all<S> {S: 0}(Formula) -> Formula;
       len<E>(Seq<E>) -> int;
     }
-    \predicates { \rigid lt(int, int); p; }
+    \predicates { \rigid \eval(lt) lt(int, int); p; }
+    \options {
+      mode = \default basic | defOps | modelSearch;
+    }
+    \termorder {
+      \literal num, _0, _1, Z < neg < add < mul;
+      \sort int;
+    }
+    \triggers {
+      \quantifiers all;
+      \forbidden lt, Base::Prop::and;
+      \branches ifThenElse(1, 2);
+    }
     \costs {
       const BASE: Cost = -100;
       fn weight(n: Int, s: Term<int>) -> Cost {
@@ -25,14 +37,19 @@
     \rulesets {
       extend Base::alpha(r: Int) \stage(early) { guard ready; weight(r, find) }
       override beta { top }
+      inst { instantiate t from triggers(find) { 1000 } }
+      comp { instantiate t = a { for f in antec_formulas(), a in sub_terms(f) if is_int(a) } 0 }
     }
     \rules {
       andLeft {
         \schemaVar a: Formula;
         \schemaVar xs: Seq<int>;
+        \sortVar S;
+        \skolemVar[definitional] sk: S;
         \find(and(a, a) ==>)
         "left": \replacewith(a ==>) \add(==> a);
         "right": \replacewith(==> a)
+        \varcond(\notFreeIn(a, 1), \isNumberLiteral(xs))
         \rulesets(alpha(2))
         \displayname "andLeft"
       }
@@ -42,5 +59,6 @@
 
 \problem {
   \use Inline::Ints::*;
+  \settings { mode = defOps; }
   lt(zero, zero) ==> all<int>(var(0)), p
 }

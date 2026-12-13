@@ -2,7 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "DaLe",
   "scopeName": "source.dale",
-  "fileTypes": ["dale"],
+  "fileTypes": [
+    "dale"
+  ],
   "patterns": [
     {
       "include": "#comment"
@@ -30,6 +32,15 @@
     },
     {
       "include": "#costs-block"
+    },
+    {
+      "include": "#termorder-block"
+    },
+    {
+      "include": "#triggers-block"
+    },
+    {
+      "include": "#options-block"
     },
     {
       "include": "#module-keyword"
@@ -134,16 +145,37 @@
       ]
     },
     "modifier": {
-      "name": "storage.modifier.dale",
-      "match": "\\\\(?:rigid|unique|skolem|boundVar|formula|meta|top)\\b"
+      "patterns": [
+        {
+          "match": "(\\\\eval)\\s*(\\()\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(\\))",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.dale"
+            },
+            "2": {
+              "name": "punctuation.section.parens.begin.dale"
+            },
+            "3": {
+              "name": "support.function.builtin.dale"
+            },
+            "4": {
+              "name": "punctuation.section.parens.end.dale"
+            }
+          }
+        },
+        {
+          "name": "storage.modifier.dale",
+          "match": "\\\\(?:rigid|unique|skolem|boundVar|subst|eval|formula|meta|top)\\b"
+        }
+      ]
     },
     "clause-keyword": {
       "name": "keyword.other.clause.dale",
-      "match": "\\\\(?:schemaVar|assumes|find|replacewith|add|closegoal|rulesets|displayname|stage|extends)\\b"
+      "match": "\\\\(?:schemaVar|skolemVar|sortVar|assumes|find|replacewith|add|closegoal|varcond|rulesets|displayname|stage|extends)\\b"
     },
     "section-keyword": {
       "name": "storage.type.section.dale",
-      "match": "\\\\(?:sorts|operators|functions|predicates|datatypes|axioms|rules|rulesets|costs)\\b"
+      "match": "\\\\(?:sorts|operators|functions|predicates|datatypes|axioms|rules|rulesets|costs|termorder|triggers|options|settings)\\b"
     },
     "unknown-keyword": {
       "name": "invalid.illegal.keyword.dale",
@@ -153,11 +185,11 @@
       "patterns": [
         {
           "name": "keyword.control.dale",
-          "match": "\\b(?:if|else|let|in)\\b"
+          "match": "\\b(?:if|else|let|in|for)\\b"
         },
         {
           "name": "keyword.other.dale",
-          "match": "\\b(?:guard|extend|override|as)\\b"
+          "match": "\\b(?:guard|instantiate|from|extend|override|as)\\b"
         },
         {
           "name": "storage.type.dale",
@@ -530,6 +562,94 @@
           ]
         },
         {
+          "begin": "(\\\\skolemVar)\\s*(?:(\\[)\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(\\]))?\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            },
+            "2": {
+              "name": "punctuation.definition.attribute.begin.dale"
+            },
+            "3": {
+              "name": "storage.modifier.dale"
+            },
+            "4": {
+              "name": "punctuation.definition.attribute.end.dale"
+            },
+            "5": {
+              "name": "variable.parameter.schema.dale"
+            },
+            "6": {
+              "name": "punctuation.separator.colon.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.schemavar.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "include": "#sort"
+            }
+          ]
+        },
+        {
+          "begin": "(\\\\sortVar)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.sortvar.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "include": "#sort"
+            }
+          ]
+        },
+        {
+          "begin": "(\\\\varcond)\\s*(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            },
+            "2": {
+              "name": "punctuation.section.parens.begin.dale"
+            }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.dale"
+            }
+          },
+          "name": "meta.varcond.dale",
+          "patterns": [
+            {
+              "name": "support.function.varcond.dale",
+              "match": "\\\\(?:notFreeIn|isNumberLiteral)\\b"
+            },
+            {
+              "include": "#expression"
+            }
+          ]
+        },
+        {
           "match": "(\\\"[^\\\"\\n]*\\\")\\s*(:)",
           "captures": {
             "1": {
@@ -802,6 +922,304 @@
         }
       ]
     },
+    "termorder-block": {
+      "begin": "(\\\\termorder)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.section.dale"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.dale"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.dale"
+        }
+      },
+      "name": "meta.termorder.dale",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "(\\\\literal)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.termorder.literal.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "keyword.operator.comparison.dale",
+              "match": "<"
+            },
+            {
+              "name": "punctuation.separator.comma.dale",
+              "match": ","
+            },
+            {
+              "name": "punctuation.separator.path.dale",
+              "match": "::"
+            },
+            {
+              "name": "entity.name.namespace.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*(?=\\s*::)"
+            },
+            {
+              "name": "entity.name.function.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*"
+            }
+          ]
+        },
+        {
+          "begin": "(\\\\sort)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.termorder.sort.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "keyword.operator.comparison.dale",
+              "match": "<"
+            },
+            {
+              "include": "#sort"
+            }
+          ]
+        },
+        {
+          "include": "#unknown-keyword"
+        }
+      ]
+    },
+    "triggers-block": {
+      "begin": "(\\\\triggers)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.section.dale"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.dale"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.dale"
+        }
+      },
+      "name": "meta.triggers.dale",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "(\\\\(?:quantifiers|conjunction|disjunction|negation|truth|forbidden|preferEnclosing|branches|opaque|equality|comparisons|arithmetic|numerals|digits))\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.clause.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.trigger.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "begin": "\\(",
+              "end": "\\)",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.parens.begin.dale"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.parens.end.dale"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#comment"
+                },
+                {
+                  "include": "#number"
+                },
+                {
+                  "name": "punctuation.separator.comma.dale",
+                  "match": ","
+                }
+              ]
+            },
+            {
+              "name": "punctuation.separator.comma.dale",
+              "match": ","
+            },
+            {
+              "name": "punctuation.separator.path.dale",
+              "match": "::"
+            },
+            {
+              "name": "entity.name.namespace.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*(?=\\s*::)"
+            },
+            {
+              "name": "entity.name.function.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*"
+            }
+          ]
+        },
+        {
+          "include": "#unknown-keyword"
+        }
+      ]
+    },
+    "options-block": {
+      "begin": "(\\\\options)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.section.dale"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.dale"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.dale"
+        }
+      },
+      "name": "meta.options.dale",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(=)",
+          "beginCaptures": {
+            "1": {
+              "name": "variable.other.option.dale"
+            },
+            "2": {
+              "name": "keyword.operator.assignment.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.option.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "storage.modifier.default.dale",
+              "match": "\\\\default\\b"
+            },
+            {
+              "name": "punctuation.separator.alternative.dale",
+              "match": "\\|"
+            },
+            {
+              "name": "constant.other.option-value.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*"
+            }
+          ]
+        },
+        {
+          "include": "#unknown-keyword"
+        }
+      ]
+    },
+    "settings-block": {
+      "begin": "(\\\\settings)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.section.dale"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.dale"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.dale"
+        }
+      },
+      "name": "meta.settings.dale",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "\\b([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)\\s*(=)",
+          "beginCaptures": {
+            "1": {
+              "name": "variable.other.option.dale",
+              "patterns": [
+                {
+                  "name": "punctuation.separator.path.dale",
+                  "match": "::"
+                }
+              ]
+            },
+            "2": {
+              "name": "keyword.operator.assignment.dale"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.dale"
+            }
+          },
+          "name": "meta.setting.dale",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "constant.other.option-value.dale",
+              "match": "[A-Za-z_][A-Za-z0-9_]*"
+            }
+          ]
+        }
+      ]
+    },
     "problem-block": {
       "begin": "(\\\\problem)\\s*(\\{)",
       "beginCaptures": {
@@ -825,6 +1243,12 @@
         },
         {
           "include": "#comment"
+        },
+        {
+          "include": "#settings-block"
+        },
+        {
+          "include": "#unknown-keyword"
         },
         {
           "begin": "(?<=[A-Za-z0-9_])\\s*(<)",
