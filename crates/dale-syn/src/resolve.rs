@@ -358,6 +358,16 @@ impl Resolver {
         self.node_id_to_def_id[&id].to_def_id()
     }
 
+    /// The definition a declaration node introduces, if it introduces one.
+    pub fn try_def_id(&self, id: NodeId) -> Option<DefId> {
+        self.node_id_to_def_id.get(&id).map(|d| d.to_def_id())
+    }
+
+    /// What a simple `\\use` leaf imports, per namespace (`id` as for [`Self::get_import_res`]).
+    pub fn try_import_res(&self, id: NodeId) -> Option<PerNS<Option<Res>>> {
+        self.import_res_map.get(&id).copied()
+    }
+
     /// The value named `value` of the option `option`.
     fn option_value(&self, option: DefId, value: Symbol) -> Option<DefId> {
         self.option_values.get(&option)?.1.get(&value).copied()

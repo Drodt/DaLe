@@ -1,8 +1,76 @@
-# DaLe syntax highlighting for VS Code
+# DaLe for VS Code
 
-Syntax highlighting for DaLe theory and problem files (`.dale`).
+Syntax highlighting and language features for DaLe theory and problem files (`.dale`):
 
-It covers:
+- **Diagnostics**: syntax errors, name resolution, sort and cost checks of the front end, and
+  (on open and save) the errors of lowering to `dale-logic` (signature, term order, triggers,
+  problem) and the rules that cannot be loaded, as squiggles and in the Problems panel.
+- **Go to definition** (Ctrl+click, F12) of sorts, operators, functions, predicates, schema
+  and sort variables, rules, rulesets, cost constants, functions, parameters and locals,
+  options and their values, theories and modules (also in `\use` paths, also into other files
+  and the standard library).
+- **Hover**: what a name is, its declaration (signature, sort, value) and the `//` comment
+  above it.
+- **Find references** (Shift+F12).
+
+The language features come from the language server `dale-lsp` (`crates/dale-lsp`), which runs
+the real front end (`dale-syn`) on every change. Highlighting works without it.
+
+## Setup
+
+1. Build the language server (in the repository root):
+
+   ```sh
+   cargo build -p dale-lsp --release
+   ```
+
+   The extension finds it through the setting `dale.server.path`, else as `dale-lsp` on the
+   `PATH`, else as `target/release/dale-lsp` or `target/debug/dale-lsp` in a workspace folder;
+   so opening the repository folder in VS Code is enough. To use it elsewhere, put it on the
+   `PATH` (`cargo install --path crates/dale-lsp`) or set `dale.server.path`.
+
+2. Build the extension (in this folder):
+
+   ```sh
+   npm install
+   npm run compile
+   ```
+
+3. Install it: either symlink the folder into your extensions directory and reload VS Code
+   (`Developer: Reload Window`):
+
+   ```sh
+   ln -s "$PWD" ~/.vscode/extensions/dale
+   ```
+
+   or build and install a `.vsix`:
+
+   ```sh
+   npx @vscode/vsce package          # writes dale-0.1.0.vsix
+   code --install-extension dale-0.1.0.vsix
+   ```
+
+   (`vsce` warns about the missing `repository` field; answer `y`.)
+
+After rebuilding the server, run `DaLe: Restart Language Server` from the command palette. The
+server's log is in the output channel `DaLe`; set `dale.trace.server` to `messages` to see the
+protocol traffic.
+
+### Limits
+
+- The parser does not recover: a file with a syntax error shows only that error, and has no
+  definitions or hovers until it parses again.
+- With resolve errors, the cost and sort checks do not run (they need every name resolved);
+  all resolve errors are shown.
+- Errors of lowering to `dale-logic` are only computed on open and save.
+- Every open file is analyzed as a main file. A module file (`\module Name;`) that names
+  theories of the file that loads it shows errors when opened on its own.
+- Go to definition on `std` (the library module) goes nowhere; on its theories it opens the
+  files in `crates/dale-syn/std/` of the source tree the server was built from.
+
+## Highlighting
+
+The grammar covers:
 
 - `// line comments` and `"strings"` (display names, goal labels)
 - declarations: `\theory`, `\module`, `\problem`, `\use` (with `::*`, `::{..}`, `as`)
@@ -19,24 +87,6 @@ It covers:
 
 The keyword lists come from `crates/dale-syn/src/dl_theory.lalrpop`. When the grammar gains a
 keyword, add it in `syntaxes/generate.py` and regenerate (see below).
-
-## Install locally
-
-Either symlink the folder into your extensions directory and reload VS Code
-(`Developer: Reload Window`):
-
-```sh
-ln -s "$PWD" ~/.vscode/extensions/dale-syntax
-```
-
-or build and install a `.vsix`:
-
-```sh
-npx @vscode/vsce package          # writes dale-syntax-0.1.0.vsix
-code --install-extension dale-syntax-0.1.0.vsix
-```
-
-(`vsce` warns about the missing `repository` field; answer `y`.)
 
 ## Editing the grammar
 

@@ -43,7 +43,35 @@ use crate::{
     resolve::resolve,
 };
 
+pub mod analysis;
 pub mod stdlib;
+
+// ----------------------------------------------------------------------------------------------
+// File access
+// ----------------------------------------------------------------------------------------------
+
+/// Where the loader gets the text of module files and library theories from. [`Disk`] reads
+/// module files from the file system and takes the library compiled into the front end; an
+/// editor can serve unsaved buffers instead.
+pub trait FileSource {
+    /// The text of the file of a `\module Name;` declaration.
+    fn read(&self, path: &Path) -> io::Result<String>;
+
+    /// The text of a theory of the standard library.
+    fn std_text(&self, theory: &stdlib::StdTheory) -> String {
+        theory.text.to_string()
+    }
+}
+
+/// Reads module files from the file system; the library is the compiled-in one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Disk;
+
+impl FileSource for Disk {
+    fn read(&self, path: &Path) -> io::Result<String> {
+        fs::read_to_string(path)
+    }
+}
 
 // ----------------------------------------------------------------------------------------------
 // Source files
@@ -477,28 +505,17 @@ pub fn parse(path: impl AsRef<Path>) -> Result<Parsed, Error> {
 /// Like [`parse`] for a root file whose text is already in memory; `path` names it for display
 /// and decides where its `\module Name;` files are looked up.
 pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut loader = Loader {
-        sources: SourceMap::default(),
-        pcx: ParserCtx::new(),
-        diagnostics: Vec::new(),
-        loaded: HashSet::new(),
-    };
-    loader
-        .loaded
-        .insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
-    let raw = loader.parse_source(path, text);
-    let raw = raw.map(|mut file| {
-        loader.load_modules(&mut file.items, &dir);
-        loader.load_std(&mut file);
-        file
-    });
-    let Loader {
+    parse_text_with(path, text, &Disk)
+}
+
+/// Like [`parse_text`], reading the files of modules and the library through `fs`.
+pub fn parse_text_with(path: PathBuf, text: String, fs: &dyn FileSource) -> Result<Parsed, Error> {
+    let Loaded {
         sources,
         mut pcx,
         mut diagnostics,
-        ..
-    } = loader;
+        raw,
+    } = load(path, text, fs);
 
     macro_rules! fail {
         () => {
@@ -510,7 +527,6 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
     }
 
     let Some(raw) = raw else { fail!() };
-    check_problems(&raw, &sources, &mut diagnostics);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         fail!()
     }
@@ -590,6 +606,52 @@ pub fn parse_text(path: PathBuf, text: String) -> Result<Parsed, Error> {
     })
 }
 
+/// The result of loading: the sources read, the parser state, the diagnostics so far and the
+/// file with all modules (and the library) filled in, unless the main file does not parse.
+pub(crate) struct Loaded {
+    pub sources: SourceMap,
+    pub pcx: ParserCtx,
+    pub diagnostics: Vec<Diagnostic>,
+    pub raw: Option<raw_theory::File>,
+}
+
+/// Reads and parses the main file, the files of its modules and the library theories it names
+/// (through `fs`), and checks where its problems are.
+pub(crate) fn load(path: PathBuf, text: String, fs: &dyn FileSource) -> Loaded {
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut loader = Loader {
+        sources: SourceMap::default(),
+        pcx: ParserCtx::new(),
+        diagnostics: Vec::new(),
+        loaded: HashSet::new(),
+        fs,
+    };
+    loader
+        .loaded
+        .insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
+    let raw = loader.parse_source(path, text);
+    let raw = raw.map(|mut file| {
+        loader.load_modules(&mut file.items, &dir);
+        loader.load_std(&mut file);
+        file
+    });
+    let Loader {
+        sources,
+        pcx,
+        mut diagnostics,
+        ..
+    } = loader;
+    if let Some(raw) = &raw {
+        check_problems(raw, &sources, &mut diagnostics);
+    }
+    Loaded {
+        sources,
+        pcx,
+        diagnostics,
+        raw,
+    }
+}
+
 /// There is at most one `\\problem`, at the top level of the main file.
 fn check_problems(raw: &raw_theory::File, sources: &SourceMap, diagnostics: &mut Vec<Diagnostic>) {
     fn nested(items: &[ModuleItem], out: &mut Vec<raw_theory::Span>) {
@@ -629,16 +691,17 @@ fn check_problems(raw: &raw_theory::File, sources: &SourceMap, diagnostics: &mut
 }
 
 /// Reads and parses the files of a program.
-struct Loader {
+struct Loader<'a> {
     sources: SourceMap,
     pcx: ParserCtx,
     diagnostics: Vec<Diagnostic>,
     /// Canonical paths of the files read so far; a file may be the body of one module only,
     /// which also rules out cycles.
     loaded: HashSet<PathBuf>,
+    fs: &'a dyn FileSource,
 }
 
-impl Loader {
+impl Loader<'_> {
     fn error(&mut self, phase: Phase, message: String, span: Option<Span>) {
         self.diagnostics.push(Diagnostic {
             severity: Severity::Error,
@@ -674,7 +737,7 @@ impl Loader {
             let name = self.pcx.get_symbol(m.name.node).to_string();
             let span = Some(self.sources.to_span(m.name.span));
             let path = dir.join(format!("{name}.dale"));
-            let text = match fs::read_to_string(&path) {
+            let text = match self.fs.read(&path) {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let msg = format!("module `{name}`: file `{}` not found", path.display());
@@ -713,10 +776,30 @@ fn parse_error(file: FileId, e: ParseError<usize, dl_theory::Token<'_>, &str>) -
         }
         ParseError::User { .. } => None,
     };
+    // The positions are in the span; the message says what is wrong.
+    let expected = |e: &[String]| match e {
+        [] => String::new(),
+        [one] => format!("; expected {one}"),
+        many => format!("; expected one of {}", many.join(", ")),
+    };
+    let message = match &e {
+        ParseError::InvalidToken { .. } => "invalid token".to_string(),
+        ParseError::UnrecognizedEof { expected: ex, .. } => {
+            format!("unexpected end of file{}", expected(ex))
+        }
+        ParseError::UnrecognizedToken {
+            token: (_, t, _),
+            expected: ex,
+        } => format!("unexpected token `{t}`{}", expected(ex)),
+        ParseError::ExtraToken { token: (_, t, _) } => {
+            format!("unexpected token `{t}`; expected the end of the file")
+        }
+        ParseError::User { error } => error.to_string(),
+    };
     Diagnostic {
         severity: Severity::Error,
         phase: Phase::Parse,
-        message: e.to_string(),
+        message,
         span: range.map(|(start, end)| Span { file, start, end }),
     }
 }

@@ -1,2 +1,6 @@
 test/**
 syntaxes/generate.py
+src/**
+out/**/*.map
+tsconfig.json
+node_modules/.package-lock.json

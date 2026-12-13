@@ -84,7 +84,7 @@ impl std::error::Error for LoadError {}
 /// Gives the signature the operators of number literals (from the `\numerals` and `\digits`
 /// triggers, `\truth` for comparisons, the multiplication of `\arithmetic` for monomials),
 /// which `\eval` operators need.
-fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(), LoadError> {
+fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(), Diag> {
     let evals: Vec<_> = sig
         .op_decls()
         .filter_map(|(_, d)| match d.kind {
@@ -96,10 +96,10 @@ fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(),
         return if evals.is_empty() {
             Ok(())
         } else {
-            Err(LoadError::Signature(vec![
-                "\\eval operators need the number literals (\\numerals and \\digits triggers)"
-                    .into(),
-            ]))
+            Err(Diag::new(
+                None,
+                "\\eval operators need the number literals (\\numerals and \\digits triggers)",
+            ))
         };
     };
     let truth = match (t.truth.first(), t.falsity.first()) {
@@ -107,16 +107,18 @@ fn set_numerals(sig: &mut dale_logic::Signature, t: &TriggerDecls) -> Result<(),
         _ => None,
     };
     if truth.is_none() && evals.iter().any(|(_, e)| e.is_comparison()) {
-        return Err(LoadError::Signature(vec![
-            "comparing \\eval operators need the \\truth and \\falsity triggers".into(),
-        ]));
+        return Err(Diag::new(
+            None,
+            "comparing \\eval operators need the \\truth and \\falsity triggers",
+        ));
     }
     let mul = t.arithmetic.first().map(|a| a[2]);
     let add = t.arithmetic.first().map(|a| a[0]);
     if mul.is_none() && evals.iter().any(|(_, e)| e.is_monomial()) {
-        return Err(LoadError::Signature(vec![
-            "monomial \\eval operators need the multiplication (\\arithmetic trigger)".into(),
-        ]));
+        return Err(Diag::new(
+            None,
+            "monomial \\eval operators need the multiplication (\\arithmetic trigger)",
+        ));
     }
     sig.set_numerals(dale_logic::Numerals {
         lit,
@@ -160,6 +162,91 @@ pub struct Theory {
     pub(crate) op_names: FxMap<Symbol, Vec<OpDeclId>>,
 }
 
+/// The result of [`Theory::diagnose`].
+#[derive(Clone, Debug, Default)]
+pub struct Diagnosis {
+    /// Errors in the signature, the term order, the triggers or the problem.
+    pub errors: Vec<Diag>,
+    /// Rules that would not be loaded, with the reason.
+    pub skipped: Vec<Diag>,
+}
+
+enum LowerError {
+    Signature(Vec<Diag>),
+    Problem(Diag),
+}
+
+/// Everything of a [`Theory`] but the parsed file it is lowered from.
+struct Parts {
+    sig: Arc<Signature>,
+    order: TermOrder,
+    triggers: TriggerDecls,
+    pool: TermPool,
+    rules: Vec<Rule>,
+    info: Vec<RuleInfo>,
+    index: RuleIndex,
+    skipped: Vec<Diag>,
+    problem: Option<Sequent>,
+    sorts: FxMap<DefId, SortDeclId>,
+    ops: FxMap<DefId, OpDeclId>,
+    op_names: FxMap<Symbol, Vec<OpDeclId>>,
+}
+
+impl Parts {
+    fn lower(parsed: &Parsed) -> Result<Parts, LowerError> {
+        let lowered = sig::lower_signature(parsed).map_err(LowerError::Signature)?;
+        let order = order::lower_order(parsed, &lowered.sig, &lowered.sorts, &lowered.ops)
+            .map_err(LowerError::Signature)?;
+        let triggers = triggers::lower_triggers(parsed, &lowered.sig, &lowered.ops)
+            .map_err(LowerError::Signature)?;
+        let mut sig = lowered.sig;
+        set_numerals(&mut sig, &triggers).map_err(|d| LowerError::Signature(vec![d]))?;
+        let sig = Arc::new(sig);
+        let mut pool = TermPool::new(sig.clone());
+        let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
+        for (id, d) in sig.op_decls() {
+            op_names.entry(d.name).or_default().push(id);
+        }
+        let (rules, info, skipped) =
+            rules::lower_rules(parsed, &sig, &mut pool, &lowered.sorts, &lowered.ops);
+        let index = RuleIndex::build(&pool, &rules);
+        let problem = problem::lower_problem(parsed, &sig, &mut pool, &lowered.sorts, &lowered.ops)
+            .map_err(LowerError::Problem)?;
+        Ok(Parts {
+            sig,
+            order,
+            triggers,
+            pool,
+            rules,
+            info,
+            index,
+            skipped,
+            problem,
+            sorts: lowered.sorts,
+            ops: lowered.ops,
+            op_names,
+        })
+    }
+
+    fn into_theory(self, parsed: Parsed) -> Theory {
+        Theory {
+            parsed,
+            sig: self.sig,
+            order: Arc::new(self.order),
+            triggers: self.triggers,
+            pool: self.pool,
+            rules: self.rules,
+            info: self.info,
+            index: self.index,
+            skipped: self.skipped,
+            problem: self.problem,
+            sorts: self.sorts,
+            ops: self.ops,
+            op_names: self.op_names,
+        }
+    }
+}
+
 impl Theory {
     /// Parses, checks and lowers the `.dale` file at `path`.
     pub fn load(path: impl AsRef<Path>) -> Result<Theory, LoadError> {
@@ -177,50 +264,32 @@ impl Theory {
 
     /// Lowers an already checked file.
     pub fn from_parsed(parsed: Parsed) -> Result<Theory, LoadError> {
-        let lowered = match sig::lower_signature(&parsed) {
-            Ok(l) => l,
-            Err(diags) => {
-                let msgs = diags.iter().map(|d| render(&parsed, d)).collect();
-                return Err(LoadError::Signature(msgs));
-            }
-        };
-        let order = order::lower_order(&parsed, &lowered.sig, &lowered.sorts, &lowered.ops)
-            .map_err(|diags| {
-                LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
-            })?;
-        let triggers =
-            triggers::lower_triggers(&parsed, &lowered.sig, &lowered.ops).map_err(|diags| {
-                LoadError::Signature(diags.iter().map(|d| render(&parsed, d)).collect())
-            })?;
-        let mut sig = lowered.sig;
-        set_numerals(&mut sig, &triggers)?;
-        let sig = Arc::new(sig);
-        let mut pool = TermPool::new(sig.clone());
-        let mut op_names: FxMap<Symbol, Vec<OpDeclId>> = FxMap::default();
-        for (id, d) in sig.op_decls() {
-            op_names.entry(d.name).or_default().push(id);
+        match Parts::lower(&parsed) {
+            Ok(parts) => Ok(parts.into_theory(parsed)),
+            Err(LowerError::Signature(diags)) => Err(LoadError::Signature(
+                diags.iter().map(|d| render(&parsed, d)).collect(),
+            )),
+            Err(LowerError::Problem(d)) => Err(LoadError::Problem(render(&parsed, &d))),
         }
-        let (rules, info, skipped) =
-            rules::lower_rules(&parsed, &sig, &mut pool, &lowered.sorts, &lowered.ops);
-        let index = RuleIndex::build(&pool, &rules);
-        let problem =
-            problem::lower_problem(&parsed, &sig, &mut pool, &lowered.sorts, &lowered.ops)
-                .map_err(|d| LoadError::Problem(render(&parsed, &d)))?;
-        Ok(Theory {
-            parsed,
-            sig,
-            order: Arc::new(order),
-            triggers,
-            pool,
-            rules,
-            info,
-            index,
-            skipped,
-            problem,
-            sorts: lowered.sorts,
-            ops: lowered.ops,
-            op_names,
-        })
+    }
+
+    /// What [`from_parsed`](Self::from_parsed) finds wrong with a checked file, with spans: the
+    /// errors that make loading fail, and the rules it would skip.
+    pub fn diagnose(parsed: &Parsed) -> Diagnosis {
+        match Parts::lower(parsed) {
+            Ok(parts) => Diagnosis {
+                errors: Vec::new(),
+                skipped: parts.skipped,
+            },
+            Err(LowerError::Signature(errors)) => Diagnosis {
+                errors,
+                skipped: Vec::new(),
+            },
+            Err(LowerError::Problem(d)) => Diagnosis {
+                errors: vec![d],
+                skipped: Vec::new(),
+            },
+        }
     }
 
     /// The interner of all names (sorts, operators, rules, labels).

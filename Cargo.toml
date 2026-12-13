@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/dale-index",
+  "crates/dale-lsp",
   "crates/dale-logic",
   "crates/dale-macros",
   "crates/dale-strategy",

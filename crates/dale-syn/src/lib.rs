@@ -14,8 +14,10 @@ pub mod raw_theory;
 mod resolve;
 
 pub use frontend::{
-    Diagnostic, Error, Failure, LineCol, Parsed, Phase, Severity, SkolemNames, SourceFile,
-    SourceMap, SpanIndex, parse, parse_text,
+    Diagnostic, Disk, Error, Failure, FileSource, LineCol, Parsed, Phase, Severity, SkolemNames,
+    SourceFile, SourceMap, SpanIndex,
+    analysis::{Analysis, Reference, SymbolInfo, SymbolKind, analyze, parse_with},
+    parse, parse_text, parse_text_with,
 };
 
 pub struct ParserCtx {

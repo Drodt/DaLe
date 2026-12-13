@@ -1,16 +1,20 @@
 {
   "name": "dale",
   "displayName": "DaLe",
-  "description": "Syntax highlighting for DaLe theory and problem files (.dale).",
+  "description": "Syntax highlighting, diagnostics, go to definition and hover for DaLe theory and problem files (.dale).",
   "version": "0.1.0",
   "publisher": "dale",
   "license": "MIT",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages"
   ],
+  "activationEvents": [
+    "onLanguage:dale"
+  ],
+  "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
@@ -31,6 +35,45 @@
         "scopeName": "source.dale",
         "path": "./syntaxes/dale.tmLanguage.json"
       }
+    ],
+    "configuration": {
+      "title": "DaLe",
+      "properties": {
+        "dale.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path of the `dale-lsp` language server. Empty: `dale-lsp` on the `PATH`, else `target/release/dale-lsp` or `target/debug/dale-lsp` in a workspace folder (build it with `cargo build -p dale-lsp --release`)."
+        },
+        "dale.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the communication between VS Code and the DaLe language server (in the output channel `DaLe`)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "dale.restartServer",
+        "title": "DaLe: Restart Language Server"
+      }
     ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.91.0",
+    "typescript": "^5.9.0"
   }
 }
