@@ -44,7 +44,10 @@
 //! a formula that was removed and added again counts as new; `EqNonDuplicateAppFeature` compares
 //! it by the formula's term. Sequent formulas here are terms of a hash-consing pool and have no
 //! identity apart from that, so both guards are the term comparison of
-//! `EqNonDuplicateAppFeature`: `no_duplicate_app` vetoes slightly more than KeY's. A rule whose cost needs one of them is *volatile*
+//! `EqNonDuplicateAppFeature`: `no_duplicate_app` vetoes slightly more than KeY's. As KeY adds
+//! `NonDuplicateAppFeature` to every rule, rules that keep their find formula on some branch (an
+//! `\add` without `\replacewith`, or no find at all) get `no_duplicate_app` even without the
+//! guard in their ruleset. A rule whose cost needs one of them is *volatile*
 //! ([`CostModel::is_volatile`]): its cost is computed on every goal.
 //!
 //! A ruleset with `instantiate t from triggers(src) { cost }` supplies the free schema variable
@@ -815,6 +818,7 @@ impl<'t> Compiler<'t> {
         let Some(total) = total.filter(|_| !unsupported) else {
             return RuleCost::Manual;
         };
+        let total = self.implicit_no_duplicate_app(&self.th.rules[r], total);
         match total.as_lit() {
             Some(v) => match eval::to_cost(v) {
                 Some(c) if c.is_top() => RuleCost::Manual,
@@ -859,6 +863,31 @@ impl<'t> Compiler<'t> {
             ),
         ));
         self.reported.push((base, what));
+    }
+
+    /// KeY adds `NonDuplicateAppFeature` to the cost of every rule. It compares the find by the
+    /// identity of its sequent formula, so it can only veto where the find formula survives the
+    /// step: on a branch that has no `\replacewith`, or for a rule without find (compared by the
+    /// instantiation alone). Those rules get the guard `no_duplicate_app` here, unless their cost
+    /// is `top` or has a guard of that kind already. A rule that replaces its find on every
+    /// branch leaves its cost alone, so it stays as cheap as it was.
+    fn implicit_no_duplicate_app(&self, rule: &Rule, total: CExpr) -> CExpr {
+        let keeps_find = rule
+            .goals()
+            .iter()
+            .any(|g| matches!(g.replace, Replace::Nothing));
+        let mut guarded = false;
+        total.walk(&mut |e| {
+            guarded |= matches!(e, CExpr::Call(B::NotApplied | B::NotAppliedModPos, _));
+        });
+        if !keeps_find || guarded || is_top(&total) {
+            return total;
+        }
+        CExpr::If(
+            Box::new(CExpr::Call(B::NotApplied, Box::new([]))),
+            Box::new(total),
+            Box::new(CExpr::Lit(Val::Cost(Cost::TOP))),
+        )
     }
 
     /// The cost of one `\rulesets(name(args))` of the current rule.

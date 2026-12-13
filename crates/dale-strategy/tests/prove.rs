@@ -261,8 +261,9 @@ fn compiled_costs_agree_with_truth_tables() {
     assert!(taut > 10 && non > 10, "{taut} tautologies, {non} others");
 }
 
-/// A rule that adds a formula and keeps its find, so its candidate stays: without a guard it is
-/// applied again and again; with `no_duplicate_app` once per find.
+/// A rule that adds a formula and keeps its find, so its candidate stays: with `no_duplicate_app`
+/// it is applied once per find. Without the guard too: a rule that keeps its find formula gets it
+/// anyway (as KeY's `NonDuplicateAppFeature` on every rule).
 #[test]
 fn no_duplicate_app_stops_repetition() {
     let rule = |guard: &str| {
@@ -301,14 +302,17 @@ fn no_duplicate_app_stops_repetition() {
             .count();
         (out, n)
     };
-    let (out, _) = run("", 1);
-    assert!(out.out_of_steps);
-    for threads in [1, 4] {
-        let (out, n) = run("guard no_duplicate_app;", threads);
-        // `again` is cheaper than `close`: it is applied to `p0` and `p1` once each, then
-        // `close` closes the goal
-        assert!(out.closed && !out.out_of_steps, "{threads} threads");
-        assert_eq!(n, 2);
+    for guard in ["guard no_duplicate_app;", ""] {
+        for threads in [1, 4] {
+            let (out, n) = run(guard, threads);
+            // `again` is cheaper than `close`: it is applied to `p0` and `p1` once each, then
+            // `close` closes the goal
+            assert!(
+                out.closed && !out.out_of_steps,
+                "`{guard}`, {threads} threads"
+            );
+            assert_eq!(n, 2);
+        }
     }
 }
 

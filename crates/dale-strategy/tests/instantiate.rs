@@ -321,7 +321,8 @@ impl CostModel for Compiled {
 }
 
 /// The approval: `gamma`'s guard, evaluated with the instance bound, vetoes the instances the
-/// branch already applied. Without the guard the first instance is applied again and again.
+/// branch already applied. `allLeft` keeps its find formula, so it gets the guard even if its
+/// ruleset does not say so (as KeY's `NonDuplicateAppFeature` on every rule).
 #[test]
 fn the_gamma_guard_vetoes_repeated_instances() {
     let run = |gamma: &str, threads: usize| {
@@ -352,16 +353,13 @@ fn the_gamma_guard_vetoes_repeated_instances() {
         let got = instances(&th, &out);
         (out, got)
     };
-    let (out, got) = run("1000", 1);
-    assert!(
-        out.out_of_steps && got.iter().all(|(_, t)| t == "d"),
-        "{got:?}"
-    );
-    for threads in [1, 4] {
-        let (out, got) = run("guard no_duplicate_app; 1000", threads);
-        assert!(out.closed, "{threads} threads: {got:?}");
-        let ts: Vec<&str> = got.iter().map(|(_, t)| t.as_str()).collect();
-        assert_eq!(ts, ["d", "c"]);
+    for gamma in ["guard no_duplicate_app; 1000", "1000"] {
+        for threads in [1, 4] {
+            let (out, got) = run(gamma, threads);
+            assert!(out.closed, "`{gamma}`, {threads} threads: {got:?}");
+            let ts: Vec<&str> = got.iter().map(|(_, t)| t.as_str()).collect();
+            assert_eq!(ts, ["d", "c"]);
+        }
     }
 }
 

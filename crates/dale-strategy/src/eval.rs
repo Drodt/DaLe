@@ -307,7 +307,7 @@ impl CExpr {
     }
 
     /// Calls `f` on `self` and every subexpression.
-    fn walk(&self, f: &mut impl FnMut(&CExpr)) {
+    pub(crate) fn walk(&self, f: &mut impl FnMut(&CExpr)) {
         f(self);
         match self {
             CExpr::Lit(_) | CExpr::Local(_) | CExpr::Sv(_) | CExpr::Unsupported(_) => {}
