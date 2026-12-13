@@ -104,11 +104,10 @@
   \rulesets {
     // Instantiating quantifiers (KeY's `gamma` in `FOLStrategy`): only quantified clause sets.
     // Instances of `t` come from matching the triggers of the quantified formula against the
-    // terms of the goal (see `dale_strategy::matching`). The guard is KeY's approval of
-    // instances: an instance the branch already applied is not applied again (it is evaluated
-    // with `t` bound, see `CostModel::instances`).
+    // terms of the goal (see `dale_strategy::matching`). The implicit `no_duplicate_app` of rules
+    // that keep their find is KeY's approval of instances: an instance the branch already applied
+    // is not applied again (it is evaluated with `t` bound, see `CostModel::instances`).
     gamma(t: Term<Any>) {
-      guard no_duplicate_app;
       instantiate t from triggers(find) {
         instance_cost(predict_instance(find, t)) + instance_tie_break(t)
       }

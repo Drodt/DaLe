@@ -238,10 +238,9 @@
       0
     }
 
-    // KeY's `FOLStrategy`. Not twice at the same place, as KeY's approval demands of every rule:
-    // `div_zero` on `0 / 0` leaves a goal that still has that term.
+    // KeY's `FOLStrategy`. Not twice at the same place (the implicit `no_duplicate_app` of rules
+    // that keep their find): `div_zero` on `0 / 0` leaves a goal that still has that term.
     simplify_enlarging {
-      guard no_duplicate_app;
       ENLARGE
     }
 
@@ -378,9 +377,8 @@
     }
     // `cpLeft1` smaller than `cpLeft2` (`MonomialsSmallerThanFeature`), and their least common
     // reducible not trivial (`TrivialMonomialLCRFeature`: a common factor). Not twice with the
-    // same equations, as `inEqSimp_saturate`.
+    // same equations (the implicit `no_duplicate_app`), as `inEqSimp_saturate`.
     polySimp_critPair(cpLeft1: Term<int>, cpLeft2: Term<int>) {
-      guard no_duplicate_app;
       if monomials_smaller_than(cpLeft1, cpLeft2) && !monomials_coprime(cpLeft1, cpLeft2) {
         0
       } else {
@@ -435,7 +433,6 @@
     inEqSimp_propagation { arith(INEQ_PROPAGATION) }
     inEqSimp_pullOutGcd { arith(INEQ_PULLOUT_GCD_CONFLUENT) }
     inEqSimp_saturate {
-      guard no_duplicate_app;
       arith(INEQ_SATURATE)
     }
     inEqSimp_forNormalisation { arith(INEQ_FOR_NORMALISATION) }
@@ -716,7 +713,6 @@
       if not_below_quantifier && contains_product(find) { top } else { 0 }
     }
     inEqSimp_special_nonLin {
-      guard no_duplicate_app;
       arith(NONLIN_DIVIDE_INEQUATION)
     }
     // Case distinctions: only with `modelSearch`.
@@ -736,7 +732,6 @@
     // the cost here, and KeY's differences only order the multiplications among themselves.
     inEqSimp_nonLin_multiply(left: Term<int>, right: Term<int>, facLeft: Term<int>,
         facRight: Term<int>) {
-      guard no_duplicate_app;
       let cost = literal_bonus(right) + literal_bonus(facRight);
       if mode == basic || !non_neg_monomial(left) || !is_polynomial(right)
           || !non_neg_monomial(facLeft) || !is_polynomial(facRight)
@@ -763,7 +758,6 @@
     // antecedent, unless its sign is known or there is an equation to prove (which is split
     // first).
     inEqSimp_signCases(t: Term<int>) {
-      guard no_duplicate_app;
       instantiate t = a {
         for f in antec_formulas(), a in left_spine(sub(f, 0), mul)
         if int_relation(f) && is_int_atom(a) && !is_int_literal(a)
@@ -780,7 +774,6 @@
     // `x <= l` or `x >= l` strict, with `x = l`. KeY's approval, which recognises the formulas
     // again, is not needed: the instances are computed on every goal.
     override Prop::cut(t: Term<Formula>) {
-      guard no_duplicate_app;
       instantiate t = root_bounds(f, eq, leq, geq, and, or) {
         for f in antec_formulas()
         if root_relation(f)
