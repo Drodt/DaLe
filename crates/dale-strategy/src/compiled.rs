@@ -1362,18 +1362,19 @@ impl<'t> Compiler<'t> {
             };
             // The generator reads the find formula, not an argument.
             (CExpr::Lit(Val::Bool(true)), Gen::CutPositions(c))
-        } else if gname == "left_spine" {
+        } else if gname == "left_spine" || gname == "operands" {
             let [CallArg::Expr(t), CallArg::Expr(o)] = gargs else {
                 return Err(CExpr::Lit(Val::Err));
             };
             let garg = self.expr(t);
             match self.expr(o).as_lit() {
-                Some(Val::Op(op)) => (garg, Gen::LeftSpine(op)),
+                Some(Val::Op(op)) if gname == "left_spine" => (garg, Gen::LeftSpine(op)),
+                Some(Val::Op(op)) => (garg, Gen::Operands(op)),
                 Some(_) => return Err(CExpr::Lit(Val::Err)),
                 None => {
-                    return Err(CExpr::Unsupported(
-                        "`left_spine` of a non-constant operator".into(),
-                    ));
+                    return Err(CExpr::Unsupported(format!(
+                        "`{gname}` of a non-constant operator"
+                    )));
                 }
             }
         } else {

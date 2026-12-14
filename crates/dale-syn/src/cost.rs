@@ -210,7 +210,8 @@ use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 ///
 /// The shape of normal forms: the generator `left_spine(t, op)` yields the operands of the
 /// left-nested `op` chain `t` (`op(op(x1, x2), x3)` gives `x1, x2, x3`), so `all(x in
-/// left_spine(t, or): is_literal(x, ..))` is KeY's `clause`; `matrix(t)` is `t` without its
+/// left_spine(t, or): is_literal(x, ..))` is KeY's `clause`; `operands(t, op)` yields the
+/// operands of the `op` tree `t` in any nesting (KeY's `rec(op, ..)`); `matrix(t)` is `t` without its
 /// leading unary binders (quantifiers), and `binder_prefix(t)` is how many there are. The quantifier analyses take the operators `all, exists,
 /// eq, not, and, or`: `eliminable_quantifier(t, ..)` (KeY's `EliminableQuantifierTF`) and the
 /// orders `literals_smaller_than(a, b, ..)` and `clauses_smaller_than(a, b, ..)`, which read the
@@ -321,6 +322,7 @@ pub static BUILTINS: &[Builtin] = &[
     // Generators, only usable as `x in generator: body`
     b("sub_terms", &[Term], Gen, Stage::APP),
     b("left_spine", &[Term, Op], Gen, Stage::APP),
+    b("operands", &[Term, Op], Gen, Stage::APP),
     b("super_terms", &[Term], Gen, Stage::FORMULA),
     b("cut_positions", CUT_CONNS, Gen, Stage::FORMULA),
     b("sequent_formulas", &[], Gen, Stage::SEQUENT),

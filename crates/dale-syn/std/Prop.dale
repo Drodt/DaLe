@@ -17,6 +17,13 @@
     \rigid equiv(Formula, Formula) -> Formula;
   }
 
+  \options {
+    // Splitting the goal (KeY's `SPLITTING_OPTIONS_KEY`): `normal`, `delayed` (only once the
+    // sequent has no programs; DaLe has none yet, so this is `normal`), or `off` (`beta`,
+    // `cut_direct` and `split_cond` are not applied automatically).
+    splitting = \default normal | delayed | off;
+  }
+
   \costs {
     // The cost bands of the rulesets below; smaller is preferred.
     const CLOSE: Cost = -15000;
@@ -72,6 +79,11 @@
       }
     }
 
+    // KeY's `allowSplitting`: `c`, unless the option `splitting` is `off`.
+    fn allow_splitting(c: Cost) -> Cost {
+      if splitting == off { top } else { c }
+    }
+
     fn lit(t: Term<Formula>) -> Bool { 
       is_literal(t, not, and, or, imp, equiv)
     }
@@ -118,7 +130,7 @@
       if any(t in cut_positions(not, and, or, imp): cut_allowed(t)) {
         top
       } else {
-        split_cost()
+        allow_splitting(split_cost())
       }
     }
 
@@ -131,7 +143,7 @@
     // formula is never below one; theories adding quantifiers / updates override this.
     cut_direct {
       if !find_at_top_level && allowed_cut_position(not, and, or, imp) && cut_allowed(find) {
-        DEFAULT + 100
+        allow_splitting(DEFAULT + 100)
       } else {
         top
       }

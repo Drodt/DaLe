@@ -29,6 +29,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
-  \settings { quantifierSplitting = nonSplitting; }
+  \settings { quantifierSplitting = nonSplitting; splitting = off; }
   ==> exists<int>(and(and(p(var(0)), eq(var(0), Z(_0(num)))), or(p(Z(_0(num))), p(Z(_1(num))))))
 }

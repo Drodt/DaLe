@@ -22,7 +22,7 @@
   \use std::Prop::*;
   \use std::FOL::*;
   \use Decls::*;
-  \settings { quantifierSplitting = nonSplitting; }
+  \settings { quantifierSplitting = nonSplitting; splitting = off; }
   ==> imp(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(and(all<S>(imp(wolf(var(0)),
      animal(var(0)))), exists<S>(wolf(var(0)))), all<S>(imp(fox(var(0)),
      animal(var(0))))), exists<S>(fox(var(0)))), all<S>(imp(bird(var(0)),

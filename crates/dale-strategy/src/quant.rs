@@ -62,6 +62,23 @@ pub(crate) fn left_spine(pool: &TermPool, mut t: TermIdx, op: OpDeclId) -> Small
     out
 }
 
+/// `operands(t, op)`: the operands of the `op` tree `t` in any nesting (KeY's `rec(op, ..)`),
+/// from the left. A term that is not built by `op` is a tree of one.
+pub(crate) fn operands(pool: &TermPool, t: TermIdx, op: OpDeclId) -> SmallVec<[TermIdx; 8]> {
+    let mut out = SmallVec::new();
+    let mut stack: SmallVec<[TermIdx; 8]> = smallvec::smallvec![t];
+    while let Some(t) = stack.pop() {
+        match bin(pool, t, op) {
+            Some((a, b)) => {
+                stack.push(b);
+                stack.push(a);
+            }
+            None => out.push(t),
+        }
+    }
+    out
+}
+
 /// `matrix(t)`: `t` without its leading unary binders (the quantifier prefix).
 pub(crate) fn matrix(pool: &TermPool, mut t: TermIdx) -> TermIdx {
     loop {
@@ -502,17 +519,6 @@ impl QuantOps {
 
     /// The operands of the `op` tree `t`, in any nesting.
     fn operands(&self, pool: &TermPool, t: TermIdx, op: OpDeclId) -> SmallVec<[TermIdx; 8]> {
-        let mut out = SmallVec::new();
-        let mut stack: SmallVec<[TermIdx; 8]> = smallvec::smallvec![t];
-        while let Some(t) = stack.pop() {
-            match bin(pool, t, op) {
-                Some((a, b)) => {
-                    stack.push(b);
-                    stack.push(a);
-                }
-                None => out.push(t),
-            }
-        }
-        out
+        operands(pool, t, op)
     }
 }

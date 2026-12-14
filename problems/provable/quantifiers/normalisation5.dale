@@ -27,6 +27,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
-  \settings { quantifierSplitting = nonSplitting; }
+  \settings { quantifierSplitting = nonSplitting; splitting = off; }
   ==> equiv(exists<int>(and(and(and(p(add(var(0), Z(_1(num)))), eq(add(var(0), a), Z(_9(_1(num))))), eq(var(0), sub(Z(_6(num)), a))), p(var(0)))), ff)
 }

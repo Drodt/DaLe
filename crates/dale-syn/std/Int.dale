@@ -734,7 +734,7 @@
       if any(t in cut_positions(not, and, or, imp): Prop::cut_allowed(t) && !contains_product(t)) {
         top
       } else {
-        Prop::split_cost()
+        Prop::allow_splitting(Prop::split_cost())
       }
     }
     extend Prop::cut_direct {

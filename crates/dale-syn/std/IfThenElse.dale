@@ -25,10 +25,10 @@
     // update.
     split_cond {
       let cond = sub(find, 0);
-      DEFAULT + 25
+      allow_splitting(DEFAULT + 25
         + scale(binder_prefix(cond), -10.0)
         + find_depth
-        + scale(count_occurrences(cond), -10.0) + 10
+        + scale(count_occurrences(cond), -10.0) + 10)
     }
   }
 

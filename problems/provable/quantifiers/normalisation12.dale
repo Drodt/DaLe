@@ -29,6 +29,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
-  \settings { quantifierSplitting = nonSplitting; }
+  \settings { quantifierSplitting = nonSplitting; splitting = off; }
   ==> imp(not(q(Z(_1(num)))), imp(all<int>(or(or(or(not(eq(var(0), Z(_0(num)))), p(var(0))), q(add(var(0), Z(_1(num))))), p(Z(_3(_1(num)))))), p(Z(_0(num)))))
 }

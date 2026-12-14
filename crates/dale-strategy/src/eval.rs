@@ -182,6 +182,8 @@ pub(crate) enum Gen {
     SubTerms,
     /// `left_spine(t, op)`: the operands of the left-nested `op` chain `t`, from the left.
     LeftSpine(OpDeclId),
+    /// `operands(t, op)`: the operands of the `op` tree `t` in any nesting, from the left.
+    Operands(OpDeclId),
     /// `super_terms(find)`: the terms above the find term, from its parent up to the formula.
     SuperTerms,
     /// `cut_positions(not, and, or, imp)`: the subformulas of the find formula reachable through
@@ -969,6 +971,10 @@ impl<'a, 'c> Ev<'a, 'c> {
             },
             Gen::LeftSpine(op) => match self.eval(arg) {
                 Val::Term(t) => quant::left_spine(self.pool(), t, op),
+                _ => return None,
+            },
+            Gen::Operands(op) => match self.eval(arg) {
+                Val::Term(t) => quant::operands(self.pool(), t, op),
                 _ => return None,
             },
             Gen::SuperTerms => {

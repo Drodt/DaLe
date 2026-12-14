@@ -55,6 +55,12 @@
       all(x in super_terms(find): is_quantifier(x) || has_op(x, and) || has_op(x, or))
     }
 
+    // a conjunction or a disjunction of literals, in any nesting, without alternation (KeY's
+    // `pureLitConjDisj`)
+    fn pure_lit_conj_disj(t: Term<Formula>) -> Bool {
+      all(x in operands(t, and): lit(x)) || all(x in operands(t, or): lit(x))
+    }
+
     fn is_qcs(t: Term<Formula>) -> Bool { 
       is_clause_set(matrix(t))
     }
@@ -120,10 +126,16 @@
     // Removing quantifiers whose variable is unused (KeY's `elimQuantifier`): a simplification.
     elim_quantifier { with_quantifiers(PREFER - 500) }
 
-    // TODO: without splitting instances (`nonSplitting`), KeY moves quantifiers to the left only
-    // in formulas whose quantified parts are conjunctions or disjunctions of literals
-    // (`quantifiedPureLitConjDisj`).
-    moveQuantToLeft { with_quantifiers(PREFER - 50) }
+    // Without splitting instances (`nonSplitting`, KeY's `!quantifiersMightSplit()`), KeY moves
+    // quantifiers to the left only in formulas whose quantified part is a conjunction or a
+    // disjunction of literals (`quantifiedPureLitConjDisj`).
+    moveQuantToLeft {
+      with_quantifiers(if quantifierSplitting == nonSplitting && !pure_lit_conj_disj(matrix(find_formula)) {
+        top
+      } else {
+        PREFER - 50
+      })
+    }
 
     override Prop::negationNormalForm {
       with_quantifiers(if below_binder {
@@ -141,7 +153,7 @@
       if find_at_top_level || !allowed_cut_position(not, and, or, imp) || !Prop::cut_allowed(find) {
         top
       } else if !below_quantifier() || is_qcs(find_formula) { 
-        DEFAULT + 100 
+        allow_splitting(DEFAULT + 100)
       } else { 
         top
       }

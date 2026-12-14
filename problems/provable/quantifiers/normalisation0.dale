@@ -22,6 +22,6 @@
   \use std::FOL::*;
   \use std::Int::*;
   \use Decls::*;
-  \settings { quantifierSplitting = nonSplitting; }
+  \settings { quantifierSplitting = nonSplitting; splitting = off; }
   ==> equiv(all<int>(imp(geq(var(0), Z(_0(num))), imp(lt(var(0), Z(_0(_1(num)))), p(var(0))))), p2)
 }
