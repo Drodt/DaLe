@@ -112,6 +112,73 @@ impl TermPool {
         Ok(r)
     }
 
+    /// Evaluates an exchange of bound variables: for `t = swap(i, j, b)` (an operator of kind
+    /// [`OpKind::SwapBound`](crate::OpKind::SwapBound)), `b` with the variables of de Bruijn
+    /// indices `i` and `j` (counted from outside `b`) exchanged; any other term is returned as it
+    /// is. Rule templates call this for every `swap` node they build, as for `subst`
+    /// ([`eval_subst`](Self::eval_subst)). The variables keep their sorts: the template is
+    /// responsible for swapping the binders as well.
+    pub fn eval_swap(&mut self, t: TermIdx) -> Result<TermIdx, LogicError> {
+        let op = &self[self.op_of(t)];
+        if self.sig.op_decl(op.decl()).kind != crate::OpKind::SwapBound {
+            return Ok(t);
+        }
+        let [MetaValue::Nat(i), MetaValue::Nat(j)] = *op.meta() else {
+            unreachable!("checked by the signature builder")
+        };
+        let [body] = *self.subs_of(t) else {
+            unreachable!("checked by the signature builder")
+        };
+        if i == j {
+            return Ok(body);
+        }
+        self.swap_rec(body, 0, i.min(j), i.max(j), &mut Cache::default())
+    }
+
+    /// `t` at `depth` binders inside the swapped term, with the indices `lo + depth` and
+    /// `hi + depth` exchanged.
+    fn swap_rec(
+        &mut self,
+        t: TermIdx,
+        depth: u32,
+        lo: u64,
+        hi: u64,
+        cache: &mut Cache,
+    ) -> Result<TermIdx, LogicError> {
+        let term = self[t];
+        if u64::from(term.loose()) <= lo + u64::from(depth) {
+            return Ok(t);
+        }
+        if let Some(&r) = cache.get(&(t, depth)) {
+            return Ok(r);
+        }
+        let od = &self[term.op()];
+        let (var_index, bind) = (od.var_index(), od.bind());
+        let (lo_d, hi_d) = (lo + u64::from(depth), hi + u64::from(depth));
+        let r = if let Some(n) = var_index {
+            if n == lo_d {
+                self.mk_var(term.sort(), hi_d)?
+            } else if n == hi_d {
+                self.mk_var(term.sort(), lo_d)?
+            } else {
+                t
+            }
+        } else {
+            let old = self.subs_of(t).to_vec();
+            let mut new = Vec::with_capacity(old.len());
+            for (k, a) in old.into_iter().enumerate() {
+                let d = match bind {
+                    Some((m, _)) if binds_arg(m, k) => depth + 1,
+                    _ => depth,
+                };
+                new.push(self.swap_rec(a, d, lo, hi, cache)?);
+            }
+            self.mk_unchecked(term.op(), &new)
+        };
+        cache.insert((t, depth), r);
+        Ok(r)
+    }
+
     /// For a binder term `Q(.., body, ..)` that binds its variable in exactly one argument, that
     /// argument with the bound variable replaced by `repl` (whose sort must be a subsort of the
     /// variable's sort). Variables of `repl` that are free refer to the binders around `binder`.

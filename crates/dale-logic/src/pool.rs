@@ -562,6 +562,7 @@ impl TermPool {
         } else {
             self.mk_unchecked(self.op_of(t), &new)
         };
+        let t = self.eval_swap(t)?;
         self.eval_subst(t)
     }
 

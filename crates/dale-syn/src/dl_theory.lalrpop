@@ -331,12 +331,13 @@ FunctionDecl: FunctionDecl = {
 }
 
 FunctionModifiers: FunctionModifiers = {
-    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> <subst:"\\subst"?> <eval:("\\eval" "(" <Ident> ")")?> => FunctionModifiers {
+    <rigid:"\\rigid"?> <unique:"\\unique"?> <skolem:"\\skolem"?> <bound_var:"\\boundVar"?> <subst:"\\subst"?> <swap_bound:"\\swapBound"?> <eval:("\\eval" "(" <Ident> ")")?> => FunctionModifiers {
         rigid: rigid.is_some(),
         unique: unique.is_some(),
         skolem: skolem.is_some(),
         bound_var: bound_var.is_some(),
         subst: subst.is_some(),
+        swap_bound: swap_bound.is_some(),
         eval,
     }
 }

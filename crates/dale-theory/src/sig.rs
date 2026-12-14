@@ -12,6 +12,8 @@
 //!   -> S`); the signature checks its shape. At most one function may be marked.
 //! * A function marked `\subst` is a substitution operator (`\subst subst<S, T>{S: 1}(S, T) ->
 //!   T`, [`OpKind::Subst`]), which rule templates evaluate; the signature checks its shape.
+//! * A function marked `\swapBound` exchanges two bound variables (`\swapBound swap<T>(NUMBER,
+//!   NUMBER, T) -> T`, [`OpKind::SwapBound`]); rule templates evaluate it as well.
 //!
 //! All theories of the file end up in one signature, in the order of the file.
 
@@ -84,6 +86,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: false,
                     subst: false,
+                    swap_bound: false,
                     eval: None,
                     params: d.params,
                     bind: d.bind,
@@ -103,6 +106,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: d.modifiers.bound_var,
                     subst: d.modifiers.subst,
+                    swap_bound: d.modifiers.swap_bound,
                     eval: d.modifiers.eval,
                     params: d.params,
                     bind: d.bind,
@@ -121,6 +125,7 @@ pub(crate) fn lower_signature(parsed: &Parsed) -> Result<Lowered, Vec<Diag>> {
                     },
                     bound_var: false,
                     subst: false,
+                    swap_bound: false,
                     eval: d.eval,
                     params: d.params,
                     bind: d.bind,
@@ -186,6 +191,7 @@ struct OpLike<'ir> {
     flags: OpFlags,
     bound_var: bool,
     subst: bool,
+    swap_bound: bool,
     eval: Option<ir::Ident>,
     params: &'ir [GenericParam],
     bind: Option<ir::BindSpec<'ir>>,
@@ -334,11 +340,12 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
             }
         };
         let mut op = OpDecl::new(d.name.name, args, result);
-        op.kind = match (d.bound_var, d.subst, d.eval) {
-            (false, false, None) => OpKind::Normal,
-            (true, false, None) => OpKind::BoundVar,
-            (false, true, None) => OpKind::Subst,
-            (false, false, Some(e)) => {
+        op.kind = match (d.bound_var, d.subst, d.swap_bound, d.eval) {
+            (false, false, false, None) => OpKind::Normal,
+            (true, false, false, None) => OpKind::BoundVar,
+            (false, true, false, None) => OpKind::Subst,
+            (false, false, true, None) => OpKind::SwapBound,
+            (false, false, false, Some(e)) => {
                 let name = (self.name)(e.name);
                 match EvalOp::from_name(&name) {
                     Some(e) => OpKind::Eval(e),
@@ -355,7 +362,7 @@ impl<'ir, N: Fn(Symbol) -> String> SigLower<'ir, N> {
             _ => {
                 return self.err(
                     d.name.span,
-                    "an operator can only be one of \\boundVar, \\subst and \\eval",
+                    "an operator can only be one of \\boundVar, \\subst, \\swapBound and \\eval",
                 );
             }
         };

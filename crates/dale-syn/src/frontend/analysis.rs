@@ -674,6 +674,7 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
             (m.skolem, "\\skolem "),
             (m.bound_var, "\\boundVar "),
             (m.subst, "\\subst "),
+            (m.swap_bound, "\\swapBound "),
         ] {
             if on {
                 sig.push_str(kw);

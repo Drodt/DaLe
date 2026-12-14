@@ -35,7 +35,10 @@
 //!   it, and must agree. A binder written without generic arguments in a template (`exists(..)`)
 //!   leaves the sort unknown, so its variables need `var<S>(n)` there.
 //!
-//! Not supported yet (the rule is skipped with a message): other meta arguments in rules, sort
+//! * Meta arguments are number literals before the other arguments, as in problems
+//!   (`swap(0, 1, phi)`).
+//!
+//! Not supported yet (the rule is skipped with a message): sort
 //! variables inside the generic arguments of terms (`len<Seq<S>>(..)`), a term in `\assumes`
 //! or `\add`.
 
@@ -44,9 +47,9 @@ use std::sync::Arc;
 
 use dale_logic::Side;
 use dale_logic::{
-    Cond, GenPat, GenTmpl, GoalTemplate, MetaPat, MetaValue, OpDeclId, OpKind, PatId, Replace,
-    Rule, RuleBuilder, Signature, SortDeclId, SortIdx, SortPat, SortReq, SvId, SvKind, TermIdx,
-    TermPool, TmplId, binds_arg,
+    Cond, GenPat, GenTmpl, GoalTemplate, MetaKind, MetaPat, MetaValue, OpDeclId, OpKind, PatId,
+    Replace, Rule, RuleBuilder, Signature, SortDeclId, SortIdx, SortPat, SortReq, SvId, SvKind,
+    TermIdx, TermPool, TmplId, binds_arg,
 };
 use dale_syn::Parsed;
 use dale_syn::ir::{
@@ -170,7 +173,14 @@ enum GenArg {
 /// What a term's head refers to.
 enum Head<'ir> {
     Sv(SvId),
-    Op(OpDeclId, &'ir [SortRef<'ir>], &'ir [Term<'ir>]),
+    /// An operator with its generic arguments, its meta arguments (the leading number literals)
+    /// and its other arguments.
+    Op(
+        OpDeclId,
+        &'ir [SortRef<'ir>],
+        Vec<MetaValue>,
+        &'ir [Term<'ir>],
+    ),
     /// `var(n)` or `var<S>(n)`.
     Var(OpDeclId, &'ir [SortRef<'ir>], u64),
 }
@@ -433,22 +443,28 @@ impl RuleLower<'_> {
             }
             return Ok(Head::Var(op, gens, *n));
         }
-        if !d.meta.is_empty() {
-            return fail(
-                t.span,
-                "operators with meta arguments are not supported in rules yet",
-            );
+        // meta arguments are number literals, before the other arguments
+        let n_meta = d.meta.len();
+        if subs.len() < n_meta {
+            return fail(t.span, "missing meta arguments");
+        }
+        let mut meta = Vec::with_capacity(n_meta);
+        for (s, k) in subs[..n_meta].iter().zip(&d.meta) {
+            match (&s.kind, k) {
+                (TermKind::Num(n), MetaKind::Nat) => meta.push(MetaValue::Nat(*n)),
+                _ => return fail(s.span, "a meta argument is a number literal"),
+            }
         }
         if !gens.is_empty() && gens.len() != d.generics.len() {
             return fail(t.span, "wrong number of generic arguments");
         }
-        Ok(Head::Op(op, gens, subs))
+        Ok(Head::Op(op, gens, meta, &subs[n_meta..]))
     }
 
     /// The term, if it has no schema variables and no sort variables, and the sorts of its
     /// bound variables are known.
     fn ground(&mut self, t: &Term<'static>) -> Res2<Option<TermIdx>> {
-        let (op, gens, subs) = match self.head(t)? {
+        let (op, gens, meta, subs) = match self.head(t)? {
             Head::Sv(_) => return Ok(None),
             Head::Var(_, gens, n) => {
                 let BoundSort::Sort(s) = self.var_sort(t.span, gens, n)? else {
@@ -457,7 +473,7 @@ impl RuleLower<'_> {
                 let v = self.pool.mk_var(s, n);
                 return v.map(Some).map_err(|e| (Some(t.span), e.to_string()));
             }
-            Head::Op(op, gens, subs) => (op, gens, subs),
+            Head::Op(op, gens, meta, subs) => (op, gens, meta, subs),
         };
         if gens.iter().any(|g| self.sort_var(g).is_some()) {
             return Ok(None);
@@ -482,10 +498,10 @@ impl RuleLower<'_> {
             }
         }
         let r = if infer {
-            self.pool.mk_inferred(op, &[], &args)
+            self.pool.mk_inferred(op, &meta, &args)
         } else {
             self.pool
-                .mk_op(op, &ga, &[])
+                .mk_op(op, &ga, &meta)
                 .and_then(|o| self.pool.mk(o, &args))
         };
         r.map(Some).map_err(|e| (Some(t.span), e.to_string()))
@@ -577,7 +593,7 @@ impl RuleLower<'_> {
                 let meta = [MetaPat::Exact(MetaValue::Nat(n))];
                 self.b.app(op, &[g], &meta, &[]).map_err(err)
             }
-            Head::Op(op, gens, subs) => {
+            Head::Op(op, gens, meta, subs) => {
                 let n_gens = self.sig.op_decl(op).generics.len();
                 let gp: Vec<GenPat> = if gens.is_empty() {
                     (0..n_gens)
@@ -607,7 +623,8 @@ impl RuleLower<'_> {
                 for (i, s) in subs.iter().enumerate() {
                     args.push(self.under_binder(op, &bound, i, |l| l.pat(s))?);
                 }
-                self.b.app(op, &gp, &[], &args).map_err(err)
+                let meta: Vec<MetaPat> = meta.into_iter().map(MetaPat::Exact).collect();
+                self.b.app(op, &gp, &meta, &args).map_err(err)
             }
         }
     }
@@ -642,7 +659,7 @@ impl RuleLower<'_> {
                     .tmpl_app(op, &[g], &[MetaValue::Nat(n)], &[])
                     .map_err(err)
             }
-            Head::Op(op, gens, subs) => {
+            Head::Op(op, gens, meta, subs) => {
                 let n_gens = self.sig.op_decl(op).generics.len();
                 let gt: Vec<GenTmpl> = if gens.is_empty() {
                     vec![GenTmpl::Infer; n_gens]
@@ -668,7 +685,7 @@ impl RuleLower<'_> {
                 for (i, s) in subs.iter().enumerate() {
                     args.push(self.under_binder(op, &bound, i, |l| l.tmpl(s))?);
                 }
-                self.b.tmpl_app(op, &gt, &[], &args).map_err(err)
+                self.b.tmpl_app(op, &gt, &meta, &args).map_err(err)
             }
         }
     }

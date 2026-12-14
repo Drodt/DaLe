@@ -19,6 +19,10 @@
     // `subst(t, b)`: `b` with its bound variable replaced by `t`. Rule templates evaluate it
     // (`\subst`), so rules like `allRight` produce the instance directly.
     \rigid \subst subst<S, T>{S: 1}(S, T) -> T;
+    // `swap(i, j, b)`: `b` with the bound variables of de Bruijn indices `i` and `j` exchanged.
+    // Rule templates evaluate it (`\swapBound`), so `swapQuantifiersAll` swaps the variables
+    // with its binders.
+    \rigid \swapBound swap<T>(NUMBER, NUMBER, T) -> T;
   }
 
   // Options of the strategy (KeY's "Quantifier treatment" and "Quantifier instantiation"); a
@@ -240,6 +244,18 @@
       })
     }
 
+    // KeY's `swapQuantifiers`: in a quantified clause set, an eliminable quantifier is moved
+    // inwards past one that is not, so that the elimination rules can reach it.
+    swapQuantifiers {
+      with_quantifiers(if is_qcs(find)
+          && eliminable_quantifier(find, all, exists, eq, not, and, or)
+          && !eliminable_quantifier(sub(find, 0), all, exists, eq, not, and, or) {
+        QUANTIFIER_DISTRIBUTION
+      } else {
+        top
+      })
+    }
+
     pullOutQuantifierAll { 
       with_quantifiers(if !pull_out_allowed() {
         top
@@ -372,6 +388,25 @@
       \find(not(exists<S>(phi)))
       \replacewith(all<S>(not(phi)))
       \rulesets(negationNormalForm, notHumanReadable)
+    }
+
+    // Swap quantifiers
+    swapQuantifiersAll {
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \find(all<S>(all<T>(phi)))
+      \replacewith(all<T>(all<S>(swap(0, 1, phi))))
+      \rulesets(swapQuantifiers)
+    }
+
+    swapQuantifiersEx {
+      \sortVar S;
+      \sortVar T;
+      \schemaVar phi: Formula;
+      \find(exists<S>(exists<T>(phi)))
+      \replacewith(exists<T>(exists<S>(swap(0, 1, phi))))
+      \rulesets(swapQuantifiers)
     }
 
     // Distribute quantifiers

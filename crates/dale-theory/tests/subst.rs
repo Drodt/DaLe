@@ -140,5 +140,8 @@ fn the_subst_operator_has_a_fixed_shape() {
     let e = bad(r"\rigid \subst subst(int, int) -> int;");
     assert!(e.contains("BadSubst"), "{e}");
     let e = bad(r"\rigid \boundVar \subst subst<S, T>{S: 1}(S, T) -> T;");
-    assert!(e.contains("one of \\boundVar, \\subst and \\eval"), "{e}");
+    assert!(
+        e.contains("one of \\boundVar, \\subst, \\swapBound and \\eval"),
+        "{e}"
+    );
 }

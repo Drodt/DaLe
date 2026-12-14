@@ -1025,6 +1025,54 @@ fn eliminable_and_splittable_quantifiers() {
     );
 }
 
+#[test]
+fn eliminable_quantifier_in_a_run_of_quantifiers() {
+    // KeY's `swapQuantifiers` condition: the outer quantifier is eliminable, the inner is not
+    let got = fol_on_subterms(
+        "",
+        "(if eliminable_quantifier(find, all, exists, eq, not, and, or) { 1 } else { 0 }) \
+         + (if has_op(find, all) && eliminable_quantifier(sub(find, 0), all, exists, eq, not, and, or) { 10 } else { 0 })",
+        "all<Any>(all<Any>(or(not(eq(var(1), c)), q(var(0))))), \
+         all<Any>(all<Any>(or(not(eq(var(0), c)), q(var(1))))) ==>",
+    );
+    assert_eq!(
+        got,
+        [
+            "A0[] all<Any>(all<Any>(or(not(eq(var<Any>[1], c)), q(var<Any>[0])))) = 1",
+            "A1[0] all<Any>(or(not(eq(var<Any>[0], c)), q(var<Any>[1]))) = 1",
+            "A1[] all<Any>(all<Any>(or(not(eq(var<Any>[0], c)), q(var<Any>[1])))) = 10",
+        ]
+    );
+    let got = fol_on_subterms(
+        CLAUSE_FNS,
+        "if t_clause_set(matrix(find)) && eliminable_quantifier(find, all, exists, eq, not, and, or) \
+            && !eliminable_quantifier(sub(find, 0), all, exists, eq, not, and, or) { 1 } else { 0 }",
+        "all<Any>(all<Any>(or(not(eq(var(1), c)), q(var(0))))), \
+         all<Any>(all<Any>(or(not(eq(var(0), c)), q(var(1))))) ==>",
+    );
+    assert_eq!(
+        got,
+        [
+            "A0[] all<Any>(all<Any>(or(not(eq(var<Any>[1], c)), q(var<Any>[0])))) = 1",
+            "A1[0] all<Any>(or(not(eq(var<Any>[0], c)), q(var<Any>[1]))) = 1",
+        ]
+    );
+    let got = fol_on_subterms(
+        "",
+        "if is_qcs(find) && eliminable_quantifier(find, all, exists, eq, not, and, or) \
+            && !eliminable_quantifier(sub(find, 0), all, exists, eq, not, and, or) { 1 } else { 0 }",
+        "all<Any>(all<Any>(or(not(eq(var(1), c)), q(var(0))))), \
+         all<Any>(all<Any>(or(not(eq(var(0), c)), q(var(1))))) ==>",
+    );
+    assert_eq!(
+        got,
+        [
+            "A0[] all<Any>(all<Any>(or(not(eq(var<Any>[1], c)), q(var<Any>[0])))) = 1",
+            "A1[0] all<Any>(or(not(eq(var<Any>[0], c)), q(var<Any>[1]))) = 1",
+        ]
+    );
+}
+
 /// The cost of a rule swapping `op(a, b)` when `order(b, a)` holds (KeY's `cnf_orComm` /
 /// `cnf_andComm`), at every match.
 fn swap_costs(op: &str, order: &str, seq: &str) -> Vec<String> {

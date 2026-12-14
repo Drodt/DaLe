@@ -36,7 +36,7 @@ repo["modifier"] = {"patterns": [
                   "3": {"name": "support.function.builtin.dale"},
                   "4": {"name": "punctuation.section.parens.end.dale"}}},
     {"name": "storage.modifier.dale",
-     "match": r"\\(?:rigid|unique|skolem|boundVar|subst|eval|formula|meta|top)\b"}]}
+     "match": r"\\(?:rigid|unique|skolem|boundVar|subst|swapBound|eval|formula|meta|top)\b"}]}
 repo["clause-keyword"] = {"name": "keyword.other.clause.dale",
     "match": r"\\(?:schemaVar|skolemVar|sortVar|assumes|find|replacewith|add|closegoal|varcond|rulesets|displayname|stage|extends)\b"}
 repo["section-keyword"] = {"name": "storage.type.section.dale",

@@ -113,6 +113,14 @@ pub enum OpKind {
     /// as KeY's taclet application does; elsewhere (problems, patterns) it is an ordinary
     /// operator.
     Subst,
+    /// The operator that exchanges two bound variables (`\swapBound swap<T>(NUMBER, NUMBER, T)
+    /// -> T`): one sort parameter, two `Nat` meta arguments `i` and `j`, one argument of that
+    /// sort, no binder. `swap(i, j, b)` stands for `b` with the de Bruijn indices `i` and `j`
+    /// (counted from outside `b`) exchanged; `swap(0, 1, phi)` below two binders is `phi` with
+    /// the two binders swapped (KeY's `swapQuantifiers`). Rule templates evaluate it while they
+    /// are instantiated ([`TermPool::eval_swap`](crate::TermPool::eval_swap)), as `\subst`;
+    /// elsewhere it is an ordinary operator.
+    SwapBound,
     /// An operator that rule templates evaluate on number literals (`\eval(add) lit_add(int,
     /// int) -> int`, KeY's `#add`): two arguments, no generic or meta arguments, no binder. A
     /// template builds its value instead ([`TermPool::eval_op`](crate::TermPool::eval_op), see
@@ -228,6 +236,8 @@ pub enum SigError {
     BadSkolem(Symbol),
     /// A substitution operator that does not have the shape of [`OpKind::Subst`].
     BadSubst(Symbol),
+    /// An operator that does not have the shape of [`OpKind::SwapBound`].
+    BadSwapBound(Symbol),
     /// An evaluated operator that does not have the shape of [`OpKind::Eval`].
     BadEval(Symbol),
 }
@@ -379,6 +389,16 @@ impl SignatureBuilder {
                     });
             if !ok {
                 return Err(SigError::BadSubst(decl.name));
+            }
+        }
+        if decl.kind == OpKind::SwapBound {
+            let ok = decl.generics.len() == 1
+                && decl.meta == [MetaKind::Nat, MetaKind::Nat]
+                && decl.args == [SortPat::Param(0)]
+                && decl.result == SortPat::Param(0)
+                && decl.bind.is_none();
+            if !ok {
+                return Err(SigError::BadSwapBound(decl.name));
             }
         }
         if let OpKind::Eval(_) = decl.kind {

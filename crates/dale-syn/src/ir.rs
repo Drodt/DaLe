@@ -310,6 +310,8 @@ pub struct FunctionModifiers {
     pub bound_var: bool,
     /// `\\subst`: the substitution operator.
     pub subst: bool,
+    /// `\\swapBound`: the operator that exchanges two bound variables.
+    pub swap_bound: bool,
     /// `\\eval(name)`: evaluated on number literals.
     pub eval: Option<Ident>,
 }

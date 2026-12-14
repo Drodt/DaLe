@@ -266,6 +266,9 @@ pub struct FunctionModifiers {
     /// `\\subst`: the substitution operator (`subst<S, T>{S: 1}(S, T) -> T`), evaluated in rule
     /// templates.
     pub subst: bool,
+    /// `\\swapBound`: the operator that exchanges two bound variables (`swap<T>(NUMBER, NUMBER,
+    /// T) -> T`), evaluated in rule templates.
+    pub swap_bound: bool,
     /// `\\eval(add)`: evaluated on number literals in rule templates (KeY's `#add`, ...); the
     /// name says what it computes.
     pub eval: Option<Ident>,

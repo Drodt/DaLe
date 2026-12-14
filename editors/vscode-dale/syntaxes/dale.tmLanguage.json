@@ -165,7 +165,7 @@
         },
         {
           "name": "storage.modifier.dale",
-          "match": "\\\\(?:rigid|unique|skolem|boundVar|subst|eval|formula|meta|top)\\b"
+          "match": "\\\\(?:rigid|unique|skolem|boundVar|subst|swapBound|eval|formula|meta|top)\\b"
         }
       ]
     },

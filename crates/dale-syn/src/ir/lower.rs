@@ -590,6 +590,7 @@ impl<'ir> LowerCtx<'ir> {
             skolem: m.skolem,
             bound_var: m.bound_var,
             subst: m.subst,
+            swap_bound: m.swap_bound,
             eval: m.eval.as_ref().map(|i| self.lower_ident(i)),
         }
     }

@@ -31,6 +31,11 @@
 //! (as in KeY). A rule like `apply_subst { \find(subst(t, b)) \replacewith(subst(t, b)) }`
 //! thereby evaluates substitutions that a problem contains.
 //!
+//! Exchanges of bound variables: every `swap(i, j, b)` node ([`OpKind::SwapBound`]) is evaluated
+//! the same way ([`TermPool::eval_swap`]): `swapQuantifiersAll { \find(all<S>(all<T>(phi)))
+//! \replacewith(all<T>(all<S>(swap(0, 1, phi)))) }` builds `phi` with its two innermost bound
+//! variables exchanged.
+//!
 //! Literal operations: every node of an evaluated operator ([`OpKind::Eval`], KeY's `#add`,
 //! `#less`, ...) is replaced by its value as it is built ([`TermPool::eval_op`]). The matcher only
 //! accepts matches for which all of them can be evaluated, so applying never fails on them.
@@ -353,6 +358,7 @@ fn inst(
             };
             if gens.iter().any(|g| matches!(g, GenTmpl::Infer)) {
                 let t = pool.mk_inferred(*decl, meta, a)?;
+                let t = pool.eval_swap(t)?;
                 let t = pool.eval_subst(t)?;
                 return Ok(pool.eval_op(t)?);
             }
@@ -369,8 +375,9 @@ fn inst(
                 SortCheck::Enforce => pool.mk(op, a)?,
                 SortCheck::Skip => pool.mk_unchecked(op, a),
             };
-            // `subst(t, b)` and `\eval` operators are evaluated (see `TermPool::eval_subst` and
-            // `TermPool::eval_op`)
+            // `subst(t, b)`, `swap(i, j, b)` and `\eval` operators are evaluated (see
+            // `TermPool::eval_subst`, `TermPool::eval_swap` and `TermPool::eval_op`)
+            let t = pool.eval_swap(t)?;
             let t = pool.eval_subst(t)?;
             Ok(pool.eval_op(t)?)
         }
@@ -412,7 +419,7 @@ fn instance_is_at(
         } => {
             // a substitution is evaluated when built: not comparable without building it
             match pool.signature().op_decl(*decl).kind {
-                OpKind::Subst => return false,
+                OpKind::Subst | OpKind::SwapBound => return false,
                 // a monomial operator: not comparable without building it
                 OpKind::Eval(e) if e.is_monomial() => return false,
                 // an evaluated operator: compare its value

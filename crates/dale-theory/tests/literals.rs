@@ -194,7 +194,10 @@ fn eval_operators_are_checked() {
     let e = bad(r"\rigid \eval(add) f(int) -> int;");
     assert!(e.contains("BadEval"), "{e}");
     let e = bad(r"\rigid \subst \eval(add) f(int, int) -> int;");
-    assert!(e.contains("one of \\boundVar, \\subst and \\eval"), "{e}");
+    assert!(
+        e.contains("one of \\boundVar, \\subst, \\swapBound and \\eval"),
+        "{e}"
+    );
     // without the literals of `Int`
     let e = Theory::load_text(
         "C.dale",
