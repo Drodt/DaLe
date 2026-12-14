@@ -145,6 +145,27 @@ impl TermPool {
         })
     }
 
+    /// The summands of `t` that are not literals, from the right: the right argument of every
+    /// `add` of the left spine, then the last left argument (KeY's `MonomialIterator` in
+    /// `LiteralsSmallerThanFeature`).
+    pub fn summands_from_right(&self, mut t: TermIdx) -> Vec<TermIdx> {
+        let add = self.add_decl();
+        let mut out = Vec::new();
+        loop {
+            let (m, rest) = match *self.subs_of(t) {
+                [l, r] if self.is_decl(t, add) => (r, Some(l)),
+                _ => (t, None),
+            };
+            if !self.is_int_literal(m) {
+                out.push(m);
+            }
+            match rest {
+                Some(l) => t = l,
+                None => return out,
+            }
+        }
+    }
+
     /// A number literal (KeY's `literal`: built by `Z`).
     pub fn is_int_literal(&self, t: TermIdx) -> bool {
         self.is_decl(t, self.numerals_with().map(|n| n.lit))

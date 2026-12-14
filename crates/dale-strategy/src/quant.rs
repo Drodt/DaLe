@@ -9,11 +9,14 @@
 //! it), and the subformulas looked at are only reached through `and`, `or` and `not`, which bind
 //! nothing, so the index stays the same in all of them.
 //!
-//! Not taken over from KeY: the special order of binary integer relations in
-//! `LiteralsSmallerThanFeature` (`<=`, `>=` and `=` on integers by their polynomials), which
-//! needs the operators of an integer theory.
+//! The order of binary integer relations in `LiteralsSmallerThanFeature` (`<=`, `>=` and `=` on
+//! integers, by their polynomials) needs the operators of an integer theory: it is only used by
+//! `int_literals_smaller_than` and `int_clauses_smaller_than`, which also take `leq, geq`.
 
-use dale_logic::{OpDeclId, TermIdx, TermOrder, TermPool};
+use std::cmp::Ordering;
+
+use dale_logic::arith_shape::PolyCmp;
+use dale_logic::{BigInt, OpDeclId, TermIdx, TermOrder, TermPool};
 use smallvec::SmallVec;
 
 fn decl(pool: &TermPool, t: TermIdx) -> OpDeclId {
@@ -86,7 +89,8 @@ pub(crate) fn binder_prefix(pool: &TermPool, mut t: TermIdx) -> i64 {
     }
 }
 
-/// The operators `all, exists, eq, not, and, or` of the quantifier analyses.
+/// The operators `all, exists, eq, not, and, or` of the quantifier analyses, and, for the literal
+/// order of an integer theory, `leq, geq`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QuantOps {
     not: OpDeclId,
@@ -95,6 +99,7 @@ pub(crate) struct QuantOps {
     all: OpDeclId,
     exists: OpDeclId,
     eq: OpDeclId,
+    int_rel: Option<(OpDeclId, OpDeclId)>,
 }
 
 /// Where the find of a candidate is: the terms from the formula down to (excluding) the find
@@ -114,6 +119,11 @@ impl QuantOps {
                 all,
                 exists,
                 eq,
+                int_rel: None,
+            }),
+            [.., leq, geq] if ops.len() == 8 => Some(QuantOps {
+                int_rel: Some((leq, geq)),
+                ..Self::from_ops(&ops[..6])?
             }),
             _ => None,
         }
@@ -237,6 +247,7 @@ impl QuantOps {
             not: all,
             and,
             or,
+            int_rel: None,
         };
         Some(q.splittable(pool, f))
     }
@@ -352,7 +363,83 @@ impl QuantOps {
             (false, true) => return true,
             _ => {}
         }
-        order.less(pool, self.strip_not(pool, a), self.strip_not(pool, b))
+        let (a, b) = (self.strip_not(pool, a), self.strip_not(pool, b));
+        if let Some(less) = self.int_relation_less(pool, order, a, b) {
+            return less;
+        }
+        order.less(pool, a, b)
+    }
+
+    /// KeY's `formulaKind`: `1` for `leq`, `2` for `geq`, `3` for an equation of integers; `None`
+    /// for anything else, or without the integer operators.
+    fn int_relation_kind(&self, pool: &TermPool, t: TermIdx) -> Option<u8> {
+        let (leq, geq) = self.int_rel?;
+        let d = decl(pool, t);
+        if d == leq {
+            Some(1)
+        } else if d == geq {
+            Some(2)
+        } else if let Some((l, r)) = bin(pool, t, self.eq)
+            && pool.is_int(l)
+            && pool.is_int(r)
+        {
+            Some(3)
+        } else {
+            None
+        }
+    }
+
+    /// The order of integer relations in KeY's `LiteralsSmallerThanFeature` (negations stripped):
+    /// they come after the other literals; two of them by their left sides, then the monomials
+    /// of their right sides, then the values of the right sides, then their kind. `None` if
+    /// that leaves them equal, or neither is an integer relation: the term order decides.
+    fn int_relation_less(
+        &self,
+        pool: &TermPool,
+        order: &TermOrder,
+        a: TermIdx,
+        b: TermIdx,
+    ) -> Option<bool> {
+        let Some(kb) = self.int_relation_kind(pool, b) else {
+            return self.int_relation_kind(pool, a).map(|_| false);
+        };
+        let Some(ka) = self.int_relation_kind(pool, a) else {
+            return Some(true);
+        };
+        // KeY's `compare`: incomparable terms count as equal
+        let cmp = |x, y| order.compare(pool, x, y).unwrap_or(Ordering::Equal);
+        let ([al, ar], [bl, br]) = (pool.subs_of(a), pool.subs_of(b)) else {
+            return None;
+        };
+        let (al, ar, bl, br) = (*al, *ar, *bl, *br);
+        match cmp(al, bl) {
+            Ordering::Equal => {}
+            o => return Some(o == Ordering::Less),
+        }
+        let (xs, ys) = (pool.summands_from_right(ar), pool.summands_from_right(br));
+        for (&x, &y) in xs.iter().zip(&ys) {
+            match cmp(x, y) {
+                Ordering::Equal => {}
+                o => return Some(o == Ordering::Less),
+            }
+        }
+        match xs.len().cmp(&ys.len()) {
+            Ordering::Equal => {}
+            o => return Some(o == Ordering::Less),
+        }
+        let one = BigInt::from(1);
+        let zero = BigInt::from(0);
+        let lt = |x, y| pool.poly_cmp(PolyCmp::Lt, x, &one, y, &one, &zero) == Some(true);
+        if lt(ar, br) {
+            return Some(true);
+        }
+        if lt(br, ar) {
+            return Some(false);
+        }
+        match ka.cmp(&kb) {
+            Ordering::Equal => None,
+            o => Some(o == Ordering::Less),
+        }
     }
 
     /// `literals_smaller_than(a, b, ..)`: every disjunct of `a` is smaller than every disjunct

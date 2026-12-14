@@ -188,6 +188,8 @@ const SPLIT: &[Ty] = &[Term, Op, Op, Op, Op];
 /// Two terms and the operators of [`QUANT`]: the literal and clause orders, which prefer
 /// eliminable definitions (KeY's `LiteralsSmallerThanFeature`, `ClausesSmallerThanFeature`).
 const QUANT2: &[Ty] = &[Term, Term, Op, Op, Op, Op, Op, Op];
+/// `int_literals_smaller_than(a, b, all, exists, eq, not, and, or, leq, geq)`.
+const QUANT2_INT: &[Ty] = &[Term, Term, Op, Op, Op, Op, Op, Op, Op, Op];
 
 /// A formula and the operators `eq`, `leq`, `geq`, `and`, `or` that `root_bounds` looks at and
 /// builds its result with, in this order.
@@ -213,6 +215,9 @@ use Ty::{Any, Bool, Cost, Float, Gen, Int, Op, Term};
 /// eq, not, and, or`: `eliminable_quantifier(t, ..)` (KeY's `EliminableQuantifierTF`) and the
 /// orders `literals_smaller_than(a, b, ..)` and `clauses_smaller_than(a, b, ..)`, which read the
 /// position of the find (an equation defining a quantified variable there is bigger);
+/// `int_literals_smaller_than(a, b, .., leq, geq)` and `int_clauses_smaller_than` are the same
+/// with KeY's order of integer relations (`leq`, `geq` and equations of integers come after the
+/// other literals and are ordered by their sides);
 /// `splittable_quantified(f, all, exists, and, or)` is KeY's
 /// `SplittableQuantifiedFormulaFeature`.
 pub static BUILTINS: &[Builtin] = &[
@@ -238,6 +243,13 @@ pub static BUILTINS: &[Builtin] = &[
     b("monomials_smaller_than", &[Term, Term], Bool, Stage::APP),
     b("literals_smaller_than", QUANT2, Bool, Stage::FORMULA),
     b("clauses_smaller_than", QUANT2, Bool, Stage::FORMULA),
+    b(
+        "int_literals_smaller_than",
+        QUANT2_INT,
+        Bool,
+        Stage::FORMULA,
+    ),
+    b("int_clauses_smaller_than", QUANT2_INT, Bool, Stage::FORMULA),
     b("contains", &[Term, Term], Bool, Stage::APP),
     b("eq", &[Term, Term], Bool, Stage::APP),
     // The shapes of integer terms (KeY's `ArithTermFeatures`), over the `\arithmetic` and
