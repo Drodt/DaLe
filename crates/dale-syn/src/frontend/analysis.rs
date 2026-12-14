@@ -118,6 +118,36 @@ pub struct Reference {
     pub is_def: bool,
 }
 
+/// What a node of the [outline](Analysis::outline) is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OutlineKind {
+    /// A declaration: a module, a theory, a sort, an operator, ...
+    Symbol(SymbolKind),
+    /// A `\\problem`.
+    Problem,
+    /// A block of a theory: `\\sorts { ... }`, `\\rules { ... }`, ...
+    Section,
+    /// A declaration that declares no name: a `\\termorder` or `\\triggers` declaration, a
+    /// setting, the sequent of a problem.
+    Entry,
+}
+
+/// A node of the outline of a program: modules, theories, their blocks and the declarations in
+/// them, in the order of the source.
+#[derive(Debug, Clone)]
+pub struct OutlineNode {
+    /// The name of a declaration, the keyword of a block (`\\rules`), the text of an entry.
+    pub name: String,
+    pub kind: OutlineKind,
+    /// A short description: the shape of an operator, the value of a constant, ...
+    pub detail: Option<String>,
+    /// The whole node.
+    pub span: Span,
+    /// The name (or keyword) of the node, inside `span`.
+    pub selection: Span,
+    pub children: Vec<OutlineNode>,
+}
+
 /// The front end's view of a program, for an editor.
 #[derive(Debug, Clone)]
 pub struct Analysis {
@@ -127,6 +157,9 @@ pub struct Analysis {
     pub symbols: Vec<SymbolInfo>,
     /// Sorted by file and start.
     pub references: Vec<Reference>,
+    /// The modules and theories of all files, with their blocks and declarations. The nodes of
+    /// a file loaded by `\\module Name;` are the children of that declaration, in another file.
+    pub outline: Vec<OutlineNode>,
 }
 
 impl Analysis {
@@ -250,6 +283,7 @@ fn run(path: PathBuf, text: String, fs: &dyn FileSource) -> Analysis {
         diagnostics: Vec::new(),
         symbols: Vec::new(),
         references: Vec::new(),
+        outline: Vec::new(),
     };
     let Some(raw) = raw else {
         analysis.diagnostics = diagnostics;
@@ -282,11 +316,13 @@ fn run(path: PathBuf, text: String, fs: &dyn FileSource) -> Analysis {
         by_def: FxMap::default(),
         builtins: HashMap::new(),
         pending: Vec::new(),
+        outline: vec![Vec::new()],
     };
     indexer.visit_file(&raw);
-    let (symbols, references) = indexer.finish();
+    let (symbols, references, outline) = indexer.finish();
     analysis.symbols = symbols;
     analysis.references = references;
+    analysis.outline = outline;
 
     let resolved = resolver.errors.is_empty();
     for e in &resolver.errors {
@@ -350,6 +386,8 @@ struct Indexer<'a> {
     /// Names and what they resolve to; mapped to symbols at the end, when all declarations
     /// are known.
     pending: Vec<(raw::Span, Res, bool)>,
+    /// The outline being built: the children of the nodes being read, innermost last.
+    outline: Vec<Vec<OutlineNode>>,
 }
 
 impl Indexer<'_> {
@@ -477,7 +515,41 @@ impl Indexer<'_> {
         Some(i)
     }
 
-    fn finish(mut self) -> (Vec<SymbolInfo>, Vec<Reference>) {
+    /// Adds an outline node, whose children `f` adds.
+    fn node(
+        &mut self,
+        name: String,
+        kind: OutlineKind,
+        detail: Option<String>,
+        span: raw::Span,
+        selection: raw::Span,
+        f: impl FnOnce(&mut Self),
+    ) {
+        self.outline.push(Vec::new());
+        f(self);
+        let children = self.outline.pop().unwrap_or_default();
+        let node = OutlineNode {
+            name,
+            kind,
+            detail,
+            span: self.span(span),
+            selection: self.span(selection),
+            children,
+        };
+        if let Some(siblings) = self.outline.last_mut() {
+            siblings.push(node);
+        }
+    }
+
+    /// An outline entry: the first line of the source of `span`, without the semicolon.
+    fn entry(&mut self, span: raw::Span) {
+        let text = self.snippet(span);
+        let line = text.lines().next().unwrap_or_default().trim();
+        let name = line.trim_end_matches(';').trim_end().to_string();
+        self.node(name, OutlineKind::Entry, None, span, span, |_| {});
+    }
+
+    fn finish(mut self) -> (Vec<SymbolInfo>, Vec<Reference>, Vec<OutlineNode>) {
         let pending = std::mem::take(&mut self.pending);
         let mut refs: Vec<Reference> = pending
             .into_iter()
@@ -497,7 +569,8 @@ impl Indexer<'_> {
             .collect();
         refs.sort_by_key(|r| (r.span.file, r.span.start, r.span.end));
         refs.dedup_by_key(|r| (r.span.file, r.span.start, r.span.end));
-        (self.symbols, refs)
+        let outline = self.outline.pop().unwrap_or_default();
+        (self.symbols, refs, outline)
     }
 
     fn with_owner(&mut self, owner: String, f: impl FnOnce(&mut Self)) {
@@ -629,8 +702,15 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
                 });
             }
         }
-        self.path.push(name);
-        raw::visit_module(self, x);
+        self.path.push(name.clone());
+        if name == stdlib::STD && x.span.0 == x.span.1 {
+            raw::visit_module(self, x);
+        } else {
+            let kind = OutlineKind::Symbol(SymbolKind::Module);
+            self.node(name, kind, None, x.span, x.name.span, |this| {
+                raw::visit_module(this, x)
+            });
+        }
         self.path.pop();
     }
 
@@ -644,21 +724,81 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
             }
             self.declare(x.id, x.name, SymbolKind::Theory, None, signature);
         }
-        self.path.push(name);
-        raw::visit_theory(self, x);
+        self.path.push(name.clone());
+        if x.problem {
+            // The name of a problem is its whole text.
+            let keyword = raw::Span(x.span.0, x.span.0 + "\\problem".len());
+            self.node(name, OutlineKind::Problem, None, x.span, keyword, |this| {
+                raw::visit_theory(this, x)
+            });
+        } else if name == CHECK_THEORY {
+            raw::visit_theory(self, x);
+        } else {
+            let kind = OutlineKind::Symbol(SymbolKind::Theory);
+            self.node(name, kind, None, x.span, x.name.span, |this| {
+                raw::visit_theory(this, x)
+            });
+        }
         self.path.pop();
     }
 
     fn visit_item(&mut self, x: &'ast raw::Item) {
-        match &x.kind {
-            raw::ItemKind::Use(tree) => self.use_tree(tree, x.id),
-            raw::ItemKind::Operators(_) => {
-                self.in_operators = true;
-                raw::visit_item(self, x);
-                self.in_operators = false;
+        let keyword = match &x.kind {
+            raw::ItemKind::Use(tree) => return self.use_tree(tree, x.id),
+            raw::ItemKind::Problem(_) => {
+                self.node(
+                    "sequent".to_string(),
+                    OutlineKind::Entry,
+                    Some(
+                        self.snippet(x.span)
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ),
+                    x.span,
+                    x.span,
+                    |this| raw::visit_item(this, x),
+                );
+                return;
             }
-            _ => raw::visit_item(self, x),
-        }
+            raw::ItemKind::Operators(_) => "\\operators",
+            raw::ItemKind::Sorts(_) => "\\sorts",
+            raw::ItemKind::DataTypes(_) => "\\datatypes",
+            raw::ItemKind::Functions(_) => "\\functions",
+            raw::ItemKind::Predicates(_) => "\\predicates",
+            raw::ItemKind::Axioms() => "\\axioms",
+            raw::ItemKind::Rules(_) => "\\rules",
+            raw::ItemKind::RuleSets(_) => "\\rulesets",
+            raw::ItemKind::Costs(_) => "\\costs",
+            raw::ItemKind::TermOrder(_) => "\\termorder",
+            raw::ItemKind::Triggers(_) => "\\triggers",
+            raw::ItemKind::Options(_) => "\\options",
+            raw::ItemKind::Settings(_) => "\\settings",
+        };
+        let selection = raw::Span(x.span.0, x.span.0 + keyword.len());
+        let operators = matches!(x.kind, raw::ItemKind::Operators(_));
+        self.node(
+            keyword.to_string(),
+            OutlineKind::Section,
+            None,
+            x.span,
+            selection,
+            |this| {
+                this.in_operators = operators;
+                raw::visit_item(this, x);
+                this.in_operators = false;
+            },
+        );
+    }
+
+    fn visit_term_order_decl(&mut self, x: &'ast raw::TermOrderDecl) {
+        self.entry(x.span);
+        raw::visit_term_order_decl(self, x);
+    }
+
+    fn visit_trigger_decl(&mut self, x: &'ast raw::TriggerDecl) {
+        self.entry(x.span);
+        raw::visit_trigger_decl(self, x);
     }
 
     fn visit_path_segment(&mut self, x: &'ast raw::PathSegment) {
@@ -691,9 +831,15 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
         } else {
             SymbolKind::Function
         };
-        self.declare(x.id, x.name, kind, None, sig);
+        self.declare(x.id, x.name, kind, Some(x.span), sig);
         let owner = format!("{} `{}`", kind.describe(), self.name(x.name.node));
-        self.with_owner(owner, |this| raw::visit_function_decl(this, x));
+        let mut detail = self.op_shape(&x.params, &x.bind, &x.arg_sorts);
+        detail.push_str(&format!(" -> {}", self.snippet(x.sort.span)));
+        let name = self.name(x.name.node).to_string();
+        let outline = OutlineKind::Symbol(kind);
+        self.node(name, outline, Some(detail), x.span, x.name.span, |this| {
+            this.with_owner(owner, |this| raw::visit_function_decl(this, x))
+        });
     }
 
     fn visit_predicate_decl(&mut self, x: &'ast raw::PredicateDecl) {
@@ -706,16 +852,30 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
         }
         sig.push_str(self.name(x.name.node));
         sig.push_str(&self.op_shape(&x.params, &x.bind, &x.arg_sorts));
-        self.declare(x.id, x.name, SymbolKind::Predicate, None, sig);
+        self.declare(x.id, x.name, SymbolKind::Predicate, Some(x.span), sig);
         let owner = format!("predicate `{}`", self.name(x.name.node));
-        self.with_owner(owner, |this| raw::visit_predicate_decl(this, x));
+        let detail = self.op_shape(&x.params, &x.bind, &x.arg_sorts);
+        let detail = (!detail.is_empty()).then_some(detail);
+        let name = self.name(x.name.node).to_string();
+        let outline = OutlineKind::Symbol(SymbolKind::Predicate);
+        self.node(name, outline, detail, x.span, x.name.span, |this| {
+            this.with_owner(owner, |this| raw::visit_predicate_decl(this, x))
+        });
     }
 
     fn visit_sort_decl(&mut self, x: &'ast raw::SortDecl) {
         let sig = self.excerpt(x.span).trim_end_matches(';').to_string();
         self.declare(x.id, x.name, SymbolKind::Sort, Some(x.span), sig);
         let owner = format!("sort `{}`", self.name(x.name.node));
-        self.with_owner(owner, |this| raw::visit_sort_decl(this, x));
+        let detail = x
+            .extends
+            .as_ref()
+            .map(|(_, s)| format!("\\extends {}", self.snippet(s.span)));
+        let name = self.name(x.name.node).to_string() + &self.generics(&x.params);
+        let outline = OutlineKind::Symbol(SymbolKind::Sort);
+        self.node(name, outline, detail, x.span, x.name.span, |this| {
+            this.with_owner(owner, |this| raw::visit_sort_decl(this, x))
+        });
     }
 
     fn visit_generic_param(&mut self, x: &'ast raw::GenericParam) {
@@ -736,7 +896,11 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
         let sig = self.excerpt(x.span);
         self.declare(x.id, x.name, SymbolKind::Rule, Some(x.span), sig);
         let owner = format!("rule `{}`", self.name(x.name.node));
-        self.with_owner(owner, |this| raw::visit_rule(this, x));
+        let name = self.name(x.name.node).to_string();
+        let outline = OutlineKind::Symbol(SymbolKind::Rule);
+        self.node(name, outline, None, x.span, x.name.span, |this| {
+            this.with_owner(owner, |this| raw::visit_rule(this, x))
+        });
     }
 
     fn visit_schema_var_decl(&mut self, x: &'ast raw::SchemaVarDecl) {
@@ -746,6 +910,122 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
     }
 
     fn visit_rule_set_decl(&mut self, x: &'ast raw::RuleSetDecl) {
+        let name = self.name(x.name.node).to_string();
+        let mut detail: Vec<String> = Vec::new();
+        match x.ext {
+            Some(raw::RuleSetExt::Extend) => detail.push("extend".into()),
+            Some(raw::RuleSetExt::Override) => detail.push("override".into()),
+            None => {}
+        }
+        if !x.params.is_empty() {
+            let params: Vec<String> = x.params.iter().map(|p| self.snippet(p.span)).collect();
+            detail.push(format!("({})", params.join(", ")));
+        }
+        let detail = (!detail.is_empty()).then(|| detail.join(" "));
+        let outline = OutlineKind::Symbol(SymbolKind::RuleSet);
+        self.node(name, outline, detail, x.span, x.name.span, |this| {
+            this.rule_set_decl(x)
+        });
+    }
+
+    fn visit_cost_item(&mut self, x: &'ast raw::CostItem) {
+        let sig = self.excerpt(x.span);
+        let (name, kind, owner) = match &x.kind {
+            raw::CostItemKind::Const { name, .. } => (*name, SymbolKind::CostConst, "constant"),
+            raw::CostItemKind::Fn { name, .. } => (*name, SymbolKind::CostFn, "cost function"),
+        };
+        self.declare(x.id, name, kind, Some(x.span), sig);
+        let owner = format!("{owner} `{}`", self.name(name.node));
+        let detail = match &x.kind {
+            raw::CostItemKind::Const { ty, value, .. } => {
+                format!(": {} = {}", self.snippet(ty.span), self.snippet(value.span))
+            }
+            raw::CostItemKind::Fn { params, ret, .. } => {
+                let params: Vec<String> = params.iter().map(|p| self.snippet(p.span)).collect();
+                format!("({}) -> {}", params.join(", "), self.snippet(ret.span))
+            }
+        };
+        let title = self.name(name.node).to_string();
+        let outline = OutlineKind::Symbol(kind);
+        self.node(title, outline, Some(detail), x.span, name.span, |this| {
+            this.with_owner(owner, |this| raw::visit_cost_item(this, x))
+        });
+    }
+
+    fn visit_cost_param(&mut self, x: &'ast raw::CostParam) {
+        let sig = self.excerpt(x.span);
+        self.declare(x.id, x.name, SymbolKind::CostParam, Some(x.span), sig);
+        raw::visit_cost_param(self, x);
+    }
+
+    fn visit_option_decl(&mut self, x: &'ast raw::OptionDecl) {
+        let sig = self.excerpt(x.span).trim_end_matches(';').to_string();
+        self.declare(x.id, x.name, SymbolKind::Option, Some(x.span), sig);
+        let values: Vec<String> = x
+            .values
+            .iter()
+            .map(|v| {
+                let n = self.name(v.name.node);
+                if v.default {
+                    format!("\\default {n}")
+                } else {
+                    n.to_string()
+                }
+            })
+            .collect();
+        let name = self.name(x.name.node).to_string();
+        let outline = OutlineKind::Symbol(SymbolKind::Option);
+        let detail = Some(values.join(" | "));
+        self.node(name, outline, detail, x.span, x.name.span, |_| {});
+        let owner = format!("option `{}`", self.name(x.name.node));
+        self.with_owner(owner, |this| {
+            for v in &x.values {
+                let mut sig = this.name(v.name.node).to_string();
+                if v.default {
+                    sig = format!("\\default {sig}");
+                }
+                this.declare(v.id, v.name, SymbolKind::OptionValue, Some(v.span), sig);
+            }
+        });
+    }
+
+    fn visit_setting(&mut self, x: &'ast raw::Setting) {
+        self.entry(x.span);
+        raw::visit_setting(self, x);
+        self.reference(x.value.span, self.resolver.get_res(x.id));
+    }
+
+    fn visit_expr(&mut self, x: &'ast raw::Expr) {
+        if let raw::ExprKind::Let(id, name, value, _) = &x.kind {
+            let sig = format!(
+                "let {} = {}",
+                self.name(name.node),
+                self.excerpt(value.span)
+            );
+            self.declare(*id, *name, SymbolKind::CostLocal, None, sig);
+        }
+        raw::visit_expr(self, x);
+    }
+
+    fn visit_binder(&mut self, x: &'ast raw::Binder) {
+        let sig = format!(
+            "{} in {}",
+            self.name(x.var.node),
+            self.excerpt(x.generator.span)
+        );
+        self.declare(x.id, x.var, SymbolKind::CostLocal, None, sig);
+        raw::visit_binder(self, x);
+    }
+
+    fn visit_for_loop(&mut self, x: &'ast raw::ForLoop) {
+        let sig = format!("for {}", self.excerpt(x.span));
+        self.declare(x.id, x.var, SymbolKind::CostLocal, None, sig);
+        raw::visit_for_loop(self, x);
+    }
+}
+
+impl Indexer<'_> {
+    fn rule_set_decl(&mut self, x: &raw::RuleSetDecl) {
         let name = self.name(x.name.node).to_string();
         match &x.base {
             // `extend` / `override`: the name refers to the base ruleset.
@@ -779,71 +1059,6 @@ impl<'ast> Visit<'ast> for Indexer<'_> {
             }
             this.visit_expr(&x.body);
         });
-    }
-
-    fn visit_cost_item(&mut self, x: &'ast raw::CostItem) {
-        let sig = self.excerpt(x.span);
-        let (name, kind, owner) = match &x.kind {
-            raw::CostItemKind::Const { name, .. } => (*name, SymbolKind::CostConst, "constant"),
-            raw::CostItemKind::Fn { name, .. } => (*name, SymbolKind::CostFn, "cost function"),
-        };
-        self.declare(x.id, name, kind, Some(x.span), sig);
-        let owner = format!("{owner} `{}`", self.name(name.node));
-        self.with_owner(owner, |this| raw::visit_cost_item(this, x));
-    }
-
-    fn visit_cost_param(&mut self, x: &'ast raw::CostParam) {
-        let sig = self.excerpt(x.span);
-        self.declare(x.id, x.name, SymbolKind::CostParam, Some(x.span), sig);
-        raw::visit_cost_param(self, x);
-    }
-
-    fn visit_option_decl(&mut self, x: &'ast raw::OptionDecl) {
-        let sig = self.excerpt(x.span).trim_end_matches(';').to_string();
-        self.declare(x.id, x.name, SymbolKind::Option, Some(x.span), sig);
-        let owner = format!("option `{}`", self.name(x.name.node));
-        self.with_owner(owner, |this| {
-            for v in &x.values {
-                let mut sig = this.name(v.name.node).to_string();
-                if v.default {
-                    sig = format!("\\default {sig}");
-                }
-                this.declare(v.id, v.name, SymbolKind::OptionValue, Some(v.span), sig);
-            }
-        });
-    }
-
-    fn visit_setting(&mut self, x: &'ast raw::Setting) {
-        raw::visit_setting(self, x);
-        self.reference(x.value.span, self.resolver.get_res(x.id));
-    }
-
-    fn visit_expr(&mut self, x: &'ast raw::Expr) {
-        if let raw::ExprKind::Let(id, name, value, _) = &x.kind {
-            let sig = format!(
-                "let {} = {}",
-                self.name(name.node),
-                self.excerpt(value.span)
-            );
-            self.declare(*id, *name, SymbolKind::CostLocal, None, sig);
-        }
-        raw::visit_expr(self, x);
-    }
-
-    fn visit_binder(&mut self, x: &'ast raw::Binder) {
-        let sig = format!(
-            "{} in {}",
-            self.name(x.var.node),
-            self.excerpt(x.generator.span)
-        );
-        self.declare(x.id, x.var, SymbolKind::CostLocal, None, sig);
-        raw::visit_binder(self, x);
-    }
-
-    fn visit_for_loop(&mut self, x: &'ast raw::ForLoop) {
-        let sig = format!("for {}", self.excerpt(x.span));
-        self.declare(x.id, x.var, SymbolKind::CostLocal, None, sig);
-        raw::visit_for_loop(self, x);
     }
 }
 

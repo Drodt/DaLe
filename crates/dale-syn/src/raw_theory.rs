@@ -56,6 +56,8 @@ pub struct Theory {
     pub items: Vec<Item>,
     /// A `\\problem`: only `\\use` items and, last, an [`ItemKind::Problem`].
     pub problem: bool,
+    /// From the keyword to the closing brace.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -247,6 +249,8 @@ pub type OperatorDecls = Vec<FunctionDecl>;
 #[derive(Debug, Clone)]
 pub struct FunctionDecl {
     pub id: NodeId,
+    /// The whole declaration, modifiers included.
+    pub span: Span,
     pub modifiers: FunctionModifiers,
     pub name: Ident,
     pub params: Vec<GenericParam>,
@@ -313,6 +317,8 @@ pub type PredicateDecls = Vec<PredicateDecl>;
 #[derive(Debug, Clone)]
 pub struct PredicateDecl {
     pub id: NodeId,
+    /// The whole declaration, modifiers included.
+    pub span: Span,
     pub rigid: bool,
     /// `\\eval(lt)`: evaluated on number literals (see [`FunctionModifiers::eval`]).
     pub eval: Option<Ident>,

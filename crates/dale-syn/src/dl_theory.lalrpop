@@ -39,6 +39,7 @@ pub Problem: Theory = {
             name: Spanned::new(ctx.intern("\\problem"), ctx.span(start, end)),
             items,
             problem: true,
+            span: ctx.span(start, end),
         }
     }
 }
@@ -109,8 +110,8 @@ pub Module: Module = {
 }
 
 pub Theory: Theory = {
-    "\\theory" <name:Ident> "{" <items:Item*> "}" => 
-    Theory {id: ctx.id(), name, items, problem: false}
+    <start: @L> "\\theory" <name:Ident> "{" <items:Item*> "}" <end: @R> =>
+    Theory {id: ctx.id(), name, items, problem: false, span: ctx.span(start, end)}
 };
 
 pub Ident: Spanned<Symbol> = {
@@ -273,9 +274,16 @@ Path: Path = {
 
 PathSegment: PathSegment = <start: @L> <ident:Ident> <end: @R> => PathSegment { id: ctx.id(), ident, span: ctx.span(start, end) };
 
-FunctionDecl: FunctionDecl = {
+// The span of a declaration covers its modifiers.
+FunctionDecl: FunctionDecl = <start: @L> <mut d:FunctionDeclInner> <end: @R> => {
+    d.span = ctx.span(start, end);
+    d
+};
+
+FunctionDeclInner: FunctionDecl = {
     <modifiers:FunctionModifiers> <name:Ident> "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params: vec![],
@@ -285,6 +293,7 @@ FunctionDecl: FunctionDecl = {
     },
     <modifiers:FunctionModifiers> <name:Ident> "(" <arg_sorts:Comma<Sort>> ")" "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params: vec![],
@@ -294,6 +303,7 @@ FunctionDecl: FunctionDecl = {
     },
     <modifiers:FunctionModifiers> <name:Ident> <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params: vec![],
@@ -303,6 +313,7 @@ FunctionDecl: FunctionDecl = {
     },
     <modifiers:FunctionModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params,
@@ -312,6 +323,7 @@ FunctionDecl: FunctionDecl = {
     },
     <modifiers:FunctionModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" "(" <arg_sorts:Comma<Sort>> ")" "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params,
@@ -321,6 +333,7 @@ FunctionDecl: FunctionDecl = {
     },
     <modifiers:FunctionModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" "->" <sort:Sort> ";" => FunctionDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         modifiers,
         name,
         params,
@@ -342,9 +355,15 @@ FunctionModifiers: FunctionModifiers = {
     }
 }
 
-PredicateDecl: PredicateDecl = {
+PredicateDecl: PredicateDecl = <start: @L> <mut d:PredicateDeclInner> <end: @R> => {
+    d.span = ctx.span(start, end);
+    d
+};
+
+PredicateDeclInner: PredicateDecl = {
     <m:PredicateModifiers> <name:Ident> ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,
@@ -354,6 +373,7 @@ PredicateDecl: PredicateDecl = {
     },
     <m:PredicateModifiers> <name:Ident> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,
@@ -363,6 +383,7 @@ PredicateDecl: PredicateDecl = {
     },
     <m:PredicateModifiers> <name:Ident> <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,
@@ -372,6 +393,7 @@ PredicateDecl: PredicateDecl = {
     },
     <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,
@@ -381,6 +403,7 @@ PredicateDecl: PredicateDecl = {
     },
     <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,
@@ -390,6 +413,7 @@ PredicateDecl: PredicateDecl = {
     },
     <m:PredicateModifiers> <name:Ident> "<" <params:Comma<GenericParam>> ">" <bind:WhereToBind> "(" <arg_sorts:Comma<Sort>> ")" ";" => PredicateDecl {
         id: ctx.id(),
+        span: Span(0, 0),
         rigid: m.0,
         eval: m.1,
         name,

@@ -12,6 +12,27 @@ Syntax highlighting and language features for DaLe theory and problem files (`.d
 - **Hover**: what a name is, its declaration (signature, sort, value) and the `//` comment
   above it.
 - **Find references** (Shift+F12).
+- **Rename** (F2) of sorts, operators, functions, predicates, rules, rulesets, cost constants and
+  functions, options, theories, parameters, locals and schema variables: the declaration and
+  every name that refers to it, in all files the open documents load (open files are edited in
+  their buffers, others on disk). In a qualified path (`Prop::imp`) only the renamed segment
+  changes. Renaming an alias (`d` of `\use T::c as d;`) renames the alias and its uses; renaming
+  `c` keeps `as d`. The new name must be a name (`[a-zA-Z][a-zA-Z0-9_]*` or `_[a-zA-Z0-9]+`, not
+  a keyword such as `let`, `in`, `top`). Refused: builtins and guards, modules loaded from their
+  own file (`\module Name;`), the theories of the standard library (their names are their
+  files), and declarations of the standard library unless the file being edited is itself a
+  library file (`crates/dale-syn/std/*.dale`).
+- **Document highlights**: the declaration and the uses of the name under the cursor in the file.
+- **Outline and breadcrumbs**: modules, theories and the problem, their blocks (`\sorts`,
+  `\operators`, `\rules`, `\rulesets`, `\costs`, `\termorder`, `\triggers`, `\options`,
+  ...) and the declarations in them, with operator shapes, cost values and signatures, option
+  values.
+- **Workspace symbols** (Ctrl+T): the declarations of the open files and of everything they
+  load (module files, the standard library), by name: exact matches first, then prefixes,
+  substrings, and names that contain the characters of the query in order.
+- **Code lenses**: "N references" above declarations and "used by K rules" above rulesets
+  (rules that name them in `\rulesets(..)`); click one to see them. Off with
+  `dale.codeLens.enabled`.
 
 The language features come from the language server `dale-lsp` (`crates/dale-lsp`), which runs
 the real front end (`dale-syn`) on every change. Highlighting works without it.
@@ -65,6 +86,12 @@ protocol traffic.
 - Errors of lowering to `dale-logic` are only computed on open and save.
 - Every open file is analyzed as a main file. A module file (`\module Name;`) that names
   theories of the file that loads it shows errors when opened on its own.
+- Rename, workspace symbols and the counts of code lenses see the open files and what they
+  load, not other files of the workspace: a file that uses a renamed declaration is only
+  updated if it is open (or loaded by an open file). Names in a file with a syntax error are
+  not found, and rename does not check that the new name is free (the diagnostics show a
+  clash afterwards).
+- The outline is empty while the file has a syntax error.
 - Go to definition on `std` (the library module) goes nowhere; on its theories it opens the
   files in `crates/dale-syn/std/` of the source tree the server was built from.
 

@@ -22,21 +22,31 @@ use dale_syn::{
 };
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, Location, MarkupContent, MarkupKind, NumberOrString, OneOf,
-    PublishDiagnosticsParams, Range, ReferenceParams, SaveOptions, ServerCapabilities,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
+    CodeLensOptions, CodeLensParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams, DocumentHighlightParams, DocumentSymbolParams,
+    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents,
+    HoverParams, HoverProviderCapability, Location, MarkupContent, MarkupKind, NumberOrString,
+    OneOf, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams,
+    SaveOptions, ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
+    WorkDoneProgressOptions, WorkspaceSymbolParams, WorkspaceSymbolResponse,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
         Notification as _, PublishDiagnostics,
     },
-    request::{GotoDefinition, HoverRequest, References, Request as _},
+    request::{
+        CodeLensRequest, DocumentHighlightRequest, DocumentSymbolRequest, GotoDefinition,
+        HoverRequest, PrepareRenameRequest, References, Rename, Request as _,
+        WorkspaceSymbolRequest,
+    },
 };
 
 use crate::text::{LineIndex, path_to_uri, uri_to_path};
+
+mod features;
+
+pub use features::{RESERVED, SHOW_REFERENCES, is_identifier};
 
 /// What the server can do.
 pub fn capabilities() -> ServerCapabilities {
@@ -54,6 +64,16 @@ pub fn capabilities() -> ServerCapabilities {
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: WorkDoneProgressOptions::default(),
+        })),
+        document_highlight_provider: Some(OneOf::Left(true)),
+        document_symbol_provider: Some(OneOf::Left(true)),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
+        code_lens_provider: Some(CodeLensOptions {
+            resolve_provider: Some(false),
+        }),
         ..Default::default()
     }
 }
@@ -220,6 +240,39 @@ impl Server {
                             ))
                         })
                 }
+                DocumentHighlightRequest::METHOD => req
+                    .extract::<DocumentHighlightParams>(DocumentHighlightRequest::METHOD)
+                    .map(|(_, p)| to_value(self.highlights(&p.text_document_position_params))),
+                DocumentSymbolRequest::METHOD => req
+                    .extract::<DocumentSymbolParams>(DocumentSymbolRequest::METHOD)
+                    .map(|(_, p)| {
+                        to_value(
+                            self.document_symbols(&p.text_document.uri)
+                                .map(DocumentSymbolResponse::Nested),
+                        )
+                    }),
+                WorkspaceSymbolRequest::METHOD => req
+                    .extract::<WorkspaceSymbolParams>(WorkspaceSymbolRequest::METHOD)
+                    .map(|(_, p)| {
+                        to_value(WorkspaceSymbolResponse::Nested(
+                            self.workspace_symbols(&p.query),
+                        ))
+                    }),
+                CodeLensRequest::METHOD => req
+                    .extract::<CodeLensParams>(CodeLensRequest::METHOD)
+                    .map(|(_, p)| to_value(self.code_lenses(&p.text_document.uri))),
+                PrepareRenameRequest::METHOD => {
+                    match req.extract::<TextDocumentPositionParams>(PrepareRenameRequest::METHOD) {
+                        Ok((_, p)) => return answer(id, self.prepare_rename(&p)),
+                        Err(e) => Err(e),
+                    }
+                }
+                Rename::METHOD => match req.extract::<RenameParams>(Rename::METHOD) {
+                    Ok((_, p)) => {
+                        return answer(id, self.rename(&p.text_document_position, &p.new_name));
+                    }
+                    Err(e) => Err(e),
+                },
                 _ => return error(id, ErrorCode::MethodNotFound, "unknown request"),
             };
         match result {
@@ -493,6 +546,14 @@ fn notification<N: lsp_types::notification::Notification>(params: N::Params) -> 
 
 fn to_value<T: serde::Serialize>(v: T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
+}
+
+/// The answer to a request that may be refused (with a message for the user).
+fn answer<T: serde::Serialize>(id: RequestId, result: Result<T, String>) -> Response {
+    match result {
+        Ok(v) => Response::new_ok(id, to_value(v)),
+        Err(e) => error(id, ErrorCode::RequestFailed, &e),
+    }
 }
 
 fn error(id: RequestId, code: ErrorCode, message: &str) -> Response {

@@ -1,7 +1,7 @@
 {
   "name": "dale",
   "displayName": "DaLe",
-  "description": "Syntax highlighting, diagnostics, go to definition and hover for DaLe theory and problem files (.dale).",
+  "description": "Syntax highlighting, diagnostics, go to definition, hover, rename, outline and code lenses for DaLe theory and problem files (.dale).",
   "version": "0.1.0",
   "publisher": "dale",
   "license": "MIT",
@@ -43,6 +43,11 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Path of the `dale-lsp` language server. Empty: `dale-lsp` on the `PATH`, else `target/release/dale-lsp` or `target/debug/dale-lsp` in a workspace folder (build it with `cargo build -p dale-lsp --release`)."
+        },
+        "dale.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show code lenses above declarations: the number of references, and for rulesets the rules that name them in `\\rulesets(..)`. Click one to see them."
         },
         "dale.trace.server": {
           "type": "string",

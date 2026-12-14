@@ -16,7 +16,9 @@ mod resolve;
 pub use frontend::{
     Diagnostic, Disk, Error, Failure, FileSource, LineCol, Parsed, Phase, Severity, SkolemNames,
     SourceFile, SourceMap, SpanIndex,
-    analysis::{Analysis, Reference, SymbolInfo, SymbolKind, analyze, parse_with},
+    analysis::{
+        Analysis, OutlineKind, OutlineNode, Reference, SymbolInfo, SymbolKind, analyze, parse_with,
+    },
     parse, parse_text, parse_text_with,
 };
 
