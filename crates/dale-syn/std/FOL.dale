@@ -653,10 +653,152 @@
       \schemaVar t: S;
       \schemaVar s: S;
       \find(t)
-      "Assume #t  = #s":
+      "Assume #t = #s":
         \add(eq(t, s) ==>);
       "Assume #t != #s":
         \add(not(eq(t, s)) ==>)
+    }
+
+    elim_forall0 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar t: SubG;
+      \find(all<G>(not(eq(var(0), t))))
+      \replacewith(false)
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall1 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar t: SubG;
+      \find(all<G>(not(eq(t, var(0)))))
+      \replacewith(false)
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall4 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(or(phi, not(eq(var(0), t)))))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall5 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(or(phi, not(eq(t, var(0))))))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
+    }
+
+    // some shortcut rules that are not really necessary,
+    // but that can make proofs much shorter
+    elim_forall8 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(eq(var(0), t), phi)))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall9 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(eq(t, var(0)), phi)))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall12 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(and(psi, eq(var(0), t)), phi)))
+      \replacewith(subst<G, Formula>(t, imp(psi, phi)))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall13 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(and(psi, eq(t, var(0))), phi)))
+      \replacewith(subst<G, Formula>(t, imp(psi, phi)))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall16 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(and(eq(var(0), t), psi), phi)))
+      \replacewith(subst<G, Formula>(t, imp(psi, phi)))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_forall17 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar psi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(imp(and(eq(t, var(0)), psi), phi)))
+      \replacewith(subst<G, Formula>(t, imp(psi, phi)))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_exists0 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar t: SubG;
+      \find(exists<G>(eq(var(0), t)))
+      \replacewith(true)
+      \rulesets(elim_quantifier)
+    }
+
+    elim_exists1 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar t: SubG;
+      \find(exists<G>(eq(t, var(0))))
+      \replacewith(true)
+      \rulesets(elim_quantifier)
+    }
+
+    elim_exists4 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(and(phi, eq(var(0), t))))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
+    }
+
+    elim_exists5 {
+      \sortVar G;
+      \sortVar SubG \extends G;
+      \schemaVar phi: Formula;
+      \schemaVar t: SubG;
+      \find(all<G>(and(phi, eq(t, var(0)))))
+      \replacewith(subst<G, Formula>(t, phi))
+      \rulesets(elim_quantifier)
     }
   }
 }
