@@ -3286,5 +3286,23 @@
       \replacewith(eq(mod(sub(modNumLeft, modNumRight), modDenom), Z(_0(num))))
       \rulesets(defOps_modHomoEq, notHumanReadable)
     }
+
+    elim_forall_leq {
+      \schemaVar l: int;
+      \schemaVar r: int;
+      \find(all<int>(or(leq(var(0), l), geq(var(0), r))))
+      \varcond(\notFreeIn(l), \notFreeIn(r))
+      \replacewith(leq(r, add(l, Z(_1(num)))))
+      \rulesets(FOL::elim_quantifier)
+    }
+
+    elim_exists_leq {
+      \schemaVar l: int;
+      \schemaVar r: int;
+      \find(exists<int>(and(leq(var(0), l), geq(var(0), r))))
+      \varcond(\notFreeIn(l), \notFreeIn(r))
+      \replacewith(leq(r, l))
+      \rulesets(FOL::elim_quantifier)
+    }
   }
 }

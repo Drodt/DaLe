@@ -664,6 +664,7 @@
       \sortVar SubG \extends G;
       \schemaVar t: SubG;
       \find(all<G>(not(eq(var(0), t))))
+      \varcond(\notFreeIn(t))
       \replacewith(false)
       \rulesets(elim_quantifier)
     }
@@ -673,6 +674,7 @@
       \sortVar SubG \extends G;
       \schemaVar t: SubG;
       \find(all<G>(not(eq(t, var(0)))))
+      \varcond(\notFreeIn(t))
       \replacewith(false)
       \rulesets(elim_quantifier)
     }
@@ -683,6 +685,7 @@
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(or(phi, not(eq(var(0), t)))))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
@@ -693,6 +696,7 @@
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(or(phi, not(eq(t, var(0))))))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
@@ -705,6 +709,7 @@
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(eq(var(0), t), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
@@ -715,6 +720,7 @@
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(eq(t, var(0)), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
@@ -726,6 +732,7 @@
       \schemaVar psi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(and(psi, eq(var(0), t)), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, imp(psi, phi)))
       \rulesets(elim_quantifier)
     }
@@ -737,6 +744,7 @@
       \schemaVar psi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(and(psi, eq(t, var(0))), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, imp(psi, phi)))
       \rulesets(elim_quantifier)
     }
@@ -748,6 +756,7 @@
       \schemaVar psi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(and(eq(var(0), t), psi), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, imp(psi, phi)))
       \rulesets(elim_quantifier)
     }
@@ -759,6 +768,7 @@
       \schemaVar psi: Formula;
       \schemaVar t: SubG;
       \find(all<G>(imp(and(eq(t, var(0)), psi), phi)))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, imp(psi, phi)))
       \rulesets(elim_quantifier)
     }
@@ -768,6 +778,7 @@
       \sortVar SubG \extends G;
       \schemaVar t: SubG;
       \find(exists<G>(eq(var(0), t)))
+      \varcond(\notFreeIn(t))
       \replacewith(true)
       \rulesets(elim_quantifier)
     }
@@ -777,6 +788,7 @@
       \sortVar SubG \extends G;
       \schemaVar t: SubG;
       \find(exists<G>(eq(t, var(0))))
+      \varcond(\notFreeIn(t))
       \replacewith(true)
       \rulesets(elim_quantifier)
     }
@@ -786,7 +798,8 @@
       \sortVar SubG \extends G;
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
-      \find(all<G>(and(phi, eq(var(0), t))))
+      \find(exists<G>(and(phi, eq(var(0), t))))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
@@ -796,7 +809,8 @@
       \sortVar SubG \extends G;
       \schemaVar phi: Formula;
       \schemaVar t: SubG;
-      \find(all<G>(and(phi, eq(t, var(0)))))
+      \find(exists<G>(and(phi, eq(t, var(0)))))
+      \varcond(\notFreeIn(t))
       \replacewith(subst<G, Formula>(t, phi))
       \rulesets(elim_quantifier)
     }
