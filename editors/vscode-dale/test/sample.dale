@@ -45,6 +45,7 @@
         \schemaVar a: Formula;
         \schemaVar xs: Seq<int>;
         \sortVar S;
+        \sortVar SubS \extends S;
         \skolemVar[definitional] sk: S;
         \find(and(a, a) ==>)
         "left": \replacewith(a ==>) \add(==> a);
