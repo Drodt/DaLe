@@ -156,7 +156,7 @@ impl Bindings {
         if pool[t].loose() != 0 {
             return Err(SetError::NotClosed);
         }
-        if bind_sv(pool, rule, self, sv, t, 0) {
+        if bind_sv(pool, rule, self, sv, t, 0) && slot_bounds_hold(pool, rule, self) {
             Ok(())
         } else {
             Err(SetError::Mismatch)
@@ -300,11 +300,13 @@ impl Ctx<'_> {
             Cond::NumberLiteral { sv } => b
                 .get(sv)
                 .is_some_and(|t| self.pool.digits_value(t).is_some()),
-        }) && self
-            .rule
-            .evals
-            .iter()
-            .all(|&t| crate::apply::tmpl_evaluable(self.pool, self.rule, b, t))
+            Cond::SlotSubsort { .. } => true,
+        }) && slot_bounds_hold(self.pool, self.rule, b)
+            && self
+                .rule
+                .evals
+                .iter()
+                .all(|&t| crate::apply::tmpl_evaluable(self.pool, self.rule, b, t))
     }
 
     /// Matches the remaining find steps against sequent formulas, then the `\assumes` patterns,
@@ -461,6 +463,57 @@ fn bind_sort_pat(pool: &TermPool, b: &mut Bindings, p: &SortPat, v: SortIdx) -> 
                     .all(|(p, &a)| bind_sort_pat(pool, b, p, a))
         }
     }
+}
+
+/// The [`Cond::SlotSubsort`]s of `rule` whose slots are all bound hold: the sort of the slot is
+/// the bound or one of its subsorts. One with a slot not bound yet is checked once it is (a free
+/// schema variable binds it with [`Bindings::set`]).
+fn slot_bounds_hold(pool: &TermPool, rule: &Rule, b: &Bindings) -> bool {
+    rule.conds().iter().all(|c| match *c {
+        Cond::SlotSubsort { slot, bound } => match b.slot(slot) {
+            Some(s) => below_pat(pool, b, s, rule.sort_pat(bound)).unwrap_or(true),
+            None => true,
+        },
+        _ => true,
+    })
+}
+
+/// Whether `s` is a subsort of (or equal to) the sort `p` stands for; `None` if `p` has a slot
+/// that is not bound. The supersorts of `s` are interned with it, so `p` is compared with them
+/// without making its sort.
+fn below_pat(pool: &TermPool, b: &Bindings, s: SortIdx, p: &SortPat) -> Option<bool> {
+    fn same(pool: &TermPool, b: &Bindings, x: SortIdx, p: &SortPat) -> Option<bool> {
+        match p {
+            SortPat::Param(i) => b.slot(*i).map(|y| x == y),
+            SortPat::Inst { decl, args } => {
+                let d = &pool[x];
+                if d.decl() != *decl || d.args().len() != args.len() {
+                    return Some(false);
+                }
+                let mut all = Some(true);
+                for (&a, q) in d.args().iter().zip(args) {
+                    match same(pool, b, a, q) {
+                        Some(true) => {}
+                        Some(false) => return Some(false),
+                        None => all = None,
+                    }
+                }
+                all
+            }
+        }
+    }
+    let mut res = Some(false);
+    for x in std::iter::once(s)
+        .chain(pool[s].ancestors().iter().copied())
+        .chain(std::iter::once(pool.top()))
+    {
+        match same(pool, b, x, p) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => res = None,
+        }
+    }
+    res
 }
 
 fn bind_slot(b: &mut Bindings, i: u32, v: SortIdx) -> bool {

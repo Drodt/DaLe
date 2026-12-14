@@ -366,7 +366,7 @@ pub struct Rule {
     pub name: Ident,
     /// `\sortVar S;`: sort variables of the rule, usable in the sorts of its schema variables and
     /// as generic arguments in its terms (`all<S>(b)`).
-    pub sort_vars: Vec<GenericParam>,
+    pub sort_vars: Vec<SortVarDecl>,
     pub schema_vars: Vec<SchemaVarDecl>,
     pub assumes: Option<Spanned<TermOrSeq>>,
     pub find: Option<Spanned<TermOrSeq>>,
@@ -398,10 +398,18 @@ pub enum VarCond {
     IsNumberLiteral { span: Span, sv: Term },
 }
 
+/// `\sortVar S;` or `\sortVar S \extends T;`: a sort variable of a rule. With `\extends`, `S`
+/// stands for `T` or any subsort of it (`T` may be a sort or another sort variable of the rule).
+#[derive(Debug, Clone)]
+pub struct SortVarDecl {
+    pub param: GenericParam,
+    pub extends: Option<(Span, Sort)>,
+}
+
 /// A declaration at the start of a rule: a sort variable or a schema variable (in any order).
 #[derive(Debug, Clone)]
 pub enum RuleVarDecl {
-    Sort(GenericParam),
+    Sort(SortVarDecl),
     Schema(SchemaVarDecl),
 }
 

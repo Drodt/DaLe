@@ -98,7 +98,7 @@ pub(crate) fn lower_rules(
                     .sort_vars
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| (p.id, i as u32))
+                    .map(|(i, p)| (p.param.id, i as u32))
                     .collect(),
                 slots: r.sort_vars.len() as u32,
                 binders: Vec::new(),
@@ -177,6 +177,13 @@ enum Head<'ir> {
 
 impl RuleLower<'_> {
     fn rule(&mut self, r: &ir::Rule<'static>) -> Res2<Rule> {
+        // `\sortVar S \extends T;`: the slot of `S` is bound to `T` or a subsort of it
+        for (i, sv) in r.sort_vars.iter().enumerate() {
+            if let Some((_, e)) = sv.extends {
+                let bound = self.sort_pat(e)?;
+                self.b.slot_bound(i as u32, bound);
+            }
+        }
         for sv in r.schema_vars {
             let (mut kind, sort) = self.sv_sort(sv.sort)?;
             if let SchemaVarKind::Skolem { definitional } = sv.kind {

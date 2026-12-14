@@ -317,7 +317,12 @@ pub fn visit_rule<'a, V: Visit<'a> + ?Sized>(v: &mut V, x: &'a Rule<'a>) {
     v.visit_def_id(&x.id);
     v.visit_ident(&x.name);
     for p in x.sort_vars {
-        v.visit_generic_param(p);
+        v.visit_generic_param(&p.param);
+    }
+    for p in x.sort_vars {
+        if let Some((_, e)) = p.extends {
+            v.visit_sort_ref(e);
+        }
     }
     for sv in x.schema_vars {
         v.visit_schema_var_decl(sv);

@@ -529,9 +529,11 @@ VarCond: VarCond = {
         VarCond::IsNumberLiteral { span: ctx.span(start, end), sv },
 }
 
-// The declarations at the start of a rule, in any order: `\sortVar S;` and schema variables.
+// The declarations at the start of a rule, in any order: `\sortVar S;` (or `\sortVar S
+// \extends T;`, `S` being `T` or a subsort of it) and schema variables.
 RuleVarDecl: RuleVarDecl = {
-    "\\sortVar" <p:GenericParam> ";" => RuleVarDecl::Sort(p),
+    "\\sortVar" <param:GenericParam> <extends:SortExtends?> ";" =>
+        RuleVarDecl::Sort(SortVarDecl { param, extends }),
     <s:SchemaVarDecl> => RuleVarDecl::Schema(s),
 }
 

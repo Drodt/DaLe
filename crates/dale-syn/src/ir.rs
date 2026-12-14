@@ -402,7 +402,7 @@ pub struct Rule<'ir> {
     pub id: DefId,
     pub name: Ident,
     /// `\sortVar S;`: sort variables (their references resolve to `DefKind::SortParam`).
-    pub sort_vars: &'ir [GenericParam],
+    pub sort_vars: &'ir [SortVarDecl<'ir>],
     pub schema_vars: &'ir [SchemaVarDecl<'ir>],
     pub assumes: Option<(Span, TermOrSeq<'ir>)>,
     pub find: Option<(Span, TermOrSeq<'ir>)>,
@@ -426,6 +426,13 @@ pub enum VarCond<'ir> {
     },
     /// `\isNumberLiteral(sv)`: `sv` matched the digits of a number literal.
     IsNumberLiteral { span: Span, sv: &'ir Term<'ir> },
+}
+
+/// `\sortVar S \extends T;`: `S` stands for `T` or a subsort of it.
+#[derive(Debug, Clone, Copy)]
+pub struct SortVarDecl<'ir> {
+    pub param: GenericParam,
+    pub extends: Option<(Span, &'ir SortRef<'ir>)>,
 }
 
 #[derive(Debug, Clone, Copy)]

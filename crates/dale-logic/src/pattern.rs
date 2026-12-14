@@ -195,6 +195,10 @@ pub enum Cond {
     /// What `sv` matched are the digits of a number literal (KeY's `\isNumberLiteral`): see
     /// [`TermPool::digits_value`](crate::TermPool::digits_value).
     NumberLiteral { sv: SvId },
+    /// The sort bound to the generic slot `slot` is a subsort (or the same sort) of the sort
+    /// pattern `bound` (a [`Rule::sort_pat`]): `\sortVar S \extends T;`. Checked once both are
+    /// bound; see [`RuleBuilder::slot_bound`].
+    SlotSubsort { slot: u32, bound: u32 },
 }
 
 #[derive(Debug)]
@@ -460,6 +464,16 @@ impl RuleBuilder {
         self.conds.push(c);
     }
 
+    /// `\sortVar S \extends T;`: the slot `slot` (of `S`) may only be bound to `T` or a subsort
+    /// of it; `T` may mention slots ([`SortPat::Param`]).
+    pub fn slot_bound(&mut self, slot: u32, bound: SortPat) {
+        self.slots = self.slots.max(slot + 1);
+        let SortReq::Pat(i) = self.sort_pat(bound) else {
+            unreachable!("sort_pat makes a SortReq::Pat")
+        };
+        self.conds.push(Cond::SlotSubsort { slot, bound: i });
+    }
+
     /// A template node for what a schema variable matched.
     pub fn tmpl_sv(&mut self, sv: SvId) -> Result<TmplId, PatternError> {
         if sv.0 as usize >= self.svs.len() {
@@ -576,6 +590,7 @@ impl RuleBuilder {
             let (sv, index) = match c {
                 Cond::NoFreeVar { sv, index } => (sv, Some(index)),
                 Cond::NumberLiteral { sv } => (sv, None),
+                Cond::SlotSubsort { .. } => continue,
             };
             if let Some(index) = index
                 && binders
