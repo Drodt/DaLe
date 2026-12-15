@@ -21,7 +21,7 @@ fn load(rules: &str) -> Result<Theory, LoadError> {
 
 #[test]
 fn std_signature() {
-    // `RFOL` uses all the other theories of the library.
+    // `RFOL` uses most of the other theories of the library.
     let th = Theory::load_text("R.dale", "\\theory R { \\use std::RFOL::*; }")
         .unwrap_or_else(|e| panic!("{e}"));
     let op = |n: &str| {

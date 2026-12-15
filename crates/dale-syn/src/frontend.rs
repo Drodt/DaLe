@@ -844,12 +844,22 @@ mod tests {
     #[test]
     fn std_loads_what_is_named_and_what_that_uses() {
         let p = text("\\theory T { \\use std::RFOL::*; }").unwrap_or_else(|e| panic!("{e}"));
-        // All of the library (sorted by name here), each theory after the ones it uses.
+        // What RFOL uses, directly or not (sorted by name here), each theory after the ones it
+        // uses. Library theories RFOL does not use (e.g. `Seq`) are not loaded.
         let names = theory_names(&p);
         let mut lib = names[..names.len() - 1].to_vec();
         lib.sort();
-        let all: Vec<_> = stdlib::THEORIES.iter().map(|t| t.name).collect();
-        assert_eq!((all, "T"), (lib, names[names.len() - 1]));
+        let used = vec![
+            "Bool",
+            "Eq",
+            "FOL",
+            "IfThenElse",
+            "Int",
+            "Pair",
+            "Prop",
+            "RFOL",
+        ];
+        assert_eq!((used, "T"), (lib, names[names.len() - 1]));
         let pos = |n: &str| names.iter().position(|x| *x == n).unwrap();
         for (a, b) in [
             ("Prop", "FOL"),
