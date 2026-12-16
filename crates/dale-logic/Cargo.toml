@@ -10,8 +10,8 @@ repository.workspace = true
 dale-index = { path = "../dale-index" }
 dale-macros = { path = "../dale-macros" }
 dale-util = { path = "../dale-util" }
-hashbrown = { version = "0.15", default-features = false, features = ["inline-more"] }
+hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
 smallvec = { version = "1", features = ["union"] }
-num-bigint = "0.4"
+num-bigint = "0.5"
 num-integer = "0.1"
 num-traits = "0.2"
